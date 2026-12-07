@@ -202,12 +202,12 @@ impl LoftyFrame {
         let id = self.id.clone();
         let parsed = match self.parser {
             Parser::Text => {
-                TextInformationFrame::parse(&mut rest, id, flags, self.version).map(|f| f.is_some())
+                TextInformationFrame::parse(&mut rest, PARSING_MODE, id, flags, self.version).map(|f| f.is_some())
             }
             Parser::Timestamp => {
-                TimestampFrame::parse(&mut rest, id, flags, PARSING_MODE).map(|f| f.is_some())
+                TimestampFrame::parse(&mut rest, PARSING_MODE, id, flags).map(|f| f.is_some())
             }
-            Parser::Url => UrlLinkFrame::parse(&mut rest, id, flags).map(|f| f.is_some()),
+            Parser::Url => UrlLinkFrame::parse(&mut rest, PARSING_MODE, id, flags).map(|f| f.is_some()),
         };
         // A frame that parses to nothing is skipped whole.
         matches!(parsed, Ok(false)) || (parsed.is_ok() && rest.is_empty())
@@ -221,7 +221,8 @@ impl LoftyFrame {
         }
         let mut rest = body;
         let text = TextInformationFrame::parse(
-            &mut rest,
+            &mut rest, 
+            PARSING_MODE,
             self.id.clone(),
             FrameFlags::default(),
             self.version,

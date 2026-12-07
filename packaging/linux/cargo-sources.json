@@ -301,14 +301,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/byteorder/byteorder-1.5.0.crate",
-        "sha256": "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b",
-        "dest": "cargo/vendor/byteorder-1.5.0"
+        "url": "https://static.crates.io/crates/byteorder/byteorder-1.5.1.crate",
+        "sha256": "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816",
+        "dest": "cargo/vendor/byteorder-1.5.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b\", \"files\": {}}",
-        "dest": "cargo/vendor/byteorder-1.5.0",
+        "contents": "{\"package\": \"34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816\", \"files\": {}}",
+        "dest": "cargo/vendor/byteorder-1.5.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1523,27 +1523,27 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lofty/lofty-0.25.5.crate",
-        "sha256": "35d45c446382e04663705aa8e786157f64ef1fa85755d410121ffbf08f54b0db",
-        "dest": "cargo/vendor/lofty-0.25.5"
+        "url": "https://static.crates.io/crates/lofty/lofty-0.26.0.crate",
+        "sha256": "2250c05c4266e8c4cae84aa40a4cb278d6b87f9929e2eefea18277a66115fb95",
+        "dest": "cargo/vendor/lofty-0.26.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"35d45c446382e04663705aa8e786157f64ef1fa85755d410121ffbf08f54b0db\", \"files\": {}}",
-        "dest": "cargo/vendor/lofty-0.25.5",
+        "contents": "{\"package\": \"2250c05c4266e8c4cae84aa40a4cb278d6b87f9929e2eefea18277a66115fb95\", \"files\": {}}",
+        "dest": "cargo/vendor/lofty-0.26.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/lofty_attr/lofty_attr-0.13.0.crate",
-        "sha256": "fdbca1b60ba7cea959ffc84ac27f3dbdbacd6dfda168c7eabbc00e48654bb9fd",
-        "dest": "cargo/vendor/lofty_attr-0.13.0"
+        "url": "https://static.crates.io/crates/lofty_attr/lofty_attr-0.14.0.crate",
+        "sha256": "17297e92bad0040ec2bea62ee1ff7059ff9fdbaf29adbae5a3e402274bc163e6",
+        "dest": "cargo/vendor/lofty_attr-0.14.0"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"fdbca1b60ba7cea959ffc84ac27f3dbdbacd6dfda168c7eabbc00e48654bb9fd\", \"files\": {}}",
-        "dest": "cargo/vendor/lofty_attr-0.13.0",
+        "contents": "{\"package\": \"17297e92bad0040ec2bea62ee1ff7059ff9fdbaf29adbae5a3e402274bc163e6\", \"files\": {}}",
+        "dest": "cargo/vendor/lofty_attr-0.14.0",
         "dest-filename": ".cargo-checksum.json"
     },
     {
