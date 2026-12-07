@@ -1,6 +1,6 @@
 # Contributing
 
-Lune is a fast, read-only, cross-platform desktop music player in Rust. Targets: macOS, Linux (Fedora), and Windows (x64). Library is mostly M4A, MP3, FLAC.
+Lune is a fast, read-only, cross-platform desktop music player in Rust. Targets: macOS, Linux (Fedora), and Windows (x64).
 
 Read `DEVELOPMENT.md` (setup, build, run) before making changes. The rules below apply to every change.
 
@@ -53,7 +53,7 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 
 ## Tests
 
-- Tests are part of every feature, not an afterthought. Derive them from the behavior being built.
+- Tests are part of every feature. Derive them from the behavior being built.
 - Cover edge cases, not just the happy path: empty and single-item inputs, boundaries, missing or malformed tags, unusual sample rates and formats, non-UTF-8 paths, and interactions such as editing the queue mid-playback.
 - Test observable behavior through public APIs rather than implementation details, so tests survive refactors.
 - Prefer properties over examples: state a rule that holds for every input and let `proptest` generate the inputs. Common shapes are round trips (save then load), invariants (a sort is a permutation ordered by its key, widths fill the row), model tests (random edit sequences on `Queue` compared with plain lists), hostile input (any bytes never panic), and clamps.
