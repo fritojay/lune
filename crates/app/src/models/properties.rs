@@ -14,8 +14,8 @@ use crate::models::list_model::{self, Role, text};
 use crate::platform::clipboard;
 use crate::platform::file_manager::{self, FileManager};
 use crate::qml::properties::qobject;
-use crate::services::connections;
 use crate::services::format;
+use crate::services::library::connections;
 use crate::services::property::set;
 use crate::services::session;
 

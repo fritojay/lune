@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use lune_core::{CoreError, Library, ScanApplied, ScanMode, ScanWrite};
 
-use crate::services::library_service::Job;
+use crate::services::library::Job;
 use crate::services::session::{Save, Saver};
 
 pub enum Write {
@@ -258,5 +258,5 @@ impl Writer {
 }
 
 #[cfg(test)]
-#[path = "../tests/services/writer_test.rs"]
+#[path = "../../tests/services/library/writer_test.rs"]
 mod tests;

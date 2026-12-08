@@ -17,8 +17,8 @@ use lune_core::{
 use crate::models::list_model::{self, Role, text};
 use crate::models::sources::{self, Tab};
 use crate::qml::filters::qobject;
-use crate::services::connections;
 use crate::services::format;
+use crate::services::library::connections;
 use crate::services::property::set;
 use crate::services::session::{self, Change};
 use crate::services::sort_menu::{SortMenu, headings, headings_variant, menu_variant, sort_menu};

@@ -13,7 +13,7 @@ use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::{QString, QUrl, QVariant};
 
 use crate::models::list_model::{self, QAbstractListModel};
-use crate::services::connections;
+use crate::services::library::connections;
 
 /// Longest side, in pixels: album covers are 160 logical pixels, and this
 /// keeps them sharp on 2x displays. The now-playing cover can be larger, so

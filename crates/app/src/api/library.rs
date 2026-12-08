@@ -14,10 +14,10 @@ use lune_core::{Catalog, FolderScan, MissingTrack};
 
 use crate::api::preferences::with_store;
 use crate::qml::library::qobject;
-use crate::services::connections;
 use crate::services::covers;
 use crate::services::format;
-use crate::services::library_service::{
+use crate::services::library::connections;
+use crate::services::library::{
     Folder, Job, LibraryService, PUBLISH_DELAY, STALL_DEADLINE, StartupScan, Update,
     left_out_summary, watch_folder,
 };

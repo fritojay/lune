@@ -77,5 +77,5 @@ impl Drop for Opening<'_> {
 }
 
 #[cfg(test)]
-#[path = "../tests/services/connections_test.rs"]
+#[path = "../../tests/services/library/connections_test.rs"]
 mod tests;

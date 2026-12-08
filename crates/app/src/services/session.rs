@@ -18,7 +18,7 @@ use lune_core::{
 };
 use lune_engine::{EntryId, PlayQueue, QueueEntry};
 
-use crate::services::writer::{Write, Writes};
+use crate::services::library::writer::{Write, Writes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
