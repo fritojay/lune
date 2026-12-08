@@ -1,9 +1,6 @@
 use std::path::PathBuf;
 
-use lune_core::{Library, ScanMode};
-
 use super::*;
-use crate::test_util::TempDir;
 
 #[test]
 fn progress_names_the_folder_and_the_step() {
@@ -172,6 +169,10 @@ fn a_quick_scan_keeps_what_is_in_non_utf8_directories_under_one_it_skipped() {
 #[cfg(unix)]
 #[test]
 fn a_quick_scan_keeps_what_a_full_scan_left_out() {
+    use lune_core::{Library, ScanMode};
+
+    use crate::test_util::TempDir;
+
     let dir = TempDir::new();
     let song = dir.wav("music/kept/1.wav");
     std::os::unix::fs::symlink(&song, dir.path().join("music/kept/link.wav")).unwrap();

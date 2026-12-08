@@ -2,7 +2,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, UNIX_EPOCH};
 
-use lune_core::{CoreError, LeftOutReason, Library, ListTrack, Settings};
+use lune_core::{CoreError, Library, ListTrack, Settings};
 
 use super::status::watch_status;
 use super::*;
@@ -1267,6 +1267,8 @@ fn left_out_of(h: &Harness, wanted: usize) -> Vec<LeftOut> {
 #[cfg(unix)]
 #[test]
 fn what_a_scan_left_out_is_listed_not_reported_as_an_error() {
+    use lune_core::LeftOutReason;
+
     let dir = TempDir::new();
     let song = dir.wav("a/1.wav");
     std::os::unix::fs::symlink(&song, dir.path().join("a/link.wav")).unwrap();
