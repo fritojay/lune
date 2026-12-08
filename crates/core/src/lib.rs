@@ -50,8 +50,8 @@ pub use scan::{
     ScanWrite,
 };
 pub use settings::{
-    ColorScheme, DEFAULT_SCROLL_SPEED, SCROLL_SPEEDS, Settings, THOROUGH_SCAN_EVERY, add_folder,
-    clamp_scroll_speed, remove_folder,
+    ColorScheme, DEFAULT_SCROLL_SPEED, SCROLL_SPEEDS, Settings, SortOrder, THOROUGH_SCAN_EVERY,
+    add_folder, clamp_scroll_speed, remove_folder,
 };
 pub use tag_details::{AudioProperties, PictureInfo, TagEntry, TrackDetails};
 pub use tags::{EmbeddedArt, PLAYABLE_CODECS, TrackMeta, is_audio_path, read_track_meta};

@@ -40,6 +40,30 @@ impl ColorScheme {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    #[default]
+    Lexicographical,
+    Natural,
+}
+
+impl SortOrder {
+    pub const ALL: [Self; 2] = [Self::Lexicographical, Self::Natural];
+
+    /// As the settings file has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lexicographical => "lexicographical",
+            Self::Natural => "natural",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
 /// With [`Settings::daily_thorough_scan`], how old a folder's last thorough
 /// scan may be before its launch scan is thorough.
 pub const THOROUGH_SCAN_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -77,6 +101,7 @@ pub struct Settings {
     /// thorough scan within [`THOROUGH_SCAN_EVERY`].
     pub daily_thorough_scan: bool,
     pub color_scheme: ColorScheme,
+    pub sort_order: SortOrder,
     /// Whether the file lists the library folders. One that doesn't (left
     /// empty by a crash, or edited by hand) leaves the library as it is
     /// rather than pruning it to no folders, and is saved without the list
@@ -102,6 +127,7 @@ impl Default for Settings {
             startup_scan: ScanMode::Quick,
             daily_thorough_scan: true,
             color_scheme: ColorScheme::System,
+            sort_order: SortOrder::Lexicographical,
             folders_listed: true,
             extra: toml::Table::new(),
         }

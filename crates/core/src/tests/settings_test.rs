@@ -35,6 +35,7 @@ fn settings_survive_a_save_and_load_and_create_the_folder() {
         startup_scan: ScanMode::Thorough,
         daily_thorough_scan: false,
         color_scheme: ColorScheme::Dark,
+        sort_order: SortOrder::Natural,
         ..Settings::default()
     };
     settings.save(&path).unwrap();
@@ -261,6 +262,52 @@ fn every_color_scheme_is_saved_under_its_name_and_found_by_it() {
     }
     for name in ["", "Dark", "sepia", " light"] {
         assert_eq!(ColorScheme::from_name(name), None, "{name:?}");
+    }
+}
+
+#[test]
+fn the_sort_order_loads_from_its_name_and_an_unreadable_one_is_lexicographical() {
+    let dir = TempDir::new();
+    let cases = [
+        (
+            "sort_order = \"lexicographical\"",
+            SortOrder::Lexicographical,
+        ),
+        ("sort_order = \"natural\"", SortOrder::Natural),
+        ("sort_order = \"Natural\"", SortOrder::Lexicographical),
+        ("sort_order = \"lexographical\"", SortOrder::Lexicographical),
+        ("sort_order = true", SortOrder::Lexicographical),
+        ("sort_order = 2", SortOrder::Lexicographical),
+    ];
+    for (text, order) in cases {
+        let path = dir.write(
+            "config.toml",
+            format!("library_folders = [\"/a\"]\n{text}\n").as_bytes(),
+        );
+        let settings = Settings::load(&path).unwrap().unwrap();
+        assert_eq!(settings.sort_order, order, "{text}");
+        assert_eq!(folders(&settings), ["/a"], "{text}");
+    }
+}
+
+#[test]
+fn every_sort_order_is_saved_under_its_name_and_found_by_it() {
+    let dir = TempDir::new();
+    let path = dir.path().join("config.toml");
+    for order in SortOrder::ALL {
+        Settings {
+            sort_order: order,
+            ..Settings::default()
+        }
+        .save(&path)
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let line = format!("sort_order = \"{}\"", order.name());
+        assert!(text.contains(&line), "{text}");
+        assert_eq!(SortOrder::from_name(order.name()), Some(order));
+    }
+    for name in ["", "Natural", "lexographical", " natural"] {
+        assert_eq!(SortOrder::from_name(name), None, "{name:?}");
     }
 }
 

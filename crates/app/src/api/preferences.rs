@@ -10,8 +10,8 @@ use std::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList};
 use lune_core::{
-    ColorScheme, PREAMP_DB, ReplayGainMode, SCROLL_SPEEDS, ScanMode, Settings, UNTAGGED_DB,
-    clamp_db, clamp_scroll_speed,
+    ColorScheme, PREAMP_DB, ReplayGainMode, SCROLL_SPEEDS, ScanMode, Settings, SortOrder,
+    UNTAGGED_DB, clamp_db, clamp_scroll_speed,
 };
 use lune_engine::OutputDevice;
 
@@ -43,6 +43,7 @@ pub struct PreferencesRust {
     pub(crate) max_untagged: f64,
     pub(crate) thorough_startup_scan: bool,
     pub(crate) daily_thorough_scan: bool,
+    pub(crate) sort_order: QString,
     pub(crate) color_scheme: QString,
     /// Only one listing runs at a time, so a sound server that never answers
     /// holds one thread rather than one per refresh.
@@ -81,6 +82,7 @@ impl Default for PreferencesRust {
                 store.settings().startup_scan == ScanMode::Thorough
             }),
             daily_thorough_scan: with_store(|store| store.settings().daily_thorough_scan),
+            sort_order: with_store(|store| QString::from(store.settings().sort_order.name())),
             color_scheme: with_store(|store| QString::from(store.settings().color_scheme.name())),
             listing_outputs: false,
         }
@@ -210,6 +212,18 @@ impl qobject::Preferences {
         if name != self.color_scheme {
             set!(self, color_scheme, color_scheme_changed, name);
             color_scheme::apply(scheme);
+        }
+        self.show_save_error(saved);
+    }
+
+    pub(crate) fn set_sort_order(mut self: Pin<&mut Self>, name: QString) {
+        let Some(sort_order) = SortOrder::from_name(&name.to_string()) else {
+            tracing::warn!(%name, "unknown sort order is ignored");
+            return;
+        };
+        let saved = save_setting(sort_order, |s| &mut s.sort_order);
+        if name != self.sort_order {
+            set!(self, sort_order, sort_order_changed, name);
         }
         self.show_save_error(saved);
     }

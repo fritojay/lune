@@ -383,6 +383,38 @@ AppDialog {
             SectionDivider {}
 
             Label {
+                text: qsTr("Sort Order")
+                font.bold: true
+            }
+
+            RowLayout {
+                PlainRadioButton {
+                    id: lexicographicalSort
+                    text: qsTr("Lexicographical")
+                    checked: Preferences.sortOrder === "lexicographical"
+                    onToggled: Preferences.sortOrder = "lexicographical"
+                    PlainToolTip {
+                        visible: lexicographicalSort.hovered
+                        width: Math.min(implicitWidth, 360)
+                        text: qsTr("Sorts using leading articles (A, An, The)")
+                    }
+                }
+                PlainRadioButton {
+                    id: naturalSort
+                    text: qsTr("Natural")
+                    checked: Preferences.sortOrder === "natural"
+                    onToggled: Preferences.sortOrder = "natural"
+                    PlainToolTip {
+                        visible: naturalSort.hovered
+                        width: Math.min(implicitWidth, 360)
+                        text: qsTr("Ignore leading articles (A, An, The)")
+                    }
+                }
+            }
+
+            SectionDivider {}
+
+            Label {
                 text: qsTr("Scrolling")
                 font.bold: true
             }

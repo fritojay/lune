@@ -53,6 +53,8 @@ pub mod qobject {
         #[qproperty(bool, daily_thorough_scan, cxx_name = "dailyThoroughScan", READ, WRITE = set_daily_thorough_scan, NOTIFY)]
         /// "system", "light", or "dark"; setting another name changes nothing.
         #[qproperty(QString, color_scheme, cxx_name = "colorScheme", READ, WRITE = set_color_scheme, NOTIFY)]
+        /// "lexicographical" or "natural"; setting another name changes nothing.
+        #[qproperty(QString, sort_order, cxx_name = "sortOrder", READ, WRITE = set_sort_order, NOTIFY)]
         type Preferences = super::PreferencesRust;
     }
 
@@ -86,6 +88,9 @@ pub mod qobject {
 
         #[cxx_name = "setColorScheme"]
         fn set_color_scheme(self: Pin<&mut Preferences>, name: QString);
+
+        #[cxx_name = "setSortOrder"]
+        fn set_sort_order(self: Pin<&mut Preferences>, name: QString);
 
         /// Lists the connected devices again, in the background (slow on
         /// some systems).
