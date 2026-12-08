@@ -2,7 +2,9 @@ use proptest::prelude::*;
 use rtrb::{Producer, RingBuffer};
 
 use super::*;
-use crate::alloc_counter;
+
+#[path = "alloc_counter.rs"]
+mod alloc_counter;
 
 /// A renderer (stereo) whose ring holds frames `0..frames`, each frame's
 /// samples equal to its index.
