@@ -5,9 +5,11 @@ use crate::test_util::{TempDir, id3_frame as frame, id3_tag as tag, mp3, mp3_aud
 use proptest::prelude::*;
 
 const COVER: &[u8] = b"not really a jpeg";
+const UTF16_WITH_BOM: u8 = 1;
+const UTF16_BE: u8 = 2;
 
 /// A UTF-16 text frame body; `stray` adds the extra null some taggers write
-/// after the terminator.
+/// after the terminator, which lofty reads past.
 fn utf16(encoding: u8, text: &str, stray: bool) -> Vec<u8> {
     let mut body = vec![encoding];
     if encoding == UTF16_WITH_BOM {
@@ -76,12 +78,26 @@ fn a_file_with_odd_length_utf16_text_frames_is_read_with_its_tags_and_cover() {
     }
 }
 
+/// A TFLT that lofty rejects and a repair drops: a UTF-8 encoding byte before
+/// UTF-16 junk.
+const UNREADABLE_TFLT: &[u8] = b"\x03\xff\xfePM/G";
+const UNREADABLE_TFLT_CAUSE: &str = "failed to parse frame 'TFLT'";
+
+fn unreadable_tag(major: u8, flags: u8) -> Vec<u8> {
+    let frames = [
+        frame(major, b"TIT2", 0, b"\x00Photon"),
+        frame(major, b"TFLT", 0, UNREADABLE_TFLT),
+        picture_frame(major),
+    ];
+    tag(major, flags, &frames, 16)
+}
+
 #[test]
 fn a_tag_that_cannot_be_repaired_fails_with_its_cause_shown_once() {
     let dir = TempDir::new();
     let unrepairable = [UNSYNCHRONISATION, FOOTER];
     for flags in unrepairable {
-        let file = mp3(odd_length_tag(3, flags));
+        let file = mp3(unreadable_tag(3, flags));
         assert_eq!(repair(&file), None, "flags {flags:#x}");
 
         let path = dir.write("unrepairable.mp3", &file);
@@ -93,13 +109,13 @@ fn a_tag_that_cannot_be_repaired_fails_with_its_cause_shown_once() {
             source = cause.source();
         }
         assert_eq!(
-            chain.matches("UTF-16 string has an odd length").count(),
+            chain.matches(UNREADABLE_TFLT_CAUSE).count(),
             1,
             "flags {flags:#x}: {chain}"
         );
         let cause = err.file_cause();
         assert!(
-            cause.contains("UTF-16 string has an odd length") && !cause.contains("unrepairable"),
+            cause.contains(UNREADABLE_TFLT_CAUSE) && !cause.contains("unrepairable"),
             "flags {flags:#x}: {cause}"
         );
     }
@@ -108,7 +124,7 @@ fn a_tag_that_cannot_be_repaired_fails_with_its_cause_shown_once() {
 #[test]
 fn a_tag_the_repair_cannot_fully_fix_fails_with_what_is_left() {
     let frames = [
-        frame(3, b"TIT2", 0, &utf16(UTF16_WITH_BOM, "Fixed", true)),
+        frame(3, b"TFLT", 0, UNREADABLE_TFLT),
         frame(3, b"COMM", 0, b"\x09eng\x00left unreadable"),
     ];
     let file = mp3(tag(3, 0, &frames, 8));
@@ -119,7 +135,7 @@ fn a_tag_the_repair_cannot_fully_fix_fails_with_what_is_left() {
         .unwrap_err()
         .file_cause();
     assert!(
-        cause.contains("'COMM'") && !cause.contains("UTF-16 string has an odd length"),
+        cause.contains("'COMM'") && !cause.contains(UNREADABLE_TFLT_CAUSE),
         "{cause}"
     );
 }
@@ -136,7 +152,7 @@ fn frames_lofty_cannot_read_are_rewritten_or_dropped_and_the_rest_of_the_tag_is_
     let cases = [
         (
             "a UTF-8 encoding byte before UTF-16 junk",
-            frame(3, b"TFLT", 0, b"\x03\xff\xfePM/G"),
+            frame(3, b"TFLT", 0, UNREADABLE_TFLT),
             None,
             None,
         ),
@@ -197,8 +213,8 @@ fn utf16le(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn frames_that_are_not_plain_utf16_text_are_left_alone() {
-    let odd_but_not_repaired = [
+fn frames_lofty_reads_or_that_have_format_flags_are_left_alone() {
+    let not_repaired = [
         (
             3,
             frame(3, b"TIT2", 0x80, &utf16(UTF16_WITH_BOM, "compressed", true)),
@@ -212,6 +228,7 @@ fn frames_that_are_not_plain_utf16_text_are_left_alone() {
                 &utf16(UTF16_WITH_BOM, "unsynchronised", true),
             ),
         ),
+        (3, frame(3, b"TFLT", 0x80, UNREADABLE_TFLT)),
         (
             3,
             frame(
@@ -224,7 +241,7 @@ fn frames_that_are_not_plain_utf16_text_are_left_alone() {
         (3, frame(3, b"TIT2", 0, b"\x00Latin-1 is any length")),
         (3, frame(3, b"TIT2", 0, b"\x03UTF-8 too")),
     ];
-    for (major, frame) in odd_but_not_repaired {
+    for (major, frame) in not_repaired {
         assert_eq!(repair(&mp3(tag(major, 0, &[frame], 8))), None);
     }
 }
@@ -235,9 +252,9 @@ fn files_without_a_tag_this_rewrites_are_not_repaired() {
         Vec::new(),
         audio(),
         b"ID3".to_vec(),
-        mp3(odd_length_tag(2, 0)),
+        mp3(unreadable_tag(2, 0)),
         // lofty reads no frames after an ID3v2.3 extended header.
-        mp3(odd_length_tag(3, EXTENDED_HEADER)),
+        mp3(unreadable_tag(3, EXTENDED_HEADER)),
         // A tag size that runs past the end of the file.
         [&b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f"[..], &audio()].concat(),
         // A tag size that isn't syncsafe.
@@ -248,41 +265,73 @@ fn files_without_a_tag_this_rewrites_are_not_repaired() {
     }
 }
 
-fn arb_text_frame() -> impl Strategy<Value = (u8, String, bool)> {
-    (
-        prop_oneof![Just(UTF16_WITH_BOM), Just(UTF16_BE)],
-        any::<String>(),
-        any::<bool>(),
-    )
+/// Frames lofty rejects, each with the frame a repair writes in its place, or
+/// `None` when it drops the frame.
+fn unreadable_frames(major: u8) -> [(Vec<u8>, Option<Vec<u8>>); 3] {
+    let year = match major {
+        3 => (
+            frame(3, b"TYER", 0, b"\x002013\x002013\x00"),
+            Some(frame(3, b"TYER", 0, b"\x002013")),
+        ),
+        _ => (frame(major, b"TDRC", 0, b"\x00soon"), None),
+    };
+    [
+        year,
+        (
+            frame(major, b"WFED", 0, b"\x00URBANMUSiCDAiLY.NET"),
+            Some(frame(major, b"WFED", 0, b"URBANMUSiCDAiLY.NET")),
+        ),
+        (frame(major, b"TFLT", 0, UNREADABLE_TFLT), None),
+    ]
+}
+
+#[derive(Debug, Clone)]
+enum TestFrame {
+    /// UTF-16 text of either length, which lofty reads.
+    Text(u8, String, bool),
+    /// An index into [`unreadable_frames`].
+    Unreadable(usize),
+}
+
+fn arb_frame() -> impl Strategy<Value = TestFrame> {
+    prop_oneof![
+        (
+            prop_oneof![Just(UTF16_WITH_BOM), Just(UTF16_BE)],
+            any::<String>(),
+            any::<bool>(),
+        )
+            .prop_map(|(encoding, text, stray)| TestFrame::Text(encoding, text, stray)),
+        (0..3usize).prop_map(TestFrame::Unreadable),
+    ]
 }
 
 proptest! {
     #[test]
-    fn a_repair_is_the_tag_written_correctly_with_the_dropped_bytes_as_padding(
+    fn a_repair_is_the_tag_with_unreadable_frames_rewritten_and_the_dropped_bytes_as_padding(
         major in 3u8..=4,
         extended in any::<bool>(),
-        frames in prop::collection::vec(arb_text_frame(), 0..6),
+        frames in prop::collection::vec(arb_frame(), 0..6),
         padding in 0usize..32,
     ) {
         let flags = if extended && major == 4 { EXTENDED_HEADER } else { 0 };
-        // Lofty ignores the leftover byte of UTF-16BE text, so only text
-        // with a BOM needs repairing.
-        let rejected = |encoding: u8, odd: bool| odd && encoding == UTF16_WITH_BOM;
-        let build = |stray: &dyn Fn(u8, bool) -> bool| -> Vec<Vec<u8>> {
-            frames
-                .iter()
-                .map(|(encoding, text, odd)| {
-                    frame(major, b"TIT2", 0, &utf16(*encoding, text, stray(*encoding, *odd)))
-                })
-                .chain([picture_frame(major)])
-                .collect()
-        };
-        let odd = frames.iter().filter(|(encoding, _, odd)| rejected(*encoding, *odd)).count();
-        let file = mp3(tag(major, flags, &build(&|_, odd| odd), padding));
+        let unreadable = unreadable_frames(major);
+        let (original, repaired): (Vec<_>, Vec<_>) = frames
+            .iter()
+            .map(|test_frame| match test_frame {
+                TestFrame::Text(encoding, text, stray) => {
+                    let text = frame(major, b"TIT2", 0, &utf16(*encoding, text, *stray));
+                    (text.clone(), Some(text))
+                }
+                TestFrame::Unreadable(i) => unreadable[*i].clone(),
+            })
+            .chain([(picture_frame(major), Some(picture_frame(major)))])
+            .unzip();
+        let repaired: Vec<_> = repaired.into_iter().flatten().collect();
+        let dropped = original.concat().len() - repaired.concat().len();
+        let file = mp3(tag(major, flags, &original, padding));
 
-        let expected = (odd > 0).then(|| {
-            tag(major, flags, &build(&|encoding, odd| odd && !rejected(encoding, odd)), padding + odd)
-        });
+        let any_unreadable = frames.iter().any(|f| matches!(f, TestFrame::Unreadable(_)));
+        let expected = any_unreadable.then(|| tag(major, flags, &repaired, padding + dropped));
         prop_assert_eq!(repair(&file), expected);
     }
 

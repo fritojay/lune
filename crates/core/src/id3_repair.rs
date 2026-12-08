@@ -22,8 +22,6 @@ const UNSYNCHRONISATION: u8 = 0x80;
 pub(crate) const EXTENDED_HEADER: u8 = 0x40;
 const FOOTER: u8 = 0x10;
 const LATIN1: u8 = 0;
-const UTF16_WITH_BOM: u8 = 1;
-const UTF16_BE: u8 = 2;
 
 /// Reads `path` with its tag repaired, for when lofty can't read the file
 /// itself. `None` when there is nothing to repair. An error is what the
@@ -127,21 +125,16 @@ pub(crate) fn repair(file: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// `body` as lofty can read it, or `None` to drop the frame. Tried in turn:
-/// the body itself; without the leftover byte of an odd-length UTF-16 body
-/// (some taggers write a 3-byte null terminator); and only its first value,
-/// as Latin-1, for a multi-value ID3v2.3 TYER and for a WFED written as a
-/// text frame, as iTunes does (lofty reads WFED as a URL frame).
+/// the body itself, and only its first value, as Latin-1, for a multi-value
+/// ID3v2.3 TYER and for a WFED written as a text frame, as iTunes does (lofty
+/// reads WFED as a URL frame).
 fn repaired_body<'a>(major: u8, header: &[u8], body: &'a [u8]) -> Option<Cow<'a, [u8]>> {
     let Some(kind) = LoftyFrame::of(major, header) else {
         return Some(Cow::Borrowed(body));
     };
-    let trimmed = match body {
-        [UTF16_WITH_BOM | UTF16_BE, text @ ..] if text.len() % 2 == 1 => &body[..body.len() - 1],
-        _ => body,
-    };
-    [Cow::Borrowed(body), Cow::Borrowed(trimmed)]
+    [Cow::Borrowed(body)]
         .into_iter()
-        .chain(kind.first_value(trimmed).map(Cow::Owned))
+        .chain(kind.first_value(body).map(Cow::Owned))
         .find(|candidate| kind.reads(candidate))
 }
 
@@ -202,12 +195,15 @@ impl LoftyFrame {
         let id = self.id.clone();
         let parsed = match self.parser {
             Parser::Text => {
-                TextInformationFrame::parse(&mut rest, PARSING_MODE, id, flags, self.version).map(|f| f.is_some())
+                TextInformationFrame::parse(&mut rest, PARSING_MODE, id, flags, self.version)
+                    .map(|f| f.is_some())
             }
             Parser::Timestamp => {
                 TimestampFrame::parse(&mut rest, PARSING_MODE, id, flags).map(|f| f.is_some())
             }
-            Parser::Url => UrlLinkFrame::parse(&mut rest, PARSING_MODE, id, flags).map(|f| f.is_some()),
+            Parser::Url => {
+                UrlLinkFrame::parse(&mut rest, PARSING_MODE, id, flags).map(|f| f.is_some())
+            }
         };
         // A frame that parses to nothing is skipped whole.
         matches!(parsed, Ok(false)) || (parsed.is_ok() && rest.is_empty())
@@ -221,7 +217,7 @@ impl LoftyFrame {
         }
         let mut rest = body;
         let text = TextInformationFrame::parse(
-            &mut rest, 
+            &mut rest,
             PARSING_MODE,
             self.id.clone(),
             FrameFlags::default(),
