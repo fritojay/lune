@@ -1,14 +1,10 @@
 //! This crate must stay free of Qt types and platform-specific (`std::os::*`) APIs.
 
-mod audio_output_buffer_handler;
-mod convert;
+mod decode;
 mod error;
-mod mp4_gapless;
 mod output;
 mod player;
 mod queue;
-mod render;
-mod source;
 #[cfg(test)]
 #[path = "tests/test_util.rs"]
 mod test_util;

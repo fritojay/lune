@@ -1,31 +1,22 @@
-//! Each output runs on its own thread, which owns the cpal stream (cpal
-//! streams are not `Send` on every platform) and drives one [`Renderer`].
+//! A device output: the cpal stream, opened on the preferred device or the
+//! default, and watched for the preferred one coming and going.
 //!
 //! A device stream is paused while the engine is idle, so the OS doesn't
 //! show the app as playing sound (e.g. KDE's taskbar speaker icon) and the
 //! device can sleep.
 
-use std::fs::File;
-use std::io::{BufWriter, Seek, SeekFrom, Write};
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 
-use crate::render::{Renderer, Shared};
-use crate::units::frames_to_duration;
+use super::{OutputSpec, Renderer, Shared, Signal};
 use crate::{EngineError, Result};
 
 /// Largest callback buffer converted in one pass for non-f32 devices.
 const SCRATCH_SAMPLES: usize = 1 << 16;
-const CAPTURE_BLOCK_FRAMES: usize = 1024;
-const CAPTURE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
-const CAPTURE_CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 const IDLE_CHECK: Duration = Duration::from_millis(250);
 /// Long enough that a quick pause and resume doesn't put the stream to sleep.
 const SLEEP_AFTER: Duration = Duration::from_secs(2);
@@ -41,164 +32,7 @@ const PREFERRED_CHECK: Duration = Duration::from_secs(5);
 #[cfg(target_os = "linux")]
 const PULSE_REQUEST: Duration = Duration::from_millis(50);
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum OutputKind {
-    /// `preferred` is an [`OutputDevice::id`]. Without one, or while it isn't
-    /// connected, the system default plays.
-    Device { preferred: Option<String> },
-    /// The file must not exist yet; an existing file is never overwritten.
-    Capture {
-        path: Option<PathBuf>,
-        rate: u32,
-        channels: usize,
-        /// Pace rendering in real time (like a device). When false, renders as
-        /// fast as the output buffer handler can supply audio, without
-        /// counting underruns.
-        realtime: bool,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutputDevice {
-    /// Stable across runs, so it can be saved.
-    pub id: String,
-    pub name: String,
-}
-
-/// The connected output devices. Slow on some systems, and it blocks for as
-/// long as the sound server doesn't answer, so call it off the UI thread and
-/// only when needed.
-pub fn output_devices() -> Vec<OutputDevice> {
-    match cpal::default_host().output_devices() {
-        Ok(devices) => devices
-            .filter_map(|device| {
-                Some(OutputDevice {
-                    id: device.id().ok()?.to_string(),
-                    name: device.to_string(),
-                })
-            })
-            .collect(),
-        Err(err) => {
-            tracing::warn!(%err, "could not list the audio outputs");
-            Vec::new()
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OutputSpec {
-    pub rate: u32,
-    pub channels: usize,
-}
-
-/// A running output thread. Dropping it stops the output.
-pub struct Output {
-    signals: Sender<Signal>,
-    thread: Option<JoinHandle<()>>,
-}
-
-pub enum Signal {
-    Wake,
-    Stop,
-}
-
-impl Output {
-    /// Restarts a stream paused while idle. Call before anything that needs
-    /// the callback to run.
-    pub fn wake(&self) {
-        let _ = self.signals.send(Signal::Wake);
-    }
-
-    pub fn waker(&self) -> Waker {
-        Waker(self.signals.clone())
-    }
-}
-
-impl Drop for Output {
-    fn drop(&mut self) {
-        // An explicit stop, since a `Waker` may still hold the channel open.
-        let _ = self.signals.send(Signal::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-/// [`Output::wake`] for threads that don't own the output.
-#[derive(Clone)]
-pub struct Waker(Sender<Signal>);
-
-impl Waker {
-    pub fn wake(&self) {
-        let _ = self.0.send(Signal::Wake);
-    }
-
-    /// One tied to no output, and the receiving end of its wakes.
-    #[cfg(test)]
-    pub fn detached() -> (Self, Receiver<Signal>) {
-        let (tx, rx) = mpsc::channel();
-        (Self(tx), rx)
-    }
-}
-
-/// Starts the output. `make_renderer` is called on the output thread once the
-/// output format is known, and again for each device tried after one fails
-/// to open: the last call's renderer plays.
-pub fn start(
-    kind: OutputKind,
-    shared: Arc<Shared>,
-    make_renderer: impl FnMut(OutputSpec) -> Renderer + Send + 'static,
-) -> Result<(Output, OutputSpec)> {
-    if let OutputKind::Capture { rate, channels, .. } = &kind {
-        if !CAPTURE_RATES.contains(rate) {
-            return Err(EngineError::OutputConfig(format!(
-                "capture rate {rate} Hz is outside {CAPTURE_RATES:?}"
-            )));
-        }
-        if !CAPTURE_CHANNELS.contains(channels) {
-            return Err(EngineError::OutputConfig(format!(
-                "capture channel count {channels} is outside {CAPTURE_CHANNELS:?}"
-            )));
-        }
-    }
-    let (signals_tx, signals_rx) = mpsc::channel();
-    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<OutputSpec>>(1);
-    let thread = std::thread::Builder::new()
-        .name("lune-output".into())
-        .spawn(move || match kind {
-            OutputKind::Device { preferred } => run_device(
-                make_renderer,
-                preferred.as_deref(),
-                &shared,
-                &ready_tx,
-                &signals_rx,
-            ),
-            OutputKind::Capture {
-                path,
-                rate,
-                channels,
-                realtime,
-            } => run_capture(
-                make_renderer,
-                OutputSpec { rate, channels },
-                path,
-                realtime,
-                &shared,
-                &ready_tx,
-                &signals_rx,
-            ),
-        })?;
-    let spec = ready_rx.recv().map_err(|_| EngineError::EngineStopped)??;
-    Ok((
-        Output {
-            signals: signals_tx,
-            thread: Some(thread),
-        },
-        spec,
-    ))
-}
-
-fn run_device(
+pub(super) fn run_device(
     mut make_renderer: impl FnMut(OutputSpec) -> Renderer,
     preferred: Option<&str>,
     shared: &Shared,
@@ -539,141 +373,6 @@ fn stream_failed(kind: ErrorKind) -> bool {
     )
 }
 
-fn run_capture(
-    make_renderer: impl FnOnce(OutputSpec) -> Renderer,
-    spec: OutputSpec,
-    path: Option<PathBuf>,
-    realtime: bool,
-    shared: &Shared,
-    ready: &mpsc::SyncSender<Result<OutputSpec>>,
-    signals: &Receiver<Signal>,
-) {
-    let mut writer = match path.map(|p| WavWriter::create(&p, spec)).transpose() {
-        Ok(w) => w,
-        Err(err) => {
-            let _ = ready.send(Err(err));
-            return;
-        }
-    };
-    let mut renderer = make_renderer(spec);
-    let _ = ready.send(Ok(spec));
-
-    let mut block = vec![0.0f32; CAPTURE_BLOCK_FRAMES * spec.channels];
-    let block_time = frames_to_duration(CAPTURE_BLOCK_FRAMES as u64, spec.rate);
-    let started = Instant::now();
-    let mut rendered_blocks = 0u32;
-    loop {
-        let wait = if realtime {
-            (started + block_time * rendered_blocks).saturating_duration_since(Instant::now())
-        } else if renderer.available_frames() < CAPTURE_BLOCK_FRAMES {
-            // As fast as possible, but never ahead of the output buffer
-            // handler (and no busy loop while idle).
-            Duration::from_millis(1)
-        } else {
-            Duration::ZERO
-        };
-        match signals.recv_timeout(wait) {
-            // A capture never sleeps; wait out the rest of the block.
-            Ok(Signal::Wake) => continue,
-            Err(RecvTimeoutError::Timeout) => {}
-            Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-        }
-        if !realtime
-            && renderer.available_frames() < CAPTURE_BLOCK_FRAMES
-            && shared.expecting_data.load(Ordering::Acquire)
-        {
-            continue;
-        }
-        let frames = renderer.render(&mut block);
-        rendered_blocks = rendered_blocks.wrapping_add(1);
-        // Realtime mode writes every block, silence included, like a device.
-        // Fast mode writes only the frames that came from the ring, so the
-        // file holds exactly the audio played (sample-exact lengths).
-        let keep = if realtime {
-            block.len()
-        } else {
-            frames * spec.channels
-        };
-        if let Some(w) = writer.as_mut()
-            && keep > 0
-            && let Err(err) = w.write(&block[..keep])
-        {
-            tracing::error!(err = %err, "capture write failed; capture stopped");
-            // Finish what was written so the file stays valid.
-            if let Some(w) = writer.take()
-                && let Err(err) = w.finish()
-            {
-                tracing::error!(err = %err, "could not finish capture file");
-            }
-        }
-    }
-    if let Some(w) = writer
-        && let Err(err) = w.finish()
-    {
-        tracing::error!(err = %err, "could not finish capture file");
-    }
-}
-
-struct WavWriter {
-    file: BufWriter<File>,
-    data_bytes: u64,
-}
-
-impl WavWriter {
-    /// Fails if anything already exists at `path`, so a capture can never
-    /// overwrite a music file.
-    fn create(path: &std::path::Path, spec: OutputSpec) -> Result<Self> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the capture output is our own file; create_new never overwrites"
-        )]
-        let file = File::options().write(true).create_new(true).open(path)?;
-        let mut file = BufWriter::new(file);
-        // `start` checked the range (1..=32), so this never truncates.
-        let channels = u16::try_from(spec.channels).unwrap_or(u16::MAX);
-        let block_align = channels * 4;
-        file.write_all(b"RIFF\0\0\0\0WAVEfmt ")?;
-        file.write_all(&16u32.to_le_bytes())?;
-        file.write_all(&3u16.to_le_bytes())?; // IEEE float
-        file.write_all(&channels.to_le_bytes())?;
-        file.write_all(&spec.rate.to_le_bytes())?;
-        file.write_all(&(spec.rate * u32::from(block_align)).to_le_bytes())?;
-        file.write_all(&block_align.to_le_bytes())?;
-        file.write_all(&32u16.to_le_bytes())?;
-        file.write_all(b"data\0\0\0\0")?;
-        Ok(Self {
-            file,
-            data_bytes: 0,
-        })
-    }
-
-    /// Appends samples. Fails, writing nothing, once the data would pass the
-    /// 4 GiB limit of WAV's 32-bit size fields; `finish` still works then.
-    fn write(&mut self, samples: &[f32]) -> std::io::Result<()> {
-        let bytes = samples.len() as u64 * 4;
-        if self.data_bytes + bytes > u64::from(u32::MAX - 36) {
-            return Err(std::io::Error::other(
-                "capture reached the 4 GiB WAV size limit",
-            ));
-        }
-        for s in samples {
-            self.file.write_all(&s.to_le_bytes())?;
-        }
-        self.data_bytes += bytes;
-        Ok(())
-    }
-
-    fn finish(mut self) -> std::io::Result<()> {
-        let data = u32::try_from(self.data_bytes).unwrap_or(u32::MAX);
-        self.file.seek(SeekFrom::Start(4))?;
-        self.file
-            .write_all(&data.saturating_add(36).to_le_bytes())?;
-        self.file.seek(SeekFrom::Start(40))?;
-        self.file.write_all(&data.to_le_bytes())?;
-        self.file.flush()
-    }
-}
-
 #[cfg(test)]
-#[path = "tests/output_test.rs"]
+#[path = "../tests/output/device_test.rs"]
 mod tests;

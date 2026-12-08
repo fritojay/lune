@@ -34,7 +34,7 @@ fn a_resampler_panic_skips_to_the_next_track() {
     let dir = TempDir::new();
     let bad = dir.join("bad.wav");
     let good = dir.join("good.wav");
-    write_wav(&bad, crate::convert::PANIC_TEST_RATE, 2, 0, 1000);
+    write_wav(&bad, crate::decode::PANIC_TEST_RATE, 2, 0, 1000);
     write_wav(&good, 48_000, 2, 0, 12_345);
     let queue = Arc::new(VecQueue::from_paths([bad, good]));
     let first = queue.first().unwrap();

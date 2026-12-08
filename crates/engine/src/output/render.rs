@@ -8,36 +8,36 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use rtrb::Consumer;
 
 #[derive(Debug)]
-pub struct Shared {
+pub(crate) struct Shared {
     /// Frames consumed from the ring (played or discarded). Written only by
     /// the callback.
-    pub consumed: AtomicU64,
+    pub(crate) consumed: AtomicU64,
     /// When set, the callback outputs silence and consumes nothing.
-    pub paused: AtomicBool,
+    pub(crate) paused: AtomicBool,
     /// Output volume, as `f32` bits.
     volume: AtomicU32,
     /// Set by the output buffer handler while more audio is coming, so an
     /// empty ring counts as an underrun rather than the end of playback.
-    pub expecting_data: AtomicBool,
-    pub underruns: AtomicU64,
+    pub(crate) expecting_data: AtomicBool,
+    pub(crate) underruns: AtomicU64,
     /// Set by `Player::play` until the output buffer handler has handled the
     /// request, so status reads "playing" (loading) instead of "stopped"
     /// meanwhile.
     /// Not used by the callback.
-    pub starting: AtomicBool,
+    pub(crate) starting: AtomicBool,
     /// Set by the output's error callback (e.g. the device was unplugged).
     /// Playback is silent until the output is reopened. Not used by the
     /// data callback.
-    pub output_failed: AtomicBool,
+    pub(crate) output_failed: AtomicBool,
     /// Set by the output thread when the preferred device it is standing in
     /// for is connected again. Not used by the data callback.
-    pub preferred_back: AtomicBool,
+    pub(crate) preferred_back: AtomicBool,
     /// Set by the callback when its last buffer held no audio from the ring.
-    pub silent: AtomicBool,
+    pub(crate) silent: AtomicBool,
 }
 
 impl Shared {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             consumed: AtomicU64::new(0),
             paused: AtomicBool::new(false),
@@ -53,20 +53,20 @@ impl Shared {
 
     /// Paused, or out of audio with none coming, so the device stream may
     /// sleep. Not used by the callback.
-    pub fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.paused.load(Ordering::Relaxed)
             || (self.silent.load(Ordering::Acquire)
                 && !self.expecting_data.load(Ordering::Acquire)
                 && !self.starting.load(Ordering::Acquire))
     }
 
-    pub fn volume(&self) -> f32 {
+    pub(crate) fn volume(&self) -> f32 {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
     }
 
     /// Clamped to 0.0 to 1.0. A non-finite volume is ignored, so the
     /// callback never multiplies samples by NaN or infinity.
-    pub fn set_volume(&self, volume: f32) {
+    pub(crate) fn set_volume(&self, volume: f32) {
         if volume.is_finite() {
             self.volume
                 .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
@@ -78,12 +78,12 @@ impl Shared {
 /// than played (stale audio after a seek, skip, stop, or queue edit).
 /// Ranges are pushed in increasing order of `to`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DiscardRange {
-    pub from: u64,
-    pub to: u64,
+pub(crate) struct DiscardRange {
+    pub(crate) from: u64,
+    pub(crate) to: u64,
 }
 
-pub struct Renderer {
+pub(crate) struct Renderer {
     samples: Consumer<f32>,
     discards: Consumer<DiscardRange>,
     channels: usize,
@@ -93,7 +93,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(
+    pub(crate) fn new(
         samples: Consumer<f32>,
         discards: Consumer<DiscardRange>,
         channels: usize,
@@ -109,18 +109,18 @@ impl Renderer {
     }
 
     /// Call before moving the renderer into the audio callback.
-    pub fn shared(&self) -> Arc<Shared> {
+    pub(crate) fn shared(&self) -> Arc<Shared> {
         Arc::clone(&self.shared)
     }
 
     /// Frames ready to play (ignoring pending discards).
-    pub fn available_frames(&self) -> usize {
+    pub(crate) fn available_frames(&self) -> usize {
         self.samples.slots() / self.channels
     }
 
     /// Fills `out` (interleaved, device channel count) from the ring and
     /// returns how many frames came from the ring; the rest is silence.
-    pub fn render(&mut self, out: &mut [f32]) -> usize {
+    pub(crate) fn render(&mut self, out: &mut [f32]) -> usize {
         self.apply_discards();
 
         if self.shared.paused.load(Ordering::Relaxed) {
@@ -229,5 +229,5 @@ impl Renderer {
 }
 
 #[cfg(test)]
-#[path = "tests/render_test.rs"]
+#[path = "../tests/output/render_test.rs"]
 mod tests;

@@ -12,14 +12,14 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
-use crate::mp4_gapless::{self, Mp4Trim};
+use super::mp4_gapless::{self, Mp4Trim};
 use crate::units::{SUPPORTED_RATES, duration_to_frames, frames_to_duration};
 use crate::{EngineError, Result};
 
-pub struct Chunk<'a> {
-    pub rate: u32,
-    pub channels: usize,
-    pub samples: &'a [f32],
+pub(super) struct Chunk<'a> {
+    pub(super) rate: u32,
+    pub(super) channels: usize,
+    pub(super) samples: &'a [f32],
 }
 
 #[derive(Clone, Copy)]
@@ -30,7 +30,7 @@ struct Decoded {
     stop: usize,
 }
 
-pub struct Source {
+pub(super) struct Source {
     path: PathBuf,
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
@@ -52,7 +52,7 @@ impl Source {
     /// malformed file must not kill the output buffer handler thread) and
     /// report them as [`EngineError::DecoderPanic`]. After a panic, drop the
     /// source.
-    pub fn open(path: &Path) -> Result<Self> {
+    pub(super) fn open(path: &Path) -> Result<Self> {
         catch_unwind(|| Self::open_inner(path)).unwrap_or_else(|_| {
             Err(EngineError::DecoderPanic {
                 path: path.to_path_buf(),
@@ -162,7 +162,7 @@ impl Source {
         })
     }
 
-    pub fn duration(&self) -> Option<Duration> {
+    pub(super) fn duration(&self) -> Option<Duration> {
         self.total_frames.map(|n| frames_to_duration(n, self.rate))
     }
 
@@ -179,7 +179,7 @@ impl Source {
 
     /// Decodes the next packet. Returns `Ok(None)` at the end of the track.
     /// The chunk may be empty (e.g. while skipping priming frames).
-    pub fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
+    pub(super) fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
         let decoded = match catch_unwind(AssertUnwindSafe(|| self.decode_next())) {
             Ok(result) => result?,
             Err(_) => {
@@ -263,7 +263,7 @@ impl Source {
     }
 
     /// Returns the position actually reached.
-    pub fn seek(&mut self, position: Duration) -> Result<Duration> {
+    pub(super) fn seek(&mut self, position: Duration) -> Result<Duration> {
         catch_unwind(AssertUnwindSafe(|| self.seek_inner(position))).unwrap_or_else(|_| {
             Err(EngineError::DecoderPanic {
                 path: self.path.clone(),
@@ -318,5 +318,5 @@ impl Source {
 }
 
 #[cfg(test)]
-#[path = "tests/source_test.rs"]
+#[path = "../tests/decode/source_test.rs"]
 mod tests;

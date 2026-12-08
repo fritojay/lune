@@ -8,8 +8,8 @@ use rtrb::RingBuffer;
 
 use super::*;
 use crate::VecQueue;
+use crate::output::Renderer;
 use crate::output::Signal;
-use crate::render::Renderer;
 use crate::test_util::{TempDir, write_wav};
 use crate::units::duration_to_frames;
 

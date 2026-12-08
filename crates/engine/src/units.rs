@@ -8,10 +8,10 @@ use std::time::Duration;
 /// the resampler sizes its buffers by the rate (up to the rate itself when it
 /// shares no factor with the output rate), so an absurd rate could exhaust
 /// memory, which aborts the process instead of failing the track.
-pub const SUPPORTED_RATES: RangeInclusive<u32> = 1_000..=768_000;
+pub(crate) const SUPPORTED_RATES: RangeInclusive<u32> = 1_000..=768_000;
 
 /// `frames` at `rate` Hz as a duration. A zero rate gives zero.
-pub fn frames_to_duration(frames: u64, rate: u32) -> Duration {
+pub(crate) fn frames_to_duration(frames: u64, rate: u32) -> Duration {
     if rate == 0 {
         return Duration::ZERO;
     }
@@ -19,7 +19,7 @@ pub fn frames_to_duration(frames: u64, rate: u32) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
-pub fn duration_to_frames(duration: Duration, rate: u32) -> u64 {
+pub(crate) fn duration_to_frames(duration: Duration, rate: u32) -> u64 {
     let frames = (duration.as_nanos() * u128::from(rate) + 500_000_000) / 1_000_000_000;
     u64::try_from(frames).unwrap_or(u64::MAX)
 }

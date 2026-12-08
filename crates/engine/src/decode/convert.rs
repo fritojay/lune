@@ -20,7 +20,7 @@ const MAX_STARTS: usize = 16;
 #[cfg(test)]
 pub(crate) const PANIC_TEST_RATE: u32 = 12_345;
 
-pub struct Converter {
+pub(super) struct Converter {
     out_rate: u32,
     out_channels: usize,
     stream: Option<Stream>,
@@ -47,7 +47,7 @@ struct Stream {
 }
 
 impl Converter {
-    pub fn new(out_rate: u32, out_channels: usize) -> Self {
+    pub(super) fn new(out_rate: u32, out_channels: usize) -> Self {
         Self {
             out_rate,
             out_channels,
@@ -60,7 +60,12 @@ impl Converter {
     /// stream, flushes the current stream into `out` and starts a new one.
     /// Returns the output frame index (counted over this converter's lifetime)
     /// at which the next input frame will appear.
-    pub fn prepare(&mut self, in_rate: u32, in_channels: usize, out: &mut Vec<f32>) -> Result<u64> {
+    pub(super) fn prepare(
+        &mut self,
+        in_rate: u32,
+        in_channels: usize,
+        out: &mut Vec<f32>,
+    ) -> Result<u64> {
         self.guarded(|c| c.prepare_inner(in_rate, in_channels, out))
     }
 
@@ -94,7 +99,7 @@ impl Converter {
 
     /// Notes that a track starts at `index`, as [`Converter::prepare`] gave
     /// it, so [`Converter::finish_at`] can cut there.
-    pub fn track_starts_at(&mut self, index: u64) {
+    pub(super) fn track_starts_at(&mut self, index: u64) {
         if let Some(stream) = self.stream.as_mut() {
             if stream.starts.len() >= MAX_STARTS {
                 stream.starts.remove(0);
@@ -109,7 +114,7 @@ impl Converter {
     /// stream is flushed to its exact length. Output already computed with the
     /// later track's samples as lookahead is kept: it is what a seamless join
     /// would have played. The converter must be replaced afterwards.
-    pub fn finish_at(&mut self, target: u64, out: &mut Vec<f32>) -> Result<()> {
+    pub(super) fn finish_at(&mut self, target: u64, out: &mut Vec<f32>) -> Result<()> {
         self.guarded(|c| c.finish_at_inner(target, out))
     }
 
@@ -141,7 +146,7 @@ impl Converter {
         }
     }
 
-    pub fn process(&mut self, samples: &[f32], gain: f32, out: &mut Vec<f32>) -> Result<()> {
+    pub(super) fn process(&mut self, samples: &[f32], gain: f32, out: &mut Vec<f32>) -> Result<()> {
         self.guarded(|c| c.process_inner(samples, gain, out))
     }
 
@@ -170,7 +175,7 @@ impl Converter {
 
     /// Flushes the current stream so its total output matches its input
     /// exactly, and ends it.
-    pub fn finish(&mut self, out: &mut Vec<f32>) -> Result<()> {
+    pub(super) fn finish(&mut self, out: &mut Vec<f32>) -> Result<()> {
         self.guarded(|c| c.finish_inner(out))
     }
 
@@ -348,5 +353,5 @@ fn downmix(frame: &[f32]) -> (f32, f32) {
 }
 
 #[cfg(test)]
-#[path = "tests/convert_test.rs"]
+#[path = "../tests/decode/convert_test.rs"]
 mod tests;

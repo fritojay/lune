@@ -3,36 +3,6 @@ use std::cell::Cell;
 use super::*;
 
 #[test]
-fn capture_rejects_out_of_range_formats() {
-    for (rate, channels) in [(0, 2), (1_000_000, 2), (48_000, 0), (48_000, 1000)] {
-        let kind = OutputKind::Capture {
-            path: None,
-            rate,
-            channels,
-            realtime: false,
-        };
-        let shared = Arc::new(Shared::new());
-        let started = start(kind, Arc::clone(&shared), |_| unreachable!());
-        assert!(started.is_err(), "{rate} Hz x{channels} was accepted");
-    }
-}
-
-#[test]
-fn wav_writer_never_overwrites_an_existing_file() {
-    let path = std::env::temp_dir().join(format!("lune-wav-exists-{}.wav", std::process::id()));
-    #[expect(clippy::disallowed_methods, reason = "test fixture in the temp dir")]
-    std::fs::write(&path, b"precious music").unwrap();
-    let spec = OutputSpec {
-        rate: 48_000,
-        channels: 2,
-    };
-    assert!(WavWriter::create(&path, spec).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"precious music");
-    #[expect(clippy::disallowed_methods, reason = "removes the test's own file")]
-    std::fs::remove_file(&path).unwrap();
-}
-
-#[test]
 fn only_errors_that_stop_the_stream_count_as_a_failed_output() {
     for kind in [
         ErrorKind::Xrun,

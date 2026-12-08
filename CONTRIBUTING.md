@@ -63,7 +63,7 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 - `just test` runs everything. Run one crate's tests with `cargo test -p lune-core` or `cargo test -p lune-engine`, and one test with `cargo test -p lune-engine a_queue_edit`.
 - Unit tests live in `src/tests/<module>_test.rs`, not inline. The source file ends with `#[cfg(test)] #[path = "tests/<module>_test.rs"] mod tests;`, and the test file starts with `use super::*;`. `test_util.rs` lives in `src/tests/` too. If modules nest later, `src/tests/` mirrors the nesting. Because `tests` is still a child module, it can reach private items. Integration tests that use only the public API go in the crate's `tests/` directory.
 - Tests generate their own fixtures. Use `test_util` in each crate: temp dirs, generated WAV files, and fake tags injected through `scan_using`. Don't commit media files, and don't depend on ffmpeg in tests.
-- Engine timing tests drive the output buffer handler and renderer on one thread (`audio_output_buffer_handler.rs` `Sim`) instead of relying on timing. Whole-player tests use the capture sink in fast mode (`test_util::play_to_end`), which writes exactly the frames played.
+- Engine timing tests drive the output buffer handler and renderer on one thread (`Sim` in `tests/decode/mod_test.rs`) instead of relying on timing. Whole-player tests use the capture sink in fast mode (`test_util::play_to_end`), which writes exactly the frames played.
 - `unwrap`/`expect` are fine in tests (`clippy.toml`). Test helpers that create or remove files need `#[expect(clippy::disallowed_methods, reason = "...")]`.
 
 ## Conventions

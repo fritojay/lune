@@ -24,14 +24,14 @@ const MAX_DELAY_FRAMES: u64 = 8 * 4096;
 
 /// Trim for one AAC track, in frames at the track's sample rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mp4Trim {
+pub(super) struct Mp4Trim {
     /// Priming frames at the start of the decoded output to drop.
-    pub delay: u64,
+    pub(super) delay: u64,
     /// Number of real frames after the delay; frames past this are padding.
-    pub valid_frames: Option<u64>,
+    pub(super) valid_frames: Option<u64>,
 }
 
-pub fn read_trim(path: &Path, sample_rate: u32) -> std::io::Result<Option<Mp4Trim>> {
+pub(super) fn read_trim(path: &Path, sample_rate: u32) -> std::io::Result<Option<Mp4Trim>> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
     read_trim_from(&mut BufReader::new(file), len, sample_rate)
@@ -253,5 +253,5 @@ fn parse_elst(
 
 #[cfg(test)]
 #[expect(clippy::arithmetic_side_effects, reason = "test fixtures")]
-#[path = "tests/mp4_gapless_test.rs"]
+#[path = "../tests/decode/mp4_gapless_test.rs"]
 mod tests;

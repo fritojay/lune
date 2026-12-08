@@ -6,6 +6,10 @@
 //! behind the current one and the output stream never stops (gapless). With
 //! gapless off, it waits for the ring to play out first.
 
+mod convert;
+mod mp4_gapless;
+mod source;
+
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -14,13 +18,15 @@ use std::time::Duration;
 
 use rtrb::Producer;
 
-use crate::convert::Converter;
-use crate::output::{OutputSpec, Waker};
+use self::convert::Converter;
+use self::source::Source;
+use crate::output::{DiscardRange, OutputSpec, Shared, Waker};
 use crate::queue::{EntryId, PlayQueue, QueueEntry};
-use crate::render::{DiscardRange, Shared};
-use crate::source::Source;
 use crate::timeline::{Boundary, Timeline, lock};
 use crate::units::frames_to_duration;
+
+#[cfg(test)]
+pub(crate) use self::convert::PANIC_TEST_RATE;
 
 /// Commands still wake it at once; this only paces refilling, which the
 /// ring's seconds of audio leave plenty of time for, and the check for the
@@ -704,5 +710,5 @@ impl AudioOutputBufferHandler {
 }
 
 #[cfg(test)]
-#[path = "tests/audio_output_buffer_handler_test.rs"]
+#[path = "../tests/decode/mod_test.rs"]
 mod tests;

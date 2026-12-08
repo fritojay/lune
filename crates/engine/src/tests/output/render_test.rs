@@ -64,7 +64,7 @@ fn render_never_allocates() {
 
 #[test]
 fn realtime_code_has_no_obvious_allocation_locking_or_logging() {
-    let source = include_str!("../render.rs");
+    let source = include_str!("../../output/render.rs");
     let code = source.split("#[cfg(test)]").next().unwrap();
     for banned in [
         "tracing::",
