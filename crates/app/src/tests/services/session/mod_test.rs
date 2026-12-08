@@ -1,7 +1,8 @@
+use super::playlists::Listed;
 use super::*;
 use std::path::PathBuf;
 
-use lune_core::{Gains, Grouping, Repeat, SortColumn, TrackFilter, TrackRef};
+use lune_core::{Gains, Grouping, Library, Queue, SortColumn, TrackFilter, TrackRef};
 
 use crate::test_util::list_track;
 
@@ -271,135 +272,6 @@ fn new_playlists_take_the_unused_id_then_the_ones_after_it() {
             (id("10"), "B", &[][..])
         ]
     );
-}
-
-#[test]
-fn an_error_reported_on_any_thread_reaches_every_error_listener() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    for listener in 0..2 {
-        let tx = tx.clone();
-        // Other tests may report errors of their own meanwhile.
-        subscribe_errors(move |message| {
-            if message == "the disk is on fire" {
-                let _ = tx.send(listener);
-            }
-        });
-    }
-    std::thread::spawn(|| report_error("the disk is on fire"))
-        .join()
-        .unwrap();
-    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [0, 1]);
-}
-
-#[test]
-fn the_queue_is_unlocked_while_a_save_writes_what_it_copied() {
-    let queue = Mutex::new(Queue::default());
-    lock(&queue).set_repeat(Repeat::All);
-    let expected = lock(&queue).cursor_state();
-    let mut written = None;
-    save_from_queue(&queue, Queue::cursor_state, |cursor| {
-        assert!(
-            queue.try_lock().is_ok(),
-            "the queue is locked during the write"
-        );
-        written = Some(*cursor);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(written, Some(expected));
-    save_from_queue(&queue, Queue::clone, |_| {
-        assert!(
-            queue.try_lock().is_ok(),
-            "the queue is locked during the write"
-        );
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn only_a_first_busy_save_at_a_track_change_fails_quietly() {
-    // (save, busy, quiet): each row follows the ones before it.
-    let rows = [
-        (Save::TrackChanged, true, true),
-        (Save::TrackChanged, true, false),
-        (Save::TrackChanged, true, false),
-        (Save::TrackChanged, false, false),
-    ];
-    let mut failures = QueueSaveFailures::default();
-    for (i, (save, busy, quiet)) in rows.into_iter().enumerate() {
-        assert_eq!(failures.is_quiet(&save, busy), quiet, "row {i}");
-    }
-    failures.saved();
-    assert!(failures.is_quiet(&Save::TrackChanged, true));
-
-    for save in [Save::Cursor, Save::Queue] {
-        let mut failures = QueueSaveFailures::default();
-        assert!(!failures.is_quiet(&save, true));
-    }
-    let mut failures = QueueSaveFailures::default();
-    assert!(!failures.is_quiet(&Save::Cursor, true));
-    assert!(
-        !failures.is_quiet(&Save::TrackChanged, true),
-        "after another failure"
-    );
-}
-
-/// Plays at the track gain as is, plus 100 while shuffled.
-struct Echo;
-
-impl GainSource for Echo {
-    fn gain(&self, gains: &Gains, shuffled: bool) -> f32 {
-        gains.track_gain.unwrap_or(0.0) + if shuffled { 100.0 } else { 0.0 }
-    }
-}
-
-#[test]
-fn an_entry_plays_at_the_gain_its_source_chooses_from_the_items_tags() {
-    let item = QueueItem {
-        slot: SlotId(7),
-        track_id: 3,
-        path: PathBuf::from("3.flac"),
-        replaygain: Gains {
-            track_gain: Some(0.25),
-            ..Gains::default()
-        },
-    };
-    for (shuffled, gain) in [(false, 0.25), (true, 100.25)] {
-        assert_eq!(
-            entry_with(&Echo, &item, shuffled),
-            QueueEntry {
-                gain,
-                ..QueueEntry::new(EntryId(7), PathBuf::from("3.flac"))
-            }
-        );
-    }
-    assert_eq!(entry_with(&Unity, &item, true).gain, 1.0);
-}
-
-#[test]
-fn the_engine_finds_a_slots_entry_as_the_queue_makes_it_now() {
-    let mut queue = Queue::default();
-    queue.add([1, 2].map(|id| TrackRef {
-        id,
-        path: PathBuf::from(format!("{id}.flac")),
-        replaygain: Gains {
-            track_gain: Some(id as f32),
-            ..Gains::default()
-        },
-    }));
-    let slots: Vec<SlotId> = queue.items().iter().map(|item| item.slot).collect();
-    let gain = |queue: &Queue, slot: SlotId| {
-        entry_in(&Echo, queue, EntryId(slot.0)).map(|entry| entry.gain)
-    };
-    assert_eq!(gain(&queue, slots[1]), Some(2.0));
-    queue.set_shuffle(true);
-    assert_eq!(gain(&queue, slots[1]), Some(102.0), "shuffled");
-    queue.refresh_gains(|_| Some(Gains::default()));
-    assert_eq!(gain(&queue, slots[1]), Some(100.0), "refreshed");
-    queue.remove(&[slots[1]]);
-    assert_eq!(gain(&queue, slots[1]), None, "removed");
-    assert_eq!(gain(&queue, slots[0]), Some(100.0));
 }
 
 /// A library with one track, and its id.

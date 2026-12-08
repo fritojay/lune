@@ -24,7 +24,7 @@ Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cook
   - `qml/`: one CXX-Qt bridge per file, declaring what QML can use (each object's properties, signals, and invokable methods) and the C++ helpers Rust calls. CXX-Qt needs all of a QML module's bridges in one folder, so the code behind them lives elsewhere.
   - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`.
   - `models/`: the list models behind QML's views, and `list_model.rs`, what they share.
-  - `services/`: plain Rust under both, with no QML types: the library thread, the state the objects share (`session.rs`), and helpers.
+  - `services/`: plain Rust under both, with no QML types: the library thread, the state the objects share (`session/`), and helpers.
   - `platform/`: OS and desktop integration: media keys, the file manager, the clipboard, the desktop entry, and one app per library.
   - `main.rs` starts the app; `config.rs` reads the command line and the environment once.
 
