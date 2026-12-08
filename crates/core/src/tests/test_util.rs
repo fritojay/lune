@@ -1,15 +1,19 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 use proptest::sample::select;
 use rusqlite::{Connection, named_params};
 
+use crate::CoreError;
+use crate::Result;
 use crate::browse::{FilterValue, Grouping, Sort, SortColumn, Source, TrackFilter};
 use crate::lists::ListId;
 use crate::normalize;
-use crate::query::ListTrack;
+use crate::query::{self, ListTrack};
+use crate::scan::{ScanMode, ScanReport, scan_using};
 use crate::tags::TrackMeta;
 
 /// Each test gets a name no earlier one had: Windows can't create a
@@ -551,3 +555,76 @@ pub fn create_fresh_dir(parent: &Path, prefix: &str) -> PathBuf {
 #[cfg(unix)]
 #[path = "test_util_test.rs"]
 mod tests;
+
+pub fn scan_with(
+    conn: &mut Connection,
+    root: &Path,
+    mode: ScanMode,
+    reader: impl Fn(&Path) -> Result<TrackMeta> + Sync,
+) -> Result<ScanReport> {
+    scan_using(conn, root, mode, reader, &mut |_| {})
+}
+
+/// Scans `dir` with fake tags: each file's name maps to its metadata.
+pub fn scan_tags(conn: &mut Connection, dir: &TempDir, tags: &[(&str, TrackMeta)]) -> ScanReport {
+    // Paths arrive canonicalized.
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let tags: HashMap<PathBuf, TrackMeta> = tags
+        .iter()
+        .map(|(rel, m)| (root.join(rel), m.clone()))
+        .collect();
+    scan_with(conn, dir.path(), ScanMode::Thorough, move |path: &Path| {
+        tags.get(path)
+            .cloned()
+            .ok_or(CoreError::NotADirectory(path.to_path_buf()))
+    })
+    .unwrap()
+}
+
+pub fn art(hash: &str) -> Option<crate::EmbeddedArt> {
+    Some(crate::EmbeddedArt {
+        hash: hash.into(),
+        mime: None,
+    })
+}
+
+pub fn art_hashes(conn: &Connection) -> Vec<String> {
+    conn.prepare("SELECT hash FROM art ORDER BY hash")
+        .unwrap()
+        .query_map([], |r| r.get("hash"))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Scans `root`, tagging each file with its name as the title. Returns the
+/// report and how many files had their tags read.
+pub fn scan_counting(conn: &mut Connection, root: &Path, mode: ScanMode) -> (ScanReport, usize) {
+    let reads = AtomicUsize::new(0);
+    let report = scan_with(conn, root, mode, |path: &Path| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        let mut m = meta("A", "Album", 1);
+        m.title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        Ok(m)
+    })
+    .unwrap();
+    (report, reads.into_inner())
+}
+
+pub fn present_titles(conn: &Connection) -> Vec<String> {
+    let mut titles: Vec<String> = query::track_list(conn)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    titles.sort();
+    titles
+}
+
+pub fn missing_titles(conn: &Connection) -> Vec<String> {
+    query::missing_tracks(conn)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect()
+}

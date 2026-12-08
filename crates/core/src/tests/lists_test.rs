@@ -142,7 +142,7 @@ proptest! {
         for id in &forgotten {
             conn.execute("UPDATE tracks SET missing_ns = 1 WHERE id = ?1", [id]).unwrap();
         }
-        crate::scan::prune::forget_missing(&mut conn, None).unwrap();
+        crate::folders::forget_missing(&mut conn, None).unwrap();
         // Tracks found later never take a forgotten track's place.
         conn.execute(
             "INSERT INTO albums (id, album_artist, album_artist_key, title, title_key)

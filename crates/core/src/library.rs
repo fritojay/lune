@@ -5,12 +5,11 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::art;
+use crate::folders::{self, FolderScan};
 use crate::lists::{self, ListId, Playlist};
 use crate::query::{self, AlbumRow, LibraryStats, ListTrack, MissingTrack, TrackProperties};
 use crate::queue::{self, Queue, QueueCursor, QueueSnapshot};
-use crate::scan::{
-    self, FolderScan, ScanApplied, ScanMode, ScanProgress, ScanReport, ScanWrite, prune,
-};
+use crate::scan::{self, ScanApplied, ScanMode, ScanProgress, ScanReport, ScanWrite};
 use crate::{Result, db};
 
 pub struct Library {
@@ -81,7 +80,7 @@ impl Library {
         folders: &[PathBuf],
         roots: Option<&[PathBuf]>,
     ) -> Result<Option<Vec<i64>>> {
-        prune::prune(&mut self.conn, folders, roots)
+        folders::prune(&mut self.conn, folders, roots)
     }
 
     /// `folder` is the path as configured, not canonicalized; one that isn't
@@ -93,25 +92,25 @@ impl Library {
         mode: ScanMode,
         took: Duration,
     ) -> Result<()> {
-        prune::record_folder_scan(&self.conn, folder, at, mode, took)
+        folders::record_folder_scan(&self.conn, folder, at, mode, took)
     }
 
     /// `None` if never scanned.
     pub fn folder_scans(&self, folders: &[PathBuf]) -> Result<Vec<Option<FolderScan>>> {
-        prune::folder_scans(&self.conn, folders)
+        folders::folder_scans(&self.conn, folders)
     }
 
     /// Deletes the missing tracks among `ids`, and takes them out of the
     /// playlists; the others are left alone. Returns the ids deleted. A file
     /// that comes back is added anew.
     pub fn forget_missing(&mut self, ids: &[i64]) -> Result<Vec<i64>> {
-        prune::forget_missing(&mut self.conn, Some(ids))
+        folders::forget_missing(&mut self.conn, Some(ids))
     }
 
     /// Deletes every missing track, and takes them out of the playlists.
     /// Returns their ids.
     pub fn forget_all_missing(&mut self) -> Result<Vec<i64>> {
-        prune::forget_missing(&mut self.conn, None)
+        folders::forget_missing(&mut self.conn, None)
     }
 
     pub fn stats(&self) -> Result<LibraryStats> {

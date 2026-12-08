@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, Transaction, named_params};
 
-use super::write::FoundFile;
-use super::{StoredTrack, path_prefix_range};
+use super::compare::{StoredTrack, path_prefix_range};
+use super::walk::FoundFile;
 use crate::Result;
 
 /// The stored directory mtimes for `root` and everything under it. The

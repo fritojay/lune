@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::report::{LeftOutReason, ScanMode, ScanProgress, ScanReport};
-use super::write::FoundFile;
 use crate::db::unix_ns;
 use crate::tags::is_audio_path;
 
@@ -16,6 +15,14 @@ use crate::tags::is_audio_path;
 /// newest mtime the walk saw as well as our clock: a network share's clock
 /// can lag ours, but it had reached that mtime.
 const RACY: Duration = Duration::from_secs(2);
+
+/// A file a walk found, before its tags are read.
+pub(super) struct FoundFile {
+    pub(super) path: String,
+    pub(super) modified: Option<SystemTime>,
+    pub(super) size: u64,
+    pub(super) added: Option<SystemTime>,
+}
 
 #[derive(Default)]
 pub(super) struct Walked {

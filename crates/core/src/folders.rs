@@ -8,11 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, OptionalExtension, named_params};
 
-use super::report::ScanMode;
-use super::write::{Touched, refresh_albums};
 use crate::Result;
 use crate::db::unix_ns;
 use crate::lists;
+use crate::scan::ScanMode;
+use crate::tracks::{Touched, refresh_albums};
 
 /// When a library folder was last scanned, in Unix nanoseconds, and how
 /// long its last scan of each mode took.
@@ -126,7 +126,7 @@ fn roots(folders: &[PathBuf]) -> Option<Vec<PathBuf>> {
     Some(roots)
 }
 
-pub(super) fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+pub(crate) fn inside(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
 
@@ -249,5 +249,5 @@ pub(crate) fn forget_missing(conn: &mut Connection, ids: Option<&[i64]>) -> Resu
 }
 
 #[cfg(test)]
-#[path = "../tests/scan/prune_test.rs"]
+#[path = "tests/folders_test.rs"]
 mod tests;

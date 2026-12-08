@@ -1,44 +1,22 @@
+use std::collections::HashSet;
 use std::io;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use rusqlite::named_params;
+
 use super::*;
+use crate::folders::prune;
 use crate::query::ListTrack;
-use crate::scan::prune::prune;
-use crate::scan::write::BATCH_SIZE;
+use crate::scan::read::BATCH_SIZE;
 use crate::tag_details::{TagEntry, TrackDetails};
-use crate::test_util::{TempDir, meta, ogg_opus, wav_bytes};
+use crate::tags::READER_VERSION;
+use crate::test_util::{
+    TempDir, art, art_hashes, meta, missing_titles, ogg_opus, present_titles, scan_counting,
+    scan_tags, scan_with, wav_bytes,
+};
 use crate::{db, query};
-
-pub(super) fn scan_with(
-    conn: &mut Connection,
-    root: &Path,
-    mode: ScanMode,
-    reader: impl Fn(&Path) -> Result<TrackMeta> + Sync,
-) -> Result<ScanReport> {
-    scan_using(conn, root, mode, reader, &mut |_| {})
-}
-
-/// Scans `dir` with fake tags: each file's name maps to its metadata.
-pub(super) fn scan_tags(
-    conn: &mut Connection,
-    dir: &TempDir,
-    tags: &[(&str, TrackMeta)],
-) -> ScanReport {
-    // Paths arrive canonicalized.
-    let root = std::fs::canonicalize(dir.path()).unwrap();
-    let tags: HashMap<PathBuf, TrackMeta> = tags
-        .iter()
-        .map(|(rel, m)| (root.join(rel), m.clone()))
-        .collect();
-    scan_with(conn, dir.path(), ScanMode::Thorough, move |path: &Path| {
-        tags.get(path)
-            .cloned()
-            .ok_or(CoreError::NotADirectory(path.to_path_buf()))
-    })
-    .unwrap()
-}
 
 fn with_year(mut m: TrackMeta, year: Option<i32>) -> TrackMeta {
     m.year = year;
@@ -836,22 +814,6 @@ fn search_ids_returns_every_match_and_nothing_for_empty_input() {
     assert!(query::search_ids(&conn, "nothing").unwrap().is_empty());
 }
 
-pub(super) fn art(hash: &str) -> Option<crate::EmbeddedArt> {
-    Some(crate::EmbeddedArt {
-        hash: hash.into(),
-        mime: None,
-    })
-}
-
-pub(super) fn art_hashes(conn: &Connection) -> Vec<String> {
-    conn.prepare("SELECT hash FROM art ORDER BY hash")
-        .unwrap()
-        .query_map([], |r| r.get("hash"))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap()
-}
-
 #[test]
 fn a_changed_cover_drops_the_old_one_unless_another_track_still_has_it() {
     let dir = TempDir::new();
@@ -926,33 +888,6 @@ fn rescanning_a_folder_leaves_folders_that_share_its_name_prefix_alone() {
     .unwrap();
     assert_eq!(report.missing, 1, "{report:?}");
     assert_eq!(query::stats(&conn).unwrap().tracks, 2);
-}
-
-#[cfg(unix)]
-#[test]
-fn the_prefix_range_covers_exactly_the_paths_under_a_root() {
-    assert_eq!(
-        path_prefix_range("/music"),
-        ("/music/".to_owned(), "/music0".to_owned())
-    );
-    assert_eq!(
-        path_prefix_range("/music/"),
-        ("/music/".to_owned(), "/music0".to_owned())
-    );
-    assert_eq!(path_prefix_range("/"), ("/".to_owned(), "0".to_owned()));
-}
-
-#[cfg(windows)]
-#[test]
-fn the_prefix_range_covers_exactly_the_paths_under_a_root() {
-    assert_eq!(
-        path_prefix_range(r"\\?\C:\music"),
-        (r"\\?\C:\music\".to_owned(), r"\\?\C:\music]".to_owned())
-    );
-    assert_eq!(
-        path_prefix_range(r"\\?\C:\music\"),
-        (r"\\?\C:\music\".to_owned(), r"\\?\C:\music]".to_owned())
-    );
 }
 
 fn track_list(conn: &Connection) -> HashMap<u32, ListTrack> {
@@ -1037,42 +972,6 @@ fn the_track_list_has_each_files_codec_and_bit_rate() {
     );
 }
 
-/// Scans `root`, tagging each file with its name as the title. Returns the
-/// report and how many files had their tags read.
-pub(super) fn scan_counting(
-    conn: &mut Connection,
-    root: &Path,
-    mode: ScanMode,
-) -> (ScanReport, usize) {
-    let reads = AtomicUsize::new(0);
-    let report = scan_with(conn, root, mode, |path: &Path| {
-        reads.fetch_add(1, Ordering::Relaxed);
-        let mut m = meta("A", "Album", 1);
-        m.title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-        Ok(m)
-    })
-    .unwrap();
-    (report, reads.into_inner())
-}
-
-pub(super) fn present_titles(conn: &Connection) -> Vec<String> {
-    let mut titles: Vec<String> = query::track_list(conn)
-        .unwrap()
-        .into_iter()
-        .map(|t| t.title)
-        .collect();
-    titles.sort();
-    titles
-}
-
-pub(super) fn missing_titles(conn: &Connection) -> Vec<String> {
-    query::missing_tracks(conn)
-        .unwrap()
-        .into_iter()
-        .map(|t| t.title)
-        .collect()
-}
-
 #[test]
 fn a_deleted_file_is_kept_as_missing_and_hidden_from_the_library() {
     let dir = TempDir::new();
@@ -1144,7 +1043,7 @@ fn a_returning_file_forgotten_before_its_scan_restores_it_is_found_by_the_next_q
             &mut |_| {},
             &|| false,
             &mut |write| {
-                crate::scan::prune::forget_missing(&mut conn, None).unwrap();
+                crate::folders::forget_missing(&mut conn, None).unwrap();
                 apply(&mut conn, write)
             },
         )

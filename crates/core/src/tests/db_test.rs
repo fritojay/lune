@@ -350,7 +350,7 @@ fn a_v16_database_keeps_its_folder_scans_with_no_thorough_scan_recorded() {
         .unwrap();
     migrate(&conn).unwrap();
     assert_eq!(
-        crate::scan::prune::folder_scans(&conn, &[std::path::PathBuf::from("/music")]).unwrap(),
+        crate::folders::folder_scans(&conn, &[std::path::PathBuf::from("/music")]).unwrap(),
         [Some(crate::FolderScan {
             scanned_ns: 5,
             thorough_ns: None,
@@ -374,7 +374,7 @@ fn a_v18_database_keeps_its_folder_scans_with_no_scan_times() {
     .unwrap();
     migrate(&conn).unwrap();
     assert_eq!(
-        crate::scan::prune::folder_scans(&conn, &[std::path::PathBuf::from("/music")]).unwrap(),
+        crate::folders::folder_scans(&conn, &[std::path::PathBuf::from("/music")]).unwrap(),
         [Some(crate::FolderScan {
             scanned_ns: 5,
             thorough_ns: Some(5),

@@ -7,11 +7,11 @@ use crate::db;
 use crate::lists::Playlist;
 use crate::query;
 use crate::scan::ScanMode;
-use crate::scan::tests::{
-    art, art_hashes, missing_titles, present_titles, scan_counting, scan_tags,
-};
 use crate::tags::TrackMeta;
-use crate::test_util::{TempDir, meta, non_utf8_name};
+use crate::test_util::{
+    TempDir, art, art_hashes, meta, missing_titles, non_utf8_name, present_titles, scan_counting,
+    scan_tags,
+};
 
 /// [`prune`] to `folders` as they resolve now.
 fn prune_resolving(conn: &mut Connection, folders: &[PathBuf]) -> Result<Option<Vec<i64>>> {

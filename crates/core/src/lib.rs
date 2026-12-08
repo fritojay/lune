@@ -5,6 +5,7 @@ mod art;
 mod browse;
 mod db;
 mod error;
+mod folders;
 mod id3_repair;
 mod lenient;
 mod library;
@@ -22,6 +23,7 @@ mod tags;
 #[cfg(test)]
 #[path = "tests/test_util.rs"]
 mod test_util;
+mod tracks;
 mod watch;
 mod window_state;
 
@@ -30,6 +32,7 @@ pub use browse::{
     TrackFilter, View, after_heading_click, file_type, menu_choice, sort_state,
 };
 pub use error::{CoreError, Result};
+pub use folders::{FolderScan, tracks_outside};
 pub use library::Library;
 pub use lists::{ListId, Playlist};
 pub use paths::{
@@ -43,8 +46,8 @@ pub use replaygain::{
     clamp_db, gain_source,
 };
 pub use scan::{
-    FolderScan, LeftOut, LeftOutCounts, LeftOutReason, NewTrack, ScanApplied, ScanMode,
-    ScanProgress, ScanReport, ScanWrite, tracks_outside,
+    LeftOut, LeftOutCounts, LeftOutReason, ScanApplied, ScanMode, ScanProgress, ScanReport,
+    ScanWrite,
 };
 pub use settings::{
     ColorScheme, DEFAULT_SCROLL_SPEED, SCROLL_SPEEDS, Settings, THOROUGH_SCAN_EVERY, add_folder,
@@ -52,5 +55,6 @@ pub use settings::{
 };
 pub use tag_details::{AudioProperties, PictureInfo, TagEntry, TrackDetails};
 pub use tags::{EmbeddedArt, PLAYABLE_CODECS, TrackMeta, is_audio_path, read_track_meta};
+pub use tracks::NewTrack;
 pub use watch::{FolderWatcher, collapse_nested};
 pub use window_state::{BrowseState, MAX_VOLUME_PERCENT, WindowState};
