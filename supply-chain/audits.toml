@@ -1,7 +1,15 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.lofty]]
+who = "fritojay <60239961+fritojay@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.25.5 -> 0.26.0"
+
+[[audits.lofty_attr]]
+who = "fritojay <60239961+fritojay@users.noreply.github.com>"
+criteria = "safe-to-deploy"
+delta = "0.13.0 -> 0.14.0"
 
 [[trusted.aho-corasick]]
 criteria = "safe-to-deploy"
@@ -50,6 +58,12 @@ criteria = "safe-to-deploy"
 user-id = 539 # Josh Stone (cuviper)
 start = "2019-05-22"
 end = "2027-11-27"
+
+[[trusted.byteorder]]
+criteria = "safe-to-deploy"
+user-id = 189 # Andrew Gallant (BurntSushi)
+start = "2019-06-09"
+end = "2027-12-08"
 
 [[trusted.caseless]]
 criteria = "safe-to-deploy"
