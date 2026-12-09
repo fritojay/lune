@@ -207,3 +207,23 @@ fn an_own_file_is_replaced_whole_and_no_temp_file_is_left_even_when_it_fails() {
     names.sort();
     assert_eq!(names, ["busy", "config.toml"]);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_debug_build_never_shares_the_installed_apps_folders() {
+    let installed = directories::ProjectDirs::from("io.github", "fritojay", "Lune").unwrap();
+    let installed = [
+        installed.data_dir(),
+        installed.config_dir(),
+        installed.cache_dir(),
+    ];
+    let dirs = dirs_for(None).unwrap();
+    for own in [&dirs.data, &dirs.config, &dirs.cache] {
+        for theirs in installed {
+            assert!(
+                !own.starts_with(theirs) && !theirs.starts_with(own),
+                "{own:?} and {theirs:?}"
+            );
+        }
+    }
+}

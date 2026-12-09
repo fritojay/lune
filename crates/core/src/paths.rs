@@ -11,6 +11,14 @@ use crate::{CoreError, Result};
 /// and a `data` folder beside it is someone else's.
 const PORTABLE_DIR: &str = "data";
 
+/// A debug build keeps its own library, settings, and cache, so it can run
+/// beside the installed app without touching its library.
+const APP_NAME: &str = if cfg!(debug_assertions) {
+    "Lune Dev"
+} else {
+    "Lune"
+};
+
 #[derive(Debug)]
 struct Dirs {
     data: PathBuf,
@@ -32,7 +40,7 @@ fn dirs_for(exe: Option<&Path>) -> Result<Dirs> {
     if let Some(dirs) = exe.and_then(portable_dirs) {
         return Ok(dirs);
     }
-    let project = directories::ProjectDirs::from("io.github", "fritojay", "Lune")
+    let project = directories::ProjectDirs::from("io.github", "fritojay", APP_NAME)
         .ok_or(CoreError::NoHomeDir)?;
     Ok(Dirs {
         data: project.data_dir().to_path_buf(),

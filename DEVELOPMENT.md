@@ -177,7 +177,7 @@ Music files are only ever read. The app writes only its own database. Links insi
 
 In the dev container, the host's `~/Test-Music` is mounted read-only at `/music`, so add `/music` as a library folder there.
 
-The database lives in the platform data directory (`~/.local/share/lune/` on Linux, `~/Library/Application Support/io.github.fritojay.Lune/` on macOS, `%APPDATA%\fritojay\Lune\data\` on Windows). On Windows, a folder named `data` beside the executable takes the place of all three platform folders (data, config, cache), as in the Windows zip. Use the app's `--db <path>` to keep a separate one while developing (see [Run the desktop app](#run-the-desktop-app)).
+The database lives in the platform data directory (`~/.local/share/lune/` on Linux, `~/Library/Application Support/io.github.fritojay.Lune/` on macOS, `%APPDATA%\fritojay\Lune\data\` on Windows). On Windows, a folder named `data` beside the executable takes the place of all three platform folders (data, config, cache), as in the Windows zip. A debug build (`just run`, `cargo run`) uses its own folders instead, named `Lune Dev` (`~/.local/share/lunedev/`, `~/Library/Application Support/io.github.fritojay.Lune-Dev/`, `%APPDATA%\fritojay\Lune Dev\`), so it never touches the installed app's library and can run while that one is open. A release build from source (`cargo run --release`) uses the installed app's: give it `--db` and `--config` (see [Run the desktop app](#run-the-desktop-app)).
 
 ## Package the app
 
