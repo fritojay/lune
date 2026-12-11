@@ -27,7 +27,7 @@ use std::time::{Duration, SystemTime};
 
 use lune_core::{
     Catalog, FolderScan, FolderWatcher, LeftOut, ListId, MissingTrack, Playlist, Queue, ScanMode,
-    ScanReport, Settings, THOROUGH_SCAN_EVERY,
+    ScanReport, Settings, SortOrder, THOROUGH_SCAN_EVERY,
 };
 
 use self::coordinator::Coordinator;
@@ -66,6 +66,8 @@ pub enum Job {
     /// Deletes these tracks if they are missing.
     ForgetMissing(Vec<i64>),
     ForgetAllMissing,
+    /// Sends the library again, in this order.
+    SortOrder(SortOrder),
     /// From a folder's watch setup.
     Watched(WatchSetup),
     /// From a folder's probe.
@@ -203,7 +205,8 @@ impl LibraryService {
     /// The library is pruned to `folders` at startup, or kept as is for
     /// `None` ([`Store::startup_folders`](crate::api::preferences::Store::startup_folders)).
     /// `thumbnail_dir`, if any, is cleared of stale covers after the startup
-    /// scan, which `startup_scan` picks the mode of. Each folder is
+    /// scan, which `startup_scan` picks the mode of. The library is sent in
+    /// `sort_order`. Each folder is
     /// rescanned [`RESCAN_EVERY`] after its last scan of the whole folder,
     /// by the wall clock `now` (`SystemTime::now` outside tests). Watched changes are sent
     /// `publish_delay` after the first of them, unless a job sends them first.
@@ -221,6 +224,7 @@ impl LibraryService {
         folders: Option<Vec<PathBuf>>,
         thumbnail_dir: Option<PathBuf>,
         startup_scan: StartupScan,
+        sort_order: SortOrder,
         publish_delay: Duration,
         stall_deadline: Duration,
         now: impl Fn() -> SystemTime + Send + 'static,
@@ -236,6 +240,7 @@ impl LibraryService {
             folders: Vec::new(),
             thumbnail_dir,
             startup_scan,
+            sort_order,
             publish_delay,
             stall_deadline,
             now: Box::new(now),

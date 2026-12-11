@@ -254,6 +254,67 @@ fn the_year_view_orders_albums_by_max_year_and_keeps_album_track_order() {
     assert_eq!(ids(&catalog, &view), [4]);
 }
 
+/// In `track_list` order, which is lexicographical.
+fn articles() -> Vec<ListTrack> {
+    vec![
+        ListTrack {
+            title: "A Zoo".to_owned(),
+            ..track(1, "Air", 10, "Moon Safari", Some(1998))
+        },
+        track(2, "Beatles", 20, "Help!", Some(1965)),
+        track(3, "Blur", 30, "Parklife", Some(1994)),
+        track(4, "The Beatles", 40, "A Hard Day's Night", Some(1969)),
+        track(5, "The Beatles", 41, "Abbey Road", Some(1969)),
+    ]
+}
+
+#[test]
+fn natural_order_lists_names_without_a_leading_article_and_keeps_names_that_differ_by_one_apart() {
+    for (order, expected) in [
+        (SortOrder::Lexicographical, [1, 2, 3, 4, 5]),
+        (SortOrder::Natural, [1, 2, 5, 4, 3]),
+    ] {
+        let catalog = Catalog::with_sort_order(articles(), order);
+        let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
+        assert_eq!(ids(&catalog, &view), expected, "{order:?}");
+        let newest = catalog.newest_first(view.clone(), Grouping::AlbumArtist);
+        assert_eq!(ids(&catalog, &newest), expected, "{order:?}");
+        let artist = Sort {
+            column: SortColumn::Artist,
+            descending: false,
+        };
+        let sorted = catalog.sorted(view.clone(), artist);
+        assert_eq!(ids(&catalog, &sorted), expected, "{order:?}");
+    }
+
+    let catalog = Catalog::with_sort_order(articles(), SortOrder::Natural);
+    for grouping in [Grouping::AlbumArtist, Grouping::Artist] {
+        let filters = catalog.filters(grouping, &TrackFilter::All);
+        assert_eq!(
+            labels(&filters)[1..],
+            [("Air", 1), ("Beatles", 1), ("The Beatles", 2), ("Blur", 1)],
+            "{grouping:?}"
+        );
+    }
+    let albums = catalog.filters(Grouping::Album, &TrackFilter::All);
+    assert_eq!(
+        labels(&albums)[1..],
+        [
+            ("Moon Safari", 1),
+            ("Help!", 1),
+            ("Abbey Road", 1),
+            ("A Hard Day's Night", 1),
+            ("Parklife", 1),
+        ]
+    );
+    let title = Sort {
+        column: SortColumn::Title,
+        descending: false,
+    };
+    let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
+    assert_eq!(ids(&catalog, &catalog.sorted(view, title)), [2, 3, 4, 5, 1]);
+}
+
 #[test]
 fn newest_first_puts_each_album_artists_newest_album_first_and_unknown_last() {
     let catalog = Catalog::new(vec![
@@ -554,6 +615,14 @@ fn picked_view(catalog: &Catalog, grouping: Grouping, pick: Index, search: &Trac
 }
 
 proptest! {
+    #[test]
+    fn the_default_order_keeps_the_track_list_order(tracks in arb_tracks()) {
+        let expected: Vec<i64> = tracks.iter().map(|t| t.id).collect();
+        let catalog = Catalog::new(tracks);
+        let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
+        prop_assert_eq!(ids(&catalog, &view), expected);
+    }
+
     #[test]
     fn the_filter_counts_add_up_to_all_and_each_is_the_size_of_its_view_of_whole_album_runs(
         tracks in arb_tracks(),

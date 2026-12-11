@@ -41,10 +41,11 @@ pub struct LibraryManagerRust {
 impl cxx_qt::Initialize for qobject::LibraryManager {
     fn initialize(mut self: Pin<&mut Self>) {
         let qt_thread = self.qt_thread();
-        let (folders, startup_scan, load_error) = with_store(|store| {
+        let (folders, startup_scan, sort_order, load_error) = with_store(|store| {
             (
                 store.startup_folders(),
                 StartupScan::from_settings(store.settings()),
+                store.settings().sort_order,
                 store.take_load_error(),
             )
         });
@@ -54,6 +55,7 @@ impl cxx_qt::Initialize for qobject::LibraryManager {
             folders,
             Some(crate::config().thumbnail_dir.clone()),
             startup_scan,
+            sort_order,
             PUBLISH_DELAY,
             STALL_DEADLINE,
             SystemTime::now,
@@ -168,6 +170,11 @@ impl qobject::LibraryManager {
 
     pub(crate) fn rescan(self: Pin<&mut Self>) {
         self.send(Job::RescanAll);
+    }
+
+    pub(crate) fn resort(self: Pin<&mut Self>) {
+        let order = with_store(|store| store.settings().sort_order);
+        self.send(Job::SortOrder(order));
     }
 
     pub(crate) fn forget_missing(self: Pin<&mut Self>, id: i64) {

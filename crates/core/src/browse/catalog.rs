@@ -16,6 +16,7 @@ use crate::db::unix_ns;
 use crate::lists::Playlist;
 use crate::normalize;
 use crate::query::ListTrack;
+use crate::settings::SortOrder;
 use crate::window_state::BrowseState;
 
 /// One entry of the filter pane.
@@ -84,8 +85,10 @@ pub struct Browsed {
 #[derive(Clone)]
 pub struct Catalog {
     /// In album artist order: album artist key, album year (Unknown last),
-    /// album title key, album, then album track order.
+    /// album title key, album, then album track order. Keys compare by
+    /// [`ordered`] in `sort_order`.
     tracks: Vec<ListTrack>,
+    sort_order: SortOrder,
     /// Per field, by discriminant: the keys of each track for
     /// [`KeyKind::Text`] fields, empty for the rest.
     text_keys: [Vec<String>; Field::ALL.len()],
@@ -107,6 +110,23 @@ pub struct Catalog {
 impl Catalog {
     /// `tracks` must be in [`crate::Library::track_list`] order.
     pub fn new(tracks: Vec<ListTrack>) -> Self {
+        Self::with_sort_order(tracks, SortOrder::default())
+    }
+
+    /// [`Catalog::new`], listing albums, album artists, artists, and titles
+    /// in `sort_order`.
+    pub fn with_sort_order(mut tracks: Vec<ListTrack>, sort_order: SortOrder) -> Self {
+        fn album(t: &ListTrack, order: SortOrder) -> impl Ord + '_ {
+            (
+                ordered(&t.album_artist_key, order),
+                t.album_year.is_none(),
+                t.album_year,
+                ordered(&t.album_key, order),
+                t.album_id,
+            )
+        }
+        // Stable, so each album keeps its track order.
+        tracks.sort_by(|a, b| album(a, sort_order).cmp(&album(b, sort_order)));
         let text_keys = Field::ALL.map(|field| match field.def().key {
             KeyKind::Text(text) => keys_of(tracks.iter().map(text)),
             KeyKind::Stored(_) | KeyKind::Album | KeyKind::AlbumYear => Vec::new(),
@@ -120,6 +140,7 @@ impl Catalog {
         let by_id = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         Self {
             tracks,
+            sort_order,
             text_keys,
             title_keys,
             multi_disc,
@@ -250,7 +271,14 @@ impl Catalog {
         let mut values: Vec<(usize, Filter)> = values.into_values().collect();
         match def.values {
             ValueOrder::ByGrouping => values.sort_unstable_by_key(|(position, _)| *position),
-            ValueOrder::ByValue => values.sort_unstable_by(|a, b| a.1.value.cmp(&b.1.value)),
+            ValueOrder::ByValue => {
+                values.sort_unstable_by(|(_, a), (_, b)| match (&a.value, &b.value) {
+                    (FilterValue::Text(x), FilterValue::Text(y)) if def.ignores_articles => {
+                        ordered(x, self.sort_order).cmp(&ordered(y, self.sort_order))
+                    }
+                    (x, y) => x.cmp(y),
+                })
+            }
         }
         let mut filters = Vec::with_capacity(values.len() + 1);
         filters.push(Filter::all(field, all));
@@ -342,7 +370,9 @@ impl Catalog {
         match grouping.def().order.def().direction {
             // Stable, so the order within each year is kept.
             Direction::UserPicks { within } => {
-                albums.sort_by_key(|album| (within(first(album)), year(album)));
+                albums.sort_by_key(|album| {
+                    (ordered(within(first(album)), self.sort_order), year(album))
+                });
             }
             Direction::AlwaysNewestFirst => return view,
         }
@@ -497,15 +527,18 @@ impl Catalog {
                 descending,
             ),
             SortColumn::Title => missing_last(
-                Some(&self.title_keys[a]),
-                Some(&self.title_keys[b]),
+                Some(ordered(&self.title_keys[a], self.sort_order)),
+                Some(ordered(&self.title_keys[b], self.sort_order)),
                 descending,
             ),
-            SortColumn::Artist => missing_last(
-                Some(self.text_key(Field::Artist, a)).filter(|k| !k.is_empty()),
-                Some(self.text_key(Field::Artist, b)).filter(|k| !k.is_empty()),
-                descending,
-            ),
+            SortColumn::Artist => {
+                let artist = |i| {
+                    Some(self.text_key(Field::Artist, i))
+                        .filter(|k| !k.is_empty())
+                        .map(|k| ordered(k, self.sort_order))
+                };
+                missing_last(artist(a), artist(b), descending)
+            }
             // lofty reports 0 when it can't read the length.
             SortColumn::Duration => missing_last(
                 (x.duration_ms > 0).then_some(x.duration_ms),
@@ -516,6 +549,13 @@ impl Catalog {
             SortColumn::BitRate => missing_last(x.bitrate_kbps, y.bitrate_kbps, descending),
         }
     }
+}
+
+/// How `key`, a [`normalize::key`], compares in `order`: by its
+/// [`normalize::sort_key`], then by the whole key, so keys that differ only
+/// by an article stay apart.
+fn ordered(key: &str, order: SortOrder) -> (&str, &str) {
+    (normalize::sort_key(key, order), key)
 }
 
 /// [`normalize::key`] of each of `texts`, computed once per distinct text:

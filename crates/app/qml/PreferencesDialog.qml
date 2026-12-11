@@ -16,6 +16,13 @@ AppDialog {
 
     signal showLeftOutRequested()
 
+    Connections {
+        target: Preferences
+        function onSortOrderChanged() {
+            Library.resort()
+        }
+    }
+
     // A tint of the text color: palette.mid barely shows on macOS.
     component SectionDivider: Divider {
         Layout.fillWidth: true

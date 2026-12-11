@@ -43,12 +43,14 @@ impl Field {
                 key: KeyKind::Stored(|t| &t.album_artist_key),
                 label: |t| t.album_artist.clone(),
                 missing: "Unknown Artist",
+                ignores_articles: true,
                 ..FieldDef::TEXT
             },
             Self::Artist => FieldDef {
                 key: KeyKind::Text(|t| t.artist.as_deref().unwrap_or_default()),
                 label: |t| t.artist.clone().unwrap_or_default(),
                 missing: "Unknown Artist",
+                ignores_articles: true,
                 ..FieldDef::TEXT
             },
             Self::Album => FieldDef {
@@ -58,6 +60,7 @@ impl Field {
                 detail: Some(|t| t.album_artist.clone()),
                 reversible: false,
                 missing: "Unknown Album",
+                ignores_articles: false,
             },
             Self::Year => FieldDef {
                 key: KeyKind::AlbumYear,
@@ -104,6 +107,9 @@ pub(super) struct FieldDef {
     /// lists the values in reverse.
     pub(super) reversible: bool,
     pub(super) missing: &'static str,
+    /// Whether [`SortOrder::Natural`](crate::SortOrder::Natural) lists the
+    /// values without a leading article, for [`ValueOrder::ByValue`].
+    pub(super) ignores_articles: bool,
 }
 
 impl FieldDef {
@@ -116,6 +122,7 @@ impl FieldDef {
         detail: None,
         reversible: false,
         missing: "",
+        ignores_articles: false,
     };
 }
 

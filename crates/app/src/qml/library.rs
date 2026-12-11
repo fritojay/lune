@@ -62,6 +62,10 @@ pub mod qobject {
         #[qinvokable]
         fn rescan(self: Pin<&mut LibraryManager>);
 
+        /// Lists the library again in the saved sort order.
+        #[qinvokable]
+        fn resort(self: Pin<&mut LibraryManager>);
+
         #[qinvokable]
         #[cxx_name = "forgetMissing"]
         fn forget_missing(self: Pin<&mut LibraryManager>, id: i64);

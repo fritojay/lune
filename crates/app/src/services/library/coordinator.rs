@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lune_core::{Catalog, FolderScan, LeftOut, Library, Queue, ScanMode};
+use lune_core::{Catalog, FolderScan, LeftOut, Library, Queue, ScanMode, SortOrder};
 
 use super::reach::{PROBE_DEADLINE, Reach, Watching};
 use super::scans::{Running, Scan};
@@ -31,6 +31,7 @@ pub(super) struct Coordinator {
     pub(super) folders: Vec<PathBuf>,
     pub(super) thumbnail_dir: Option<PathBuf>,
     pub(super) startup_scan: StartupScan,
+    pub(super) sort_order: SortOrder,
     pub(super) publish_delay: Duration,
     pub(super) stall_deadline: Duration,
     pub(super) now: Box<dyn Fn() -> SystemTime + Send>,
@@ -150,6 +151,10 @@ impl Coordinator {
             }
             Job::ForgetMissing(ids) => self.send_write(Write::ForgetMissing(Some(ids))),
             Job::ForgetAllMissing => self.send_write(Write::ForgetMissing(None)),
+            Job::SortOrder(order) => {
+                self.sort_order = order;
+                self.publish_library();
+            }
             Job::Watched(setup) => self.watched(setup),
             Job::Probed(probe) => self.probed(probe),
             Job::Scanned { id, result, took } => self.scanned(id, result, took),
@@ -239,7 +244,7 @@ impl Coordinator {
 
     fn startup(&mut self, folders: Option<Vec<PathBuf>>) {
         let opened = Library::open(&self.db_path).and_then(|library| {
-            let catalog = Catalog::new(library.track_list()?);
+            let catalog = Catalog::with_sort_order(library.track_list()?, self.sort_order);
             let queue = library.load_queue()?;
             let playlists = SavedPlaylists {
                 playlists: library.playlists()?,
@@ -493,7 +498,10 @@ impl Coordinator {
             return;
         };
         match library.track_list() {
-            Ok(tracks) => (self.notify)(Update::Library(Catalog::new(tracks))),
+            Ok(tracks) => {
+                let catalog = Catalog::with_sort_order(tracks, self.sort_order);
+                (self.notify)(Update::Library(catalog));
+            }
             Err(err) => self.error(format!("Could not read the library: {err}")),
         }
         self.publish_missing();

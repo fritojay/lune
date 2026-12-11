@@ -1,7 +1,8 @@
 use proptest::prelude::*;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
-use super::key;
+use super::{key, sort_key};
+use crate::SortOrder;
 
 #[test]
 fn keys_fold_case_composition_and_whitespace() {
@@ -9,6 +10,24 @@ fn keys_fold_case_composition_and_whitespace() {
     assert_eq!(key("STRASSE"), key("stra\u{df}e"));
     assert_eq!(key("  The\tWall \n"), "the wall");
     assert_eq!(key(""), "");
+}
+
+#[test]
+fn natural_sort_keys_drop_one_leading_english_article() {
+    let cases = [
+        ("the beatles", "beatles"),
+        ("a tribe called quest", "tribe called quest"),
+        ("an horse", "horse"),
+        ("the the", "the"),
+        ("the", "the"),
+        ("theory of a deadman", "theory of a deadman"),
+        ("anthrax", "anthrax"),
+        ("die antwoord", "die antwoord"),
+    ];
+    for (key, natural) in cases {
+        assert_eq!(sort_key(key, SortOrder::Natural), natural, "{key}");
+        assert_eq!(sort_key(key, SortOrder::Lexicographical), key, "{key}");
+    }
 }
 
 /// Random words, and ones whose case folding decomposes or expands them.
