@@ -118,6 +118,31 @@ fn id3v2_3_frames_are_named_as_lofty_upgrades_them() {
     assert_eq!(tags, [entry("ID3v2.3", "TDRC", "1999")]);
 }
 
+/// Lofty 0.26 rejects these frames as too short for their kind.
+#[test]
+fn a_frame_lofty_cannot_read_even_after_a_repair_is_skipped_and_the_rest_is_read() {
+    let dir = TempDir::new();
+    let cases = [
+        ("a POPM without its play count", &b"POPM"[..], &b"\0\0"[..]),
+        ("an empty IPLS", b"IPLS", b"\x01"),
+    ];
+    for (case, id, body) in cases {
+        let frames = [
+            id3_frame(3, b"TIT2", 0, b"\x00Booyah"),
+            id3_frame(3, id.try_into().unwrap(), 0, body),
+            // Only a repair reads its year.
+            id3_frame(3, b"TYER", 0, b"\x002016\x002016\x00"),
+            id3_frame(3, b"TPE1", 0, b"\x00Showtek"),
+        ];
+        let path = dir.write("1.mp3", &mp3(id3_tag(3, 0, &frames, 16)));
+
+        let meta = read_track_meta(&path).unwrap_or_else(|err| panic!("{case}: {err}"));
+        assert_eq!(meta.title.as_deref(), Some("Booyah"), "{case}");
+        assert_eq!(meta.artist.as_deref(), Some("Showtek"), "{case}");
+        assert_eq!(meta.year, Some(2016), "{case}");
+    }
+}
+
 #[test]
 fn an_ogg_opus_file_reads_as_opus() {
     let dir = TempDir::new();

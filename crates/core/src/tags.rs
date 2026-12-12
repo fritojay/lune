@@ -83,8 +83,8 @@ pub struct EmbeddedArt {
 /// re-reads every track stored by an older version.
 pub(crate) const READER_VERSION: i64 = 5;
 
-/// The parsing mode of every read, which [`crate::id3_repair`] checks frames
-/// with.
+/// The parsing mode of every read but the last-resort relaxed one (see
+/// [`read_parsed`]), which [`crate::id3_repair`] checks frames with.
 pub(crate) const PARSING_MODE: ParsingMode = ParsingMode::BestAttempt;
 
 /// What every read starts from. [`crate::id3_repair`] checks frames as lofty
@@ -159,8 +159,54 @@ pub(crate) struct Parsed {
     mp4_codec: Option<Mp4Codec>,
 }
 
-/// Goes through [`crate::id3_repair`] when lofty rejects the file's ID3v2 tag.
+/// Goes through [`crate::id3_repair`] when lofty rejects the file's ID3v2
+/// tag, then, if lofty still rejects the file, reads it again in
+/// [`ParsingMode::Relaxed`], which skips what lofty can't read (such as an
+/// ID3v2 frame too short for its kind) rather than rejecting the file. Only
+/// as a last resort: a relaxed read also skips what a repair recovers, such
+/// as the year of a TYER with two values. The error is from the stricter
+/// read, which names what lofty can't read.
 fn read_parsed(path: &Path, options: ParseOptions, listing: Listing) -> Result<Parsed> {
+    let tag_err = |cause| CoreError::Tags {
+        path: path.to_path_buf(),
+        cause,
+    };
+    let (file_type, cause) = match read_file(path, options, listing)? {
+        (_, Ok(parsed)) => return Ok(parsed),
+        (file_type, Err(cause)) => (file_type, cause),
+    };
+    let mut relaxed = options;
+    relaxed.parsing_mode(ParsingMode::Relaxed);
+    // An MP4 file has no ID3v2 tag to repair.
+    let repaired = (file_type != Some(FileType::Mp4))
+        .then(|| crate::id3_repair::read_repaired(path, options, listing))
+        .flatten();
+    let (cause, retried) = match repaired {
+        Some(Ok(parsed)) => return Ok(parsed),
+        Some(Err(cause)) => (
+            cause,
+            crate::id3_repair::read_repaired(path, relaxed, listing),
+        ),
+        None => (cause, Some(read_file(path, relaxed, listing)?.1)),
+    };
+    match retried {
+        Some(Ok(parsed)) => {
+            tracing::debug!(path = %path.display(), %cause, "read tags in relaxed mode");
+            Ok(parsed)
+        }
+        _ => Err(tag_err(cause)),
+    }
+}
+
+/// `path` as lofty reads it with `options`, and its type.
+fn read_file(
+    path: &Path,
+    options: ParseOptions,
+    listing: Listing,
+) -> Result<(
+    Option<FileType>,
+    std::result::Result<Parsed, FileParseError>,
+)> {
     let io_err = |source| CoreError::Io {
         path: path.to_path_buf(),
         source,
@@ -171,19 +217,10 @@ fn read_parsed(path: &Path, options: ParseOptions, listing: Listing) -> Result<P
         .guess_file_type()
         .map_err(io_err)?;
     let file_type = probe.file_type();
-    let tag_err = |cause| CoreError::Tags {
-        path: path.to_path_buf(),
-        cause,
-    };
-    match parse(&mut probe.into_inner(), file_type, options, listing) {
-        Ok(parsed) => Ok(parsed),
-        // An MP4 file has no ID3v2 tag to repair.
-        Err(cause) if file_type == Some(FileType::Mp4) => Err(tag_err(cause)),
-        Err(cause) => match crate::id3_repair::read_repaired(path, options, listing) {
-            Some(repaired) => repaired.map_err(tag_err),
-            None => Err(tag_err(cause)),
-        },
-    }
+    Ok((
+        file_type,
+        parse(&mut probe.into_inner(), file_type, options, listing),
+    ))
 }
 
 /// Reads `reader` as a `file_type` file. Each format is read through its
