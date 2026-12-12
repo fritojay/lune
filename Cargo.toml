@@ -4,7 +4,7 @@ members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/cli", 
 default-members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/cli", "crates/app"]
 
 [workspace.package]
-version = "1.2.9"
+version = "1.2.10"
 edition = "2024"
 # Highest MSRV among dependencies (lofty, rusqlite). Checked in CI (msrv job).
 rust-version = "1.89"
