@@ -3,17 +3,16 @@
 
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::mpsc::{self, Sender};
 
-use cxx_qt::{CxxQtThread, CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
-use lune_core::{TagEntry, TrackProperties, file_type};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
+use lune_core::TrackProperties as CoreProperties;
+use lune_core::{TagEntry, file_type};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QThreadHandle, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
 use crate::platform::clipboard;
 use crate::platform::file_manager::{self, FileManager};
-use crate::qml::properties::qobject;
 use crate::services::format;
 use crate::services::library::connections;
 use crate::services::property::set;
@@ -39,12 +38,12 @@ const ROLES: &[Role<Row>] = &[
 ];
 
 #[derive(Default)]
-pub struct PropertiesModelRust {
-    pub(crate) title: QString,
-    pub(crate) loading: bool,
-    pub(crate) found: bool,
-    pub(crate) revealable: bool,
-    pub(crate) message: QString,
+pub struct TrackProperties {
+    title: String,
+    loading: bool,
+    found: bool,
+    revealable: bool,
+    message: String,
     rows: Vec<Row>,
     json: String,
     file: Option<PathBuf>,
@@ -70,7 +69,7 @@ struct Shown {
 }
 
 impl Shown {
-    fn of(read: &lune_core::Result<Option<TrackProperties>>) -> Self {
+    fn of(read: &lune_core::Result<Option<CoreProperties>>) -> Self {
         let properties = match read {
             Ok(Some(properties)) => properties,
             Ok(None) => return Self::message(GONE),
@@ -103,12 +102,53 @@ impl Shown {
     }
 }
 
-impl qobject::PropertiesModel {
-    pub(crate) fn show(mut self: Pin<&mut Self>, track_id: i64) {
-        let generation = self.as_mut().open(Shown::default(), true);
-        let reads = match self.as_mut().rust_mut().reads.take() {
+#[qobject(Singleton, Base = QAbstractItemModel, ConvertToCamelCase)]
+impl TrackProperties {
+    qproperty!("title", Read = title, Notify = title_changed);
+    qproperty!("loading", Read = loading, Notify = loading_changed);
+    qproperty!("found", Read = found, Notify = found_changed);
+    qproperty!("revealable", Read = revealable, Notify = revealable_changed);
+    qproperty!("message", Read = message, Notify = message_changed);
+
+    #[qsignal]
+    fn title_changed(&mut self);
+    #[qsignal]
+    fn loading_changed(&mut self);
+    #[qsignal]
+    fn found_changed(&mut self);
+    #[qsignal]
+    fn revealable_changed(&mut self);
+    #[qsignal]
+    fn message_changed(&mut self);
+    #[qsignal]
+    fn shown(&mut self);
+
+    fn title(&self) -> &String {
+        &self.title
+    }
+
+    fn loading(&self) -> bool {
+        self.loading
+    }
+
+    fn found(&self) -> bool {
+        self.found
+    }
+
+    fn revealable(&self) -> bool {
+        self.revealable
+    }
+
+    fn message(&self) -> &String {
+        &self.message
+    }
+
+    #[qslot]
+    fn show(&mut self, track_id: i64) {
+        let generation = self.open(Shown::default(), true);
+        let reads = match self.reads.take() {
             Some(reads) => reads,
-            None => match start_reads(self.qt_thread()) {
+            None => match start_reads(self.get_thread_handle()) {
                 Ok(reads) => reads,
                 Err(err) => {
                     session::report_error(&format!("Properties are unavailable: {err}"));
@@ -118,15 +158,16 @@ impl qobject::PropertiesModel {
             },
         };
         if reads.send((generation, track_id)).is_ok() {
-            self.as_mut().rust_mut().reads = Some(reads);
+            self.reads = Some(reads);
         } else {
             // The thread is gone; the next `show` starts another.
             self.fail(generation);
         }
     }
 
-    pub(crate) fn show_selected(
-        mut self: Pin<&mut Self>,
+    #[qslot]
+    fn show_selected(
+        &mut self,
         view_track_id: i64,
         view_selected_at: i64,
         queue_track_id: i64,
@@ -138,7 +179,7 @@ impl qobject::PropertiesModel {
         ) {
             Some(track_id) if track_id >= 0 => self.show(track_id),
             Some(_) => {
-                self.as_mut().open(Shown::message(GONE), false);
+                self.open(Shown::message(GONE), false);
             }
             None => {}
         }
@@ -146,64 +187,57 @@ impl qobject::PropertiesModel {
 
     /// Shows `shown` in the dialog, asking for it, and returns the new
     /// generation.
-    fn open(mut self: Pin<&mut Self>, shown: Shown, loading: bool) -> u64 {
+    fn open(&mut self, shown: Shown, loading: bool) -> u64 {
         let generation = self.generation + 1;
-        self.as_mut().rust_mut().generation = generation;
-        self.as_mut().display(shown);
-        set!(self, loading, loading_changed, loading);
-        self.as_mut().shown();
+        self.generation = generation;
+        self.display(shown);
+        set!(self.loading, loading_changed, loading);
+        self.shown();
         generation
     }
 
-    fn apply(
-        mut self: Pin<&mut Self>,
-        generation: u64,
-        read: lune_core::Result<Option<TrackProperties>>,
-    ) {
+    fn apply(&mut self, generation: u64, read: lune_core::Result<Option<CoreProperties>>) {
         if generation != self.generation {
             return;
         }
         if let Err(err) = &read {
             session::report_error(&format!("The track's properties could not be read: {err}"));
         }
-        self.as_mut().display(Shown::of(&read));
-        set!(self, loading, loading_changed, false);
+        self.display(Shown::of(&read));
+        set!(self.loading, loading_changed, false);
     }
 
-    fn fail(mut self: Pin<&mut Self>, generation: u64) {
+    fn fail(&mut self, generation: u64) {
         if generation != self.generation {
             return;
         }
-        self.as_mut().display(Shown::message(UNREADABLE));
-        set!(self, loading, loading_changed, false);
+        self.display(Shown::message(UNREADABLE));
+        set!(self.loading, loading_changed, false);
     }
 
-    fn display(mut self: Pin<&mut Self>, shown: Shown) {
+    fn display(&mut self, shown: Shown) {
         let found = !shown.rows.is_empty();
         let revealable = shown.file.is_some();
-        self.as_mut().begin_reset_model();
-        self.as_mut().rust_mut().rows = shown.rows;
-        self.as_mut().rust_mut().json = shown.json;
-        self.as_mut().rust_mut().file = shown.file;
-        self.as_mut().end_reset_model();
-        set!(self, title, title_changed, QString::from(&shown.title));
-        set!(
-            self,
-            message,
-            message_changed,
-            QString::from(&shown.message)
-        );
-        set!(self, found, found_changed, found);
-        set!(self, revealable, revealable_changed, revealable);
+        self.begin_reset_model();
+        self.rows = shown.rows;
+        self.json = shown.json;
+        self.file = shown.file;
+        self.end_reset_model();
+        set!(self.title, title_changed, shown.title);
+        set!(self.message, message_changed, shown.message);
+        set!(self.found, found_changed, found);
+        set!(self.revealable, revealable_changed, revealable);
     }
 
-    pub(crate) fn copy_json(&self) {
+    #[qslot]
+    fn copy_json(&self) {
         if !self.json.is_empty() {
-            clipboard::set_text(&QString::from(&self.json));
+            clipboard::set_text(&self.json);
         }
     }
 
-    pub(crate) fn show_in_folder(&self) {
+    #[qslot]
+    fn show_in_folder(&self) {
         let Some(file) = self.file.clone() else {
             return;
         };
@@ -217,24 +251,36 @@ impl qobject::PropertiesModel {
             report(err);
         }
     }
+}
 
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        list_model::data(ROLES, list_model::item(&self.rows, index.row()), role)
+impl QAbstractItemModel for TrackProperties {
+    fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+        list_model::index(self, row, column, parent, self.rows.len())
     }
 
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
+    fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+        QModelIndex::default()
+    }
+
+    fn row_count(&self, parent: &QModelIndex) -> i32 {
         list_model::row_count(self.rows.len(), parent)
     }
 
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+    fn column_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::column_count(parent)
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        list_model::data(ROLES, list_model::item(&self.rows, index.row()), role)
+    }
+
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         list_model::role_names(ROLES)
     }
 }
 
 /// Reads properties on a thread with its own read-only connection.
-fn start_reads(
-    qt_thread: CxxQtThread<qobject::PropertiesModel>,
-) -> std::io::Result<Sender<(u64, i64)>> {
+fn start_reads(qt_thread: QThreadHandle<TrackProperties>) -> std::io::Result<Sender<(u64, i64)>> {
     let (tx, rx) = mpsc::channel::<(u64, i64)>();
     std::thread::Builder::new()
         .name("lune-properties".into())
@@ -254,7 +300,7 @@ fn start_reads(
                         library.track_properties(track_id)
                     }))
                 });
-                let queued = qt_thread.queue(move |model| match read {
+                qt_thread.invoke_mut(move |model| match read {
                     Some(Ok(read)) => model.apply(generation, read),
                     Some(Err(_)) => {
                         session::report_error("Reading the track's properties failed unexpectedly");
@@ -263,9 +309,6 @@ fn start_reads(
                     // Why is already shown.
                     None => model.fail(generation),
                 });
-                if queued.is_err() {
-                    break;
-                }
             }
         })?;
     Ok(tx)
@@ -306,7 +349,7 @@ impl Rows {
     }
 }
 
-fn rows(p: &TrackProperties) -> Vec<Row> {
+fn rows(p: &CoreProperties) -> Vec<Row> {
     let mut rows = Rows::default();
     rows.add("File", "Location", p.path.clone());
     rows.add("File", "Size", format::file_size(p.size));

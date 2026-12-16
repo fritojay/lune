@@ -1,37 +1,49 @@
-//! What the list models share: helpers over Qt's list model base class,
-//! which [`crate::qml::list_model`] declares once so every model's bridge can
-//! name it (`#[base = QAbstractListModel]`) and helpers can take any model.
+//! What the list models share: each is a flat list of rows in one column,
+//! built on qtbridge's item model base.
 
-use std::pin::Pin;
+use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase};
 
-use cxx_qt_lib::{
-    QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
-};
+/// `QAbstractItemModel::index` for a list of `len` rows.
+pub fn index<M: QAbstractItemModel>(
+    model: &M,
+    row: i32,
+    column: i32,
+    parent: &QModelIndex,
+    len: usize,
+) -> QModelIndex {
+    let in_list = usize::try_from(row).is_ok_and(|row| row < len);
+    if parent.is_valid() || column != 0 || !in_list {
+        return QModelIndex::default();
+    }
+    model.create_index(row, column, 0)
+}
 
-pub use crate::qml::list_model::qobject::QAbstractListModel;
+/// `QAbstractItemModel::column_count`: one column, and no children.
+pub fn column_count(parent: &QModelIndex) -> i32 {
+    i32::from(!parent.is_valid())
+}
 
-/// `role` of each of the model's `rows` rows, as one change.
-pub fn role_changed_everywhere(mut model: Pin<&mut QAbstractListModel>, rows: usize, role: i32) {
+/// Each of `rows` changed. qtbridge's `dataChanged` names no roles, so the
+/// views read every role of those rows again.
+pub fn rows_changed<M: QAbstractItemModel>(model: &mut M, rows: &[i32]) {
+    for &row in rows {
+        let index = model.index(row, 0, &QModelIndex::default());
+        model.data_changed(&index, &index);
+    }
+}
+
+/// Every one of the model's `rows` rows changed, as one change.
+pub fn all_rows_changed<M: QAbstractItemModel>(model: &mut M, rows: usize) {
     let Some(last) = rows
         .checked_sub(1)
         .and_then(|last| i32::try_from(last).ok())
     else {
         return;
     };
-    let mut roles = QList::<i32>::default();
-    roles.append(role);
     let first = model.index(0, 0, &QModelIndex::default());
     let last = model.index(last, 0, &QModelIndex::default());
-    model.as_mut().data_changed(&first, &last, &roles);
-}
-
-pub fn role_changed(mut model: Pin<&mut QAbstractListModel>, rows: &[i32], role: i32) {
-    let mut roles = QList::<i32>::default();
-    roles.append(role);
-    for &row in rows {
-        let index = model.index(row, 0, &QModelIndex::default());
-        model.as_mut().data_changed(&index, &index, &roles);
-    }
+    model.data_changed(&first, &last);
 }
 
 /// Qt::UserRole. A model's roles are numbered from it in the order of its
@@ -59,33 +71,6 @@ pub fn role_names<F>(roles: &[(&str, F)]) -> QHash<QHashPair_i32_QByteArray> {
         names.insert(id, QByteArray::from(*name));
     }
     names
-}
-
-/// Panics on a name not in `roles`, so use it in a `const`, where that is a
-/// compile error.
-pub const fn role_id<F>(roles: &[(&str, F)], name: &str) -> i32 {
-    let mut i = 0;
-    while i < roles.len() {
-        if bytes_eq(roles[i].0.as_bytes(), name.as_bytes()) {
-            return FIRST_ROLE + i as i32;
-        }
-        i += 1;
-    }
-    panic!("no such role");
-}
-
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 /// `None` for a negative row or one past the last.

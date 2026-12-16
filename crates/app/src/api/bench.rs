@@ -2,15 +2,12 @@
 //! drives the scroll and reports events here; the numbers are printed to
 //! stdout.
 
-use std::pin::Pin;
+use qtbridge::{QmlObject, qobject};
 
-use cxx_qt::{CxxQtType, Threading};
-
-use crate::qml::bench::qobject;
 use crate::services::session::{self, Change};
 
-pub struct BenchProbeRust {
-    pub(crate) enabled: bool,
+pub struct BenchProbe {
+    enabled: bool,
     first_frame_seen: bool,
     list_seen: bool,
     phase: Option<Phase>,
@@ -22,7 +19,7 @@ struct Phase {
     frames: Vec<f64>,
 }
 
-impl Default for BenchProbeRust {
+impl Default for BenchProbe {
     fn default() -> Self {
         Self {
             enabled: crate::config().bench,
@@ -34,32 +31,42 @@ impl Default for BenchProbeRust {
     }
 }
 
-impl cxx_qt::Initialize for qobject::BenchProbe {
-    fn initialize(self: Pin<&mut Self>) {
+#[qobject(ConvertToCamelCase)]
+impl BenchProbe {
+    qproperty!("enabled", Member = enabled, Notify = enabled_changed);
+
+    #[qsignal]
+    fn enabled_changed(&mut self);
+    /// The library's first view is shown; time to start scrolling.
+    #[qsignal]
+    fn list_filled(&mut self);
+
+    /// Follows the view from now on, when enabled.
+    #[qslot]
+    fn watch(&mut self) {
         if !self.enabled {
             return;
         }
         for change in [Change::View, Change::ViewRefreshed] {
-            session::on_change(self.qt_thread(), change, Self::view_shown);
+            session::on_change(self.get_thread_handle(), change, Self::view_shown);
         }
     }
-}
 
-impl qobject::BenchProbe {
-    pub(crate) fn first_frame(mut self: Pin<&mut Self>) {
+    #[qslot]
+    fn first_frame(&mut self) {
         if !self.enabled || self.first_frame_seen {
             return;
         }
-        self.as_mut().rust_mut().first_frame_seen = true;
+        self.first_frame_seen = true;
         println!("first frame:      {:>8.1} ms", since_start_ms());
         print_rss("rss at first frame");
     }
 
-    fn view_shown(mut self: Pin<&mut Self>) {
+    fn view_shown(&mut self) {
         if self.list_seen {
             return;
         }
-        self.as_mut().rust_mut().list_seen = true;
+        self.list_seen = true;
         println!(
             "list filled:      {:>8.1} ms ({} rows)",
             since_start_ms(),
@@ -69,29 +76,29 @@ impl qobject::BenchProbe {
         self.list_filled();
     }
 
-    pub(crate) fn begin_phase(mut self: Pin<&mut Self>, name: &cxx_qt_lib::QString) {
-        let mut rust = self.as_mut().rust_mut();
-        let rust = &mut *rust;
-        if let Some(done) = rust.phase.take() {
-            rust.phases.push(done);
+    #[qslot]
+    fn begin_phase(&mut self, name: String) {
+        if let Some(done) = self.phase.take() {
+            self.phases.push(done);
         }
-        rust.phase = Some(Phase {
-            name: name.to_string(),
+        self.phase = Some(Phase {
+            name,
             frames: Vec::with_capacity(4096),
         });
     }
 
-    pub(crate) fn frame(mut self: Pin<&mut Self>, seconds: f64) {
-        if let Some(phase) = &mut self.as_mut().rust_mut().phase {
+    /// One animation tick; `seconds` is the time since the previous one.
+    #[qslot]
+    fn frame(&mut self, seconds: f64) {
+        if let Some(phase) = &mut self.phase {
             phase.frames.push(seconds);
         }
     }
 
-    pub(crate) fn finish(mut self: Pin<&mut Self>, refresh_hz: f64) {
-        let mut rust = self.as_mut().rust_mut();
-        let rust = &mut *rust;
-        if let Some(done) = rust.phase.take() {
-            rust.phases.push(done);
+    #[qslot]
+    fn finish(&mut self, refresh_hz: f64) {
+        if let Some(done) = self.phase.take() {
+            self.phases.push(done);
         }
         let hz = if refresh_hz > 0.0 { refresh_hz } else { 60.0 };
         println!("refresh rate:     {hz:>8.1} Hz (dropped = a frame longer than 1.5 intervals)");
@@ -99,7 +106,7 @@ impl qobject::BenchProbe {
             "{:<12} {:>7} {:>8} {:>8} {:>8} {:>8} {:>8}",
             "phase", "frames", "dropped", "p50 ms", "p95 ms", "p99 ms", "max ms"
         );
-        for phase in &rust.phases {
+        for phase in &self.phases {
             let stats = FrameStats::new(&phase.frames, hz);
             println!(
                 "{:<12} {:>7} {:>8} {:>8.2} {:>8.2} {:>8.2} {:>8.2}",

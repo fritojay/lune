@@ -29,6 +29,15 @@ allow = [
     "CC0-1.0",     # notify (public-domain dedication)
 ]
 confidence-threshold = 0.9
+# Qt Bridge offers only LGPL-3.0 or Qt's commercial license.
+exceptions = [
+    { crate = "qtbridge", allow = ["LGPL-3.0-only"] },
+    { crate = "qtbridge-build-utils", allow = ["LGPL-3.0-only"] },
+    { crate = "qtbridge-gen", allow = ["LGPL-3.0-only"] },
+    { crate = "qtbridge-interfaces", allow = ["LGPL-3.0-only"] },
+    { crate = "qtbridge-runtime", allow = ["LGPL-3.0-only"] },
+    { crate = "qtbridge-type-lib", allow = ["LGPL-3.0-only"] },
+]
 
 [bans]
 multiple-versions = "allow"

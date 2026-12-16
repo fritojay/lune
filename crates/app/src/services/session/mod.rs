@@ -17,15 +17,14 @@ mod saves;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
-use cxx_qt::{CxxQtThread, Threading};
 use lune_core::{
     BrowseState, Catalog, LeftOut, ListId, MissingTrack, Playlist, SortColumn, View, WindowState,
 };
+use qtbridge::{QObjectHolder, QThreadHandle};
 
 pub use self::errors::{report_error, subscribe_errors};
 pub use self::playlists::{
@@ -48,7 +47,7 @@ pub enum Change {
     /// [`left_out`] changed.
     LeftOut,
     Playlists,
-    /// Its contents, order, or shuffle. The current item is `PlayerController.queueIndex`.
+    /// Its contents, order, or shuffle. The current item is `Player.queueIndex`.
     Queue,
     /// [`forget_tracks`] took tracks out of the queue: the player tells the
     /// engine and saves it, as after its own edits.
@@ -241,15 +240,12 @@ pub fn subscribe(change: Change, listener: impl Fn() + 'static) {
 
 /// Calls `changed` on `qt_thread`'s object with each `change`. It is
 /// queued, so it never runs inside another object's update.
-pub fn on_change<T: Threading + 'static>(
-    qt_thread: CxxQtThread<T>,
+pub fn on_change<T: QObjectHolder + 'static>(
+    qt_thread: QThreadHandle<T>,
     change: Change,
-    changed: fn(Pin<&mut T>),
+    changed: fn(&mut T),
 ) {
-    subscribe(change, move || {
-        // An error means the object is gone (the app is quitting).
-        let _ = qt_thread.queue(changed);
-    });
+    subscribe(change, move || qt_thread.invoke_mut(changed));
 }
 
 fn notify(change: Change) {

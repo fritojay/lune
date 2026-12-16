@@ -1,5 +1,6 @@
 import QtQuick
 import com.lune.player
+import lune_app
 
 // Asks for a name, then makes a playlist of `trackIds`, and with `showMade`
 // shows it.

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 AppDialog {
     id: unavailable
@@ -30,7 +31,12 @@ AppDialog {
             ScrollingList {
                 id: trackList
                 anchors.fill: parent
-                model: MissingModel {}
+                model: MissingModel {
+                    // Qt Bridge objects have no constructor hook, so the model starts
+                    // following the library's changes here. Without this call it stays
+                    // empty and never updates.
+                    Component.onCompleted: watch()
+                }
 
                 Label {
                     anchors.centerIn: parent

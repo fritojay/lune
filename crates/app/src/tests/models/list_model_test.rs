@@ -9,12 +9,9 @@ const ROLES: &[Role<i32>] = &[
 
 #[test]
 fn roles_are_numbered_from_the_user_role_in_table_order() {
-    assert_eq!(role_id(ROLES, "same"), 0x0100);
-    assert_eq!(role_id(ROLES, "doubled"), 0x0101);
     let names = role_names(ROLES);
     assert_eq!(names.len(), ROLES.len() as isize);
-    for (name, _) in ROLES {
-        let id = role_id(ROLES, name);
+    for (id, (name, _)) in (0x0100..).zip(ROLES) {
         assert_eq!(
             names.get(&id).map(|n| n.to_string()),
             Some(name.to_string())
@@ -39,8 +36,7 @@ proptest! {
 
 #[test]
 fn data_reads_the_role_of_the_row() {
-    let doubled = role_id(ROLES, "doubled");
-    assert_eq!(data(ROLES, Some(&21), doubled).value::<i32>(), Some(42));
+    assert_eq!(data(ROLES, Some(&21), 0x0101).value::<i32>(), Some(42));
 }
 
 #[test]

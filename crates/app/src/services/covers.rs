@@ -5,14 +5,12 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use cxx_qt::casting::Upcast;
-use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::{QString, QUrl, QVariant};
+use qtbridge::{QAbstractItemModel, QObjectHolder, QThreadHandle};
 
-use crate::models::list_model::{self, QAbstractListModel};
+use crate::models::list_model;
 use crate::services::library::connections;
 
 /// Longest side, in pixels: album covers are 160 logical pixels, and this
@@ -154,22 +152,18 @@ pub fn rows_by_cover(covers: impl IntoIterator<Item = Option<i64>>) -> CoverRows
     rows
 }
 
-pub fn on_ready<T: Threading + 'static>(qt_thread: CxxQtThread<T>, ready: fn(Pin<&mut T>, i64)) {
-    covers().subscribe(move |art_id| {
-        // An error means the object is gone (the app is quitting).
-        let _ = qt_thread.queue(move |object| ready(object, art_id));
-    });
+pub fn on_ready<T: QObjectHolder + 'static>(qt_thread: QThreadHandle<T>, ready: fn(&mut T, i64)) {
+    covers().subscribe(move |art_id| qt_thread.invoke_mut(move |object| ready(object, art_id)));
 }
 
-pub fn update_rows_on_ready<T>(qt_thread: CxxQtThread<T>, rows: fn(&T) -> &CoverRows, role: i32)
+pub fn update_rows_on_ready<T>(qt_thread: QThreadHandle<T>, rows: fn(&T) -> &CoverRows)
 where
-    T: Threading + Upcast<QAbstractListModel> + 'static,
+    T: QAbstractItemModel + 'static,
 {
     covers().subscribe(move |art_id| {
-        // An error means the object is gone (the app is quitting).
-        let _ = qt_thread.queue(move |model| {
-            if let Some(changed) = rows(&model).get(&art_id).cloned() {
-                list_model::role_changed(model.upcast_pin(), &changed, role);
+        qt_thread.invoke_mut(move |model| {
+            if let Some(changed) = rows(model).get(&art_id).cloned() {
+                list_model::rows_changed(model, &changed);
             }
         });
     });

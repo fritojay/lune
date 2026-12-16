@@ -3,18 +3,17 @@
 
 use std::collections::BTreeSet;
 
-use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
 use lune_core::SortColumn;
+use qtbridge::qobject;
+use serde_json::{Value, json};
 
-use crate::qml::columns::qobject;
-
-pub struct ColumnsRust {
-    pub(crate) all: QList<QVariant>,
-    pub(crate) hideable: QList<QVariant>,
-    pub(crate) spacing: f64,
+pub struct Columns {
+    all: Vec<Value>,
+    hideable: Vec<Value>,
+    spacing: f64,
 }
 
-impl Default for ColumnsRust {
+impl Default for Columns {
     fn default() -> Self {
         Self {
             all: entries(COLUMNS.iter()),
@@ -24,9 +23,21 @@ impl Default for ColumnsRust {
     }
 }
 
-impl qobject::Columns {
-    pub(crate) fn shown(&self, hidden: &QStringList) -> QList<QVariant> {
-        entries(shown(&named(hidden)))
+#[qobject(Singleton, ConvertToCamelCase)]
+impl Columns {
+    // Every column as an entry: `{ id, title, menuTitle, alignRight,
+    // marksPlaying, primary, hideable }`, `id` being its `SortColumn::name`.
+    qproperty!("all", Member = all, Constant);
+    qproperty!("hideable", Member = hideable, Constant);
+    // Between two cells of a row.
+    qproperty!("spacing", Member = spacing, Constant);
+
+    /// The columns not in `hidden` (`SortColumn::name`s), which are the
+    /// ones `WindowLayout.columnWidths` sizes. Rows build only these, so a
+    /// hidden column costs nothing per row.
+    #[qslot]
+    fn shown(&self, hidden: Vec<String>) -> Vec<Value> {
+        entries(shown(&named(&hidden)))
     }
 }
 
@@ -122,31 +133,27 @@ pub fn shown(hidden: &BTreeSet<SortColumn>) -> impl Iterator<Item = &'static Col
 }
 
 /// Names of no column are left out.
-pub fn named(names: &QStringList) -> BTreeSet<SortColumn> {
+pub fn named(names: &[String]) -> BTreeSet<SortColumn> {
     names
         .iter()
-        .filter_map(|name| SortColumn::from_name(&name.to_string()))
+        .filter_map(|name| SortColumn::from_name(name))
         .collect()
 }
 
-fn entries<'a>(columns: impl Iterator<Item = &'a Column>) -> QList<QVariant> {
+fn entries<'a>(columns: impl Iterator<Item = &'a Column>) -> Vec<Value> {
     columns.map(entry).collect()
 }
 
-fn entry(column: &Column) -> QVariant {
-    let mut entry = QMap::<QMapPair_QString_QVariant>::default();
-    let mut insert = |key: &str, value: QVariant| entry.insert(QString::from(key), value);
-    insert("id", QVariant::from(&QString::from(column.column.name())));
-    insert("title", QVariant::from(&QString::from(column.title)));
-    insert(
-        "menuTitle",
-        QVariant::from(&QString::from(column.menu_title())),
-    );
-    insert("alignRight", QVariant::from(&column.align_right));
-    insert("marksPlaying", QVariant::from(&column.marks_playing));
-    insert("primary", QVariant::from(&column.primary));
-    insert("hideable", QVariant::from(&column.hideable));
-    QVariant::from(&entry)
+fn entry(column: &Column) -> Value {
+    json!({
+        "id": column.column.name(),
+        "title": column.title,
+        "menuTitle": column.menu_title(),
+        "alignRight": column.align_right,
+        "marksPlaying": column.marks_playing,
+        "primary": column.primary,
+        "hideable": column.hideable,
+    })
 }
 
 #[cfg(test)]

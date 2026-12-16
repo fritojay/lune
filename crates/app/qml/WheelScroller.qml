@@ -1,5 +1,6 @@
 import QtQuick
 import com.lune.player
+import lune_app
 
 // Flickable moves a fixed wheelScrollLines × 24 px per wheel notch, and Qt 6.11
 // has no way to change that, so mouse wheels scroll here instead,

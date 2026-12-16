@@ -4,16 +4,15 @@
 //! and missing tracks go to `session`, and the folder list is saved.
 
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QUrl, QVariant};
+use cxx_qt_lib::QUrl;
 use lune_core::{Catalog, FolderScan, MissingTrack};
+use qtbridge::{QmlObject, qobject};
+use serde_json::{Map, Value};
 
 use crate::api::preferences::with_store;
-use crate::qml::library::qobject;
 use crate::services::covers;
 use crate::services::format;
 use crate::services::library::connections;
@@ -25,22 +24,100 @@ use crate::services::property::set;
 use crate::services::session;
 
 #[derive(Default)]
-pub struct LibraryManagerRust {
-    pub(crate) folders: QList<QVariant>,
-    pub(crate) busy: bool,
-    pub(crate) status: QString,
-    pub(crate) error: QString,
-    pub(crate) missing_count: i32,
-    pub(crate) left_out_count: i32,
-    pub(crate) left_out: QString,
-    pub(crate) native_folder_dialog: bool,
+pub struct Library {
+    folders: Vec<Value>,
+    busy: bool,
+    status: String,
+    error: String,
+    missing_count: i32,
+    left_out_count: i32,
+    left_out: String,
+    native_folder_dialog: bool,
     folder_paths: Vec<PathBuf>,
     service: Option<LibraryService>,
 }
 
-impl cxx_qt::Initialize for qobject::LibraryManager {
-    fn initialize(mut self: Pin<&mut Self>) {
-        let qt_thread = self.qt_thread();
+#[qobject(Singleton, ConvertToCamelCase)]
+impl Library {
+    // `{ path, lastScanned, scanTimes }` per folder; `lastScanned` is epoch
+    // ms, absent if never scanned; `scanTimes` says how long its last quick
+    // and thorough scans took, absent until one was timed.
+    qproperty!("folders", Read = folders, Notify = folders_changed);
+    qproperty!("busy", Read = busy, Notify = busy_changed);
+    qproperty!("status", Read = status, Notify = status_changed);
+    qproperty!("error", Read = error, Notify = error_changed);
+    qproperty!(
+        "missingCount",
+        Read = missing_count,
+        Notify = missing_count_changed
+    );
+    // How many files the scans didn't add (listed by `LeftOutModel`).
+    qproperty!(
+        "leftOutCount",
+        Read = left_out_count,
+        Notify = left_out_count_changed
+    );
+    // Those files counted by why, or empty if there are none.
+    qproperty!("leftOut", Read = left_out, Notify = left_out_changed);
+    qproperty!(
+        "nativeFolderDialog",
+        Read = native_folder_dialog,
+        Notify = native_folder_dialog_changed
+    );
+
+    #[qsignal]
+    fn folders_changed(&mut self);
+    #[qsignal]
+    fn busy_changed(&mut self);
+    #[qsignal]
+    fn status_changed(&mut self);
+    #[qsignal]
+    fn error_changed(&mut self);
+    #[qsignal]
+    fn missing_count_changed(&mut self);
+    #[qsignal]
+    fn left_out_count_changed(&mut self);
+    #[qsignal]
+    fn left_out_changed(&mut self);
+    #[qsignal]
+    fn native_folder_dialog_changed(&mut self);
+
+    fn folders(&self) -> &Vec<Value> {
+        &self.folders
+    }
+
+    fn busy(&self) -> bool {
+        self.busy
+    }
+
+    fn status(&self) -> &String {
+        &self.status
+    }
+
+    fn error(&self) -> &String {
+        &self.error
+    }
+
+    fn missing_count(&self) -> i32 {
+        self.missing_count
+    }
+
+    fn left_out_count(&self) -> i32 {
+        self.left_out_count
+    }
+
+    fn left_out(&self) -> &String {
+        &self.left_out
+    }
+
+    fn native_folder_dialog(&self) -> bool {
+        self.native_folder_dialog
+    }
+
+    /// Starts the library thread, which loads the library and scans it.
+    #[qslot]
+    fn init(&mut self) {
+        let qt_thread = self.get_thread_handle();
         let (folders, startup_scan, sort_order, load_error) = with_store(|store| {
             (
                 store.startup_folders(),
@@ -65,27 +142,26 @@ impl cxx_qt::Initialize for qobject::LibraryManager {
                 if let Update::Loaded(_, _, playlists) = &update {
                     opening.opened(playlists.is_some());
                 }
-                // An error means the object is gone (the app is quitting).
-                let _ = qt_thread.queue(move |manager| manager.apply(update));
+                qt_thread.invoke_mut(move |library| library.apply(update));
             },
         );
         session::set_writes(service.writes());
-        self.as_mut().rust_mut().service = Some(service);
-        let qt_thread = self.qt_thread();
+        self.service = Some(service);
+        let qt_thread = self.get_thread_handle();
         session::subscribe_errors(move |message| {
-            let message = QString::from(message);
-            // An error means the object is gone (the app is quitting).
-            let _ =
-                qt_thread.queue(move |mut manager| set!(manager, error, error_changed, message));
+            let message = message.to_owned();
+            qt_thread.invoke_mut(move |library| set!(library.error, error_changed, message));
         });
-        self.as_mut().rust_mut().busy = true;
-        self.as_mut().rust_mut().error = QString::from(load_error.as_deref().unwrap_or_default());
-        self.as_mut().rust_mut().native_folder_dialog = !crate::config().in_flatpak;
+        set!(self.busy, busy_changed, true);
+        set!(self.error, error_changed, load_error.unwrap_or_default());
+        set!(
+            self.native_folder_dialog,
+            native_folder_dialog_changed,
+            !crate::config().in_flatpak
+        );
     }
-}
 
-impl qobject::LibraryManager {
-    fn apply(mut self: Pin<&mut Self>, update: Update) {
+    fn apply(&mut self, update: Update) {
         match update {
             Update::Loaded(catalog, queue, playlists) => {
                 *session::lock_queue() = queue;
@@ -101,37 +177,32 @@ impl qobject::LibraryManager {
             Update::Missing(tracks) => {
                 let count = i32::try_from(tracks.len()).unwrap_or(i32::MAX);
                 session::set_missing(tracks);
-                set!(self, missing_count, missing_count_changed, count);
+                set!(self.missing_count, missing_count_changed, count);
             }
             Update::Deleted(ids) => session::forget_tracks(&ids),
             Update::LeftOut(files) => {
                 let count = i32::try_from(files.len()).unwrap_or(i32::MAX);
-                let summary = QString::from(&left_out_summary(&files).unwrap_or_default());
+                let summary = left_out_summary(&files).unwrap_or_default();
                 session::set_left_out(files);
-                set!(self, left_out_count, left_out_count_changed, count);
-                set!(self, left_out, left_out_changed, summary);
+                set!(self.left_out_count, left_out_count_changed, count);
+                set!(self.left_out, left_out_changed, summary);
             }
             Update::Folders(folders) => {
-                let list: QList<QVariant> = folders.iter().map(folder_entry).collect();
+                let list: Vec<Value> = folders.iter().map(folder_entry).collect();
                 let paths: Vec<PathBuf> = folders.into_iter().map(|f| f.path).collect();
                 session::set_has_folders(!paths.is_empty());
                 let saved = with_store(|store| store.update(|s| s.set_library_folders(&paths)));
-                self.as_mut().rust_mut().folder_paths = paths;
-                set!(self, folders, folders_changed, list);
+                self.folder_paths = paths;
+                set!(self.folders, folders_changed, list);
                 if let Err(message) = saved {
-                    set!(self, error, error_changed, QString::from(&message));
+                    set!(self.error, error_changed, message);
                 }
             }
             Update::Status(status) => {
-                set!(self, busy, busy_changed, status.is_some());
-                set!(
-                    self,
-                    status,
-                    status_changed,
-                    QString::from(&status.unwrap_or_default())
-                );
+                set!(self.busy, busy_changed, status.is_some());
+                set!(self.status, status_changed, status.unwrap_or_default());
             }
-            Update::Error(message) => set!(self, error, error_changed, QString::from(&message)),
+            Update::Error(message) => set!(self.error, error_changed, message),
         }
     }
 
@@ -141,24 +212,31 @@ impl qobject::LibraryManager {
         }
     }
 
-    pub(crate) fn add_folder(self: Pin<&mut Self>, folder: &QUrl) {
-        match folder.to_local_file() {
+    /// `folder` is a local `file:` URL, as a folder picker returns.
+    #[qslot]
+    fn add_folder(&mut self, folder: String) {
+        match QUrl::from(&folder).to_local_file() {
             Some(path) if !path.is_empty() => {
                 self.send(Job::AddFolder(PathBuf::from(path.to_string())));
             }
-            _ => tracing::warn!(url = %folder.to_qstring(), "not a local folder"),
+            _ => tracing::warn!(url = folder, "not a local folder"),
         }
     }
 
-    pub(crate) fn remove_folder(self: Pin<&mut Self>, path: &QString) {
-        if let Some(folder) = shown_folder(&self.folder_paths, &path.to_string()).cloned() {
+    /// `path` is a folder's `path` as `folders` shows it.
+    #[qslot]
+    fn remove_folder(&mut self, path: String) {
+        if let Some(folder) = shown_folder(&self.folder_paths, &path).cloned() {
             self.send(Job::RemoveFolder(folder));
         }
     }
 
-    pub(crate) fn listed_in_folder(&self, path: &QString) -> QString {
-        let Some(folder) = shown_folder(&self.folder_paths, &path.to_string()) else {
-            return QString::default();
+    /// What removing the folder `path` takes out of the queue and the
+    /// playlists, as a sentence, or empty if nothing.
+    #[qslot]
+    fn listed_in_folder(&self, path: String) -> String {
+        let Some(folder) = shown_folder(&self.folder_paths, &path) else {
+            return String::new();
         };
         listed_text(&removed_with_folder(
             folder,
@@ -168,38 +246,52 @@ impl qobject::LibraryManager {
         ))
     }
 
-    pub(crate) fn rescan(self: Pin<&mut Self>) {
+    #[qslot]
+    fn rescan(&mut self) {
         self.send(Job::RescanAll);
     }
 
-    pub(crate) fn resort(self: Pin<&mut Self>) {
+    /// Lists the library again in the saved sort order.
+    #[qslot]
+    fn resort(&mut self) {
         let order = with_store(|store| store.settings().sort_order);
         self.send(Job::SortOrder(order));
     }
 
-    pub(crate) fn forget_missing(self: Pin<&mut Self>, id: i64) {
+    #[qslot]
+    fn forget_missing(&mut self, id: i64) {
         self.send(Job::ForgetMissing(vec![id]));
     }
 
-    pub(crate) fn forget_all_missing(self: Pin<&mut Self>) {
+    #[qslot]
+    fn forget_all_missing(&mut self) {
         self.send(Job::ForgetAllMissing);
     }
 
-    pub(crate) fn listed_missing(&self, id: i64) -> QString {
+    /// What removing the unavailable track `id` takes out of the queue and
+    /// the playlists, as a sentence, or empty if nothing.
+    #[qslot]
+    fn listed_missing(&self, id: i64) -> String {
         listed_text(&[id])
     }
 
-    pub(crate) fn missing_is_listed(&self, id: i64) -> bool {
+    /// Whether removing the unavailable track `id` takes it out of the queue
+    /// or a playlist, so the user is asked first.
+    #[qslot]
+    fn missing_is_listed(&self, id: i64) -> bool {
         session::listed(&[id]).any()
     }
 
-    pub(crate) fn listed_all_missing(&self) -> QString {
+    /// `listedMissing` for every unavailable track.
+    #[qslot]
+    fn listed_all_missing(&self) -> String {
         let ids: Vec<i64> = session::missing().iter().map(|t| t.id).collect();
         listed_text(&ids)
     }
 
-    pub(crate) fn clear_error(mut self: Pin<&mut Self>) {
-        set!(self, error, error_changed, QString::default());
+    #[qslot]
+    fn clear_error(&mut self) {
+        set!(self.error, error_changed, String::new());
     }
 }
 
@@ -221,8 +313,8 @@ fn removed_with_folder(
     lune_core::tracks_outside(present.chain(gone), &kept).unwrap_or_default()
 }
 
-fn listed_text(track_ids: &[i64]) -> QString {
-    QString::from(&session::listed(track_ids).summary().unwrap_or_default())
+fn listed_text(track_ids: &[i64]) -> String {
+    session::listed(track_ids).summary().unwrap_or_default()
 }
 
 fn shown_path(path: &Path) -> String {
@@ -241,25 +333,19 @@ fn shown_folder<'a>(folders: &'a [PathBuf], shown: &str) -> Option<&'a PathBuf> 
     found
 }
 
-fn folder_entry(folder: &Folder) -> QVariant {
-    let mut entry = QMap::<QMapPair_QString_QVariant>::default();
-    entry.insert(
-        QString::from("path"),
-        QVariant::from(&QString::from(&shown_path(&folder.path))),
-    );
+fn folder_entry(folder: &Folder) -> Value {
+    let mut entry = Map::new();
+    entry.insert("path".into(), shown_path(&folder.path).into());
     if let Some(scan) = folder.scan {
         entry.insert(
-            QString::from("lastScanned"),
-            QVariant::from(&format::epoch_ms(scan.scanned_ns)),
+            "lastScanned".into(),
+            format::epoch_ms(scan.scanned_ns).into(),
         );
         if let Some(times) = scan_times(&scan) {
-            entry.insert(
-                QString::from("scanTimes"),
-                QVariant::from(&QString::from(&times)),
-            );
+            entry.insert("scanTimes".into(), times.into());
         }
     }
-    QVariant::from(&entry)
+    entry.into()
 }
 
 /// `None` until a scan was timed. A thorough scan from before scans were

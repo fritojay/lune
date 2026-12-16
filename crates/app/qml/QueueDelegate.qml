@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 Rectangle {
     id: queueRow

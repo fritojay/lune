@@ -42,12 +42,10 @@ fn saved_hidden_columns_reach_qml_by_name() {
         hidden_columns: [SortColumn::Artist, SortColumn::BitRate].into(),
         ..WindowState::default()
     };
-    let names: Vec<String> = WindowLayoutRust::from(&state)
-        .hidden_columns
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(names, ["artist", "bit_rate"]);
+    assert_eq!(
+        WindowLayout::from(&state).hidden_columns,
+        ["artist", "bit_rate"]
+    );
 }
 
 #[test]
@@ -56,7 +54,7 @@ fn the_saved_album_grid_reaches_qml() {
         album_grid: true,
         ..WindowState::default()
     };
-    assert!(WindowLayoutRust::from(&state).album_grid);
+    assert!(WindowLayout::from(&state).album_grid);
 }
 
 fn widths(available: f64, hidden: &[SortColumn]) -> Vec<f64> {

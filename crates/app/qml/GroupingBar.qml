@@ -2,11 +2,16 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 RowLayout {
     spacing: 2
     SourcesModel {
         id: sources
+        // Qt Bridge objects have no constructor hook, so the model starts
+        // following the library's changes here. Without this call it stays
+        // empty and never updates.
+        Component.onCompleted: watch()
     }
 
     component VerticalSectionDivider: Divider {

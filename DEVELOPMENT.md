@@ -7,7 +7,7 @@ How to set up a machine, build Lune from `main`, and run it. Before changing cod
 | Need | Fedora 44 | macOS | Windows (x64) |
 |---|---|---|---|
 | Rust | `rustup` (the version in `rust-toolchain.toml` installs itself) | same | same (MSVC toolchain) |
-| Qt 6.11 | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel` | `aqt install-qt mac desktop 6.11.2 clang_64 -O ~/Qt` | `aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -O C:\Qt` |
+| Qt 6.11 | `qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel` | `aqt install-qt mac desktop 6.11.2 clang_64 -O ~/Qt` | `aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -O C:\Qt` |
 | `QMAKE` env var | `/usr/bin/qmake6` | `$HOME/Qt/6.11.2/macos/bin/qmake` | `C:\Qt\6.10.3\msvc2022_64\bin\qmake.exe` |
 | Other | `gcc gcc-c++ lld pkgconf-pkg-config git just alsa-lib-devel dbus-devel` | `xcode-select --install`, `brew install just aqtinstall` | Visual Studio 2022 (or Build Tools) with "Desktop development with C++", Python 3.11+, `pip install aqtinstall==3.3.0` |
 
@@ -30,6 +30,7 @@ CI (`.github/workflows/ci.yml`) follows the same steps.
 | Qt | **6.11.2** (Windows: **6.10.3**) | The **minor** version (6.11) must match on Linux and macOS. Windows stays on 6.10 because aqtinstall 3.3.0 can't find Qt 6.11+ for Windows (Qt changed its download layout; the fix is merged upstream but not yet released). CI checks the exact version. |
 | Rust | stable | Set by `rust-toolchain.toml`. Minimum is `rust-version` in `Cargo.toml`. |
 | CXX-Qt | 0.10.0 | `cxx-qt`, `cxx-qt-lib`, `cxx-qt-build` are pinned with `=` in the root `Cargo.toml`. |
+| Qt Bridge | 0.4.1 | `qtbridge` is pinned with `=`. It builds on CXX-Qt 0.10, needs Qt 6.10 or newer with the private QML headers (see [Fedora Flatpak](#fedora-flatpak) for what that means for the Flatpak), and links Qt's QuickTest module. |
 | aqtinstall (macOS, Windows) | 3.3.0 | Installs the official Qt binaries. |
 
 Why not Homebrew's `qt` on macOS: Homebrew ships only the newest Qt (6.12 at the time of writing), has no `qt@6.11`, and `brew upgrade` can change it without warning. Fedora 44 ships 6.11. Using aqtinstall on macOS lets us pin the same version on both platforms.
@@ -49,7 +50,7 @@ If you change `QMAKE`, run `cargo clean -p lune-app` so the build script runs ag
 ```sh
 sudo dnf install -y \
   gcc gcc-c++ lld pkgconf-pkg-config git just \
-  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
+  qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
   alsa-lib-devel dbus-devel
 
 # Rust
@@ -212,6 +213,8 @@ flatpak run io.github.fritojay.Lune
 
 This writes `dist/Lune-<version>.flatpak`, a single file that installs on any Linux with Flatpak (the KDE runtime is fetched from Flathub). The first build downloads the KDE SDK, so it takes a while.
 
+The Flatpak is the only package that doesn't ship its own Qt: it uses the KDE runtime's, which Flathub updates to new Qt 6.11.x releases without a rebuild of Lune. Qt Bridge uses Qt's private headers (`QQmlData`, `QDynamicMetaObjectData`, `QMetaObjectBuilder`), which Qt may change even in a patch release. From 6.5 to 6.12 none of those changes broke what Qt Bridge uses, so this is unlikely, but nothing guarantees it. So when the runtime picks up a new Qt release, build the Flatpak against it (`just bundle-linux`, or run the Release workflow) and check that it starts and plays; if it doesn't, release a rebuild. Changing `runtime-version` to a new minor version always changes these headers: update `qtbridge` to a version that supports that Qt at the same time.
+
 The Flatpak builds without network access from `packaging/linux/cargo-sources.json`. After any change to `Cargo.lock`, regenerate it with `just cargo-sources`, which runs flatpak-builder-tools' `flatpak-cargo-generator.py` at a pinned commit (it needs `curl`, `python3` 3.11 or later with `venv`, and network access; CI checks the file). The generator's Python packages are pinned by version and checksum in `packaging/linux/cargo-sources-requirements.txt`, as pure-Python wheels, so every machine installs the same files: to change a version, edit it there, then run `packaging/linux/cargo-sources-hashes.py` to rewrite the checksums. Its database and settings are under `~/.var/app/io.github.fritojay.Lune/`, separate from a non-Flatpak install. It is built with the Rust SDK extension's compiler, not the one `rust-toolchain.toml` pins; the build log prints its version.
 
 The sandbox can read your Music folder and drives (`/run/media`, `/media`, `/mnt`) but not write them, and sees nothing else. The folder picker is Qt's own (not the system one) and shows only those places. To add music stored elsewhere, grant that folder once, read-only, then restart the app:
@@ -221,6 +224,10 @@ flatpak override --user --filesystem=/data/music:ro io.github.fritojay.Lune
 ```
 
 A symlink in `~/Music` doesn't help: its target is still outside the sandbox.
+
+### Third-party notices
+
+Every package ships `packaging/THIRD-PARTY-NOTICES.txt`: in `Lune.app/Contents/Resources/`, beside `lune.exe`, and in the Flatpak's `/app/share/licenses/io.github.fritojay.Lune/`. It lists the crates compiled into the app with their licenses, says where to get Qt's and Qt Bridge's source and how to relink with a modified Qt Bridge (the LGPL-3.0 asks for this), and ends with the GPL-3.0 text the LGPL-3.0 builds on. After any change to `Cargo.lock`, regenerate it with `just notices` (`packaging/third-party/notices.sh`, which needs network access; CI checks the file). It runs `cargo-about` at the version the script pins: install it with `cargo install --locked --features cli cargo-about --version <that version>`. The text around the license list is `packaging/third-party/notices.hbs`.
 
 ### Releasing
 

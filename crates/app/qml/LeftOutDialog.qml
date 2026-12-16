@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 AppDialog {
     title: qsTr("Files Not Added")
@@ -29,7 +30,12 @@ AppDialog {
 
             ScrollingList {
                 anchors.fill: parent
-                model: LeftOutModel {}
+                model: LeftOutModel {
+                    // Qt Bridge objects have no constructor hook, so the model starts
+                    // following the library's changes here. Without this call it stays
+                    // empty and never updates.
+                    Component.onCompleted: watch()
+                }
 
                 Label {
                     anchors.centerIn: parent

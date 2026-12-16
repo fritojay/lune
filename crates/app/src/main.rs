@@ -16,7 +16,8 @@ mod test_util;
 use std::time::Instant;
 
 use anyhow::bail;
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
+use cxx_qt_lib::QString;
+use qtbridge::QApp;
 
 const MAIN_QML: &str = "qrc:/qt/qml/com/lune/player/qml/main.qml";
 
@@ -55,11 +56,8 @@ fn run(started: Instant) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     lune_pulse_cookie::ensure();
 
-    let mut app = QGuiApplication::new();
-    let Some(app_ref) = app.as_mut() else {
-        anyhow::bail!("failed to create the Qt application");
-    };
-    app_ref.set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
+    let mut app = QApp::new();
+    platform::desktop_entry::set_version(env!("CARGO_PKG_VERSION"));
     // Fusion everywhere, so the app looks and behaves the same on every
     // platform and follows the system palette, dark mode included. The
     // platform styles don't: KDE's can't load the icons in our QML module and
@@ -69,28 +67,29 @@ fn run(started: Instant) -> anyhow::Result<()> {
     // QT_QUICK_CONTROLS_STYLE.
     cxx_qt_lib::QQuickStyle::set_style(&QString::from("Fusion"));
     platform::desktop_entry::register();
-    let mut engine = QQmlApplicationEngine::new();
-
-    let Some(mut engine_ref) = engine.as_mut() else {
-        anyhow::bail!("failed to create the QML engine");
-    };
-    engine_ref
-        .as_mut()
-        .on_object_creation_failed(|_, url| {
-            tracing::error!("failed to load QML: {url}");
-            std::process::exit(1);
-        })
-        .release();
-    engine_ref.load(&QUrl::from(MAIN_QML));
+    app.register::<api::bench::BenchProbe>()
+        .register::<api::columns::Columns>()
+        .register::<api::library::Library>()
+        .register::<api::player::Player>()
+        .register::<api::preferences::Preferences>()
+        .register::<api::track_selection::TrackSelection>()
+        .register::<api::window_layout::WindowLayout>()
+        .register::<models::album_grid::AlbumGridModel>()
+        .register::<models::albums::AlbumListModel>()
+        .register::<models::filters::Filters>()
+        .register::<models::left_out::LeftOutModel>()
+        .register::<models::missing::MissingModel>()
+        .register::<models::playlists::Playlists>()
+        .register::<models::properties::TrackProperties>()
+        .register::<models::queue::QueueModel>()
+        .register::<models::sources::SourcesModel>()
+        .load_qml_from_file(MAIN_QML);
     platform::color_scheme::apply(api::preferences::with_store(|store| {
         store.settings().color_scheme
     }));
     platform::single_instance::listen(&crate::config().instance_address);
 
-    let Some(app_ref) = app.as_mut() else {
-        anyhow::bail!("failed to create the Qt application");
-    };
-    let code = app_ref.exec();
+    let code = app.run();
     // Before the library loads, the queue in memory is empty, not the saved one.
     if services::session::catalog().is_some() {
         services::session::save(services::session::Save::Cursor);

@@ -20,19 +20,19 @@ Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cook
 - `crates/engine`: Symphonia, rubato, cpal, ring buffer, gapless, gain stage
 - `crates/pulse-cookie`: creates the PulseAudio cookie on Linux when there is none, for cpal's PulseAudio client
 - `crates/cli`: developer tools (`gen-library` for the track-list benchmark)
-- `crates/app`: CXX-Qt and QML. Its `src/` is in layers:
-  - `qml/`: one CXX-Qt bridge per file, declaring what QML can use (each object's properties, signals, and invokable methods) and the C++ helpers Rust calls. CXX-Qt needs all of a QML module's bridges in one folder, so the code behind them lives elsewhere.
-  - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`.
+- `crates/app`: Qt Bridge and QML. Its `src/` is in layers:
+  - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`, each a Qt Bridge `#[qobject]` registered in `main.rs`. QML imports them with `import lune_app`.
   - `models/`: the list models behind QML's views, and `list_model.rs`, what they share.
+  - `qml/`: raw CXX-Qt bridges, one per file, to the C++ helpers Rust calls where Qt Bridge offers nothing. CXX-Qt needs all of a module's bridges in one folder, so the code behind them lives elsewhere.
   - `services/`: plain Rust under both, with no QML types: the library thread, the state the objects share (`session/`), and helpers.
   - `platform/`: OS and desktop integration: media keys, the file manager, the clipboard, the desktop entry, and one app per library.
   - `main.rs` starts the app; `config.rs` reads the command line and the environment once.
 
-  A new bridge file goes in `qml/` and in `build.rs`'s list.
+  A new QML object needs `.register::<T>()` in `main.rs`. Qt Bridge has no constructor hook, so an object that subscribes to changes does it in an `init()` or `watch()` slot that QML calls from `Component.onCompleted`. A new raw bridge file goes in `qml/` and in `build.rs`'s list.
 
 ## Stack
 
-symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FTS5), notify, directories, souvlaki, tracing, thiserror, clap (derive, binaries' arguments), cxx-qt / cxx-qt-build / cxx-qt-lib (pinned exact versions).
+symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FTS5), notify, directories, souvlaki, tracing, thiserror, clap (derive, binaries' arguments), qtbridge, cxx-qt / cxx-qt-build / cxx-qt-lib (pinned exact versions).
 
 ## Portability
 

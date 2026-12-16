@@ -31,7 +31,7 @@ jobs:
         run: |
           dnf -y install \
             gcc gcc-c++ lld pkgconf-pkg-config git tar xz which \
-            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
             alsa-lib-devel dbus-devel \
             shadow-utils util-linux # useradd and runuser, for the tests (check action)
       - name: Check Qt version
@@ -118,6 +118,12 @@ jobs:
       # The Flatpak builds offline from this list, so it must match Cargo.lock.
       - name: cargo-sources.json is up to date
         run: packaging/linux/cargo-sources.sh --check
+      - uses: ./.github/actions/setup-rust
+      - name: Install cargo-about
+        run: cargo install --locked --features cli cargo-about --version "$(sed -n 's/^CARGO_ABOUT_VERSION=//p' packaging/third-party/notices.sh)"
+      # Every package ships it, so it must list what Cargo.lock builds.
+      - name: THIRD-PARTY-NOTICES.txt is up to date
+        run: packaging/third-party/notices.sh --check
       - name: Cargo.toml and the AppStream release agree on the version
         run: packaging/check-version.py
       - name: Release notes script
@@ -127,7 +133,7 @@ jobs:
           desktop-file-validate packaging/linux/io.github.fritojay.Lune.desktop
           appstreamcli validate --no-net packaging/linux/io.github.fritojay.Lune.metainfo.xml
       - name: Shell scripts
-        run: shellcheck packaging/macos/build-app.sh packaging/linux/build-flatpak.sh packaging/linux/cargo-sources.sh
+        run: shellcheck packaging/macos/build-app.sh packaging/linux/build-flatpak.sh packaging/linux/cargo-sources.sh packaging/third-party/notices.sh
 
   # The workspace's rust-version (Cargo.toml) must stay true. lune-app is
   # excluded: it needs Qt, and its deps (cxx-qt) set their own MSRV.

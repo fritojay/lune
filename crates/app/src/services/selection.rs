@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use cxx_qt_lib::{QList, QString};
 use lune_core::{Catalog, Queue, QueueItem, SlotId, TrackRef, View};
 
 use crate::services::session;
@@ -66,11 +65,11 @@ pub(crate) fn index(i: i32) -> Option<usize> {
     usize::try_from(i).ok()
 }
 
-pub(crate) fn selection(source: &QString, rows: &QList<i32>) -> Option<Selection> {
-    Selection::new(&source.to_string(), rows.iter().copied())
+pub(crate) fn selection(source: &str, rows: &[i32]) -> Option<Selection> {
+    Selection::new(source, rows.iter().copied())
 }
 
-pub(crate) fn queue_slots(queue: &Queue, rows: &QList<i32>) -> Vec<SlotId> {
+pub(crate) fn queue_slots(queue: &Queue, rows: &[i32]) -> Vec<SlotId> {
     let rows = rows.iter().filter_map(|&row| index(row));
     rows.filter_map(|row| queue.items().get(row))
         .map(|item| item.slot)

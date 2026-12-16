@@ -17,5 +17,9 @@ pub mod ffi {
         #[namespace = "lune"]
         #[cxx_name = "desktopFileName"]
         fn desktop_file_name() -> QString;
+
+        #[namespace = "lune"]
+        #[cxx_name = "setApplicationVersion"]
+        fn set_application_version(version: &QString);
     }
 }

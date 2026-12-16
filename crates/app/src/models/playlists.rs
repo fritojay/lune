@@ -3,14 +3,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 
-use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QUrl, QVariant};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QUrl, QVariant};
 use lune_core::{Catalog, ListId, MissingTrack, Playlist, Source, m3u};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::qml::playlists::qobject;
 use crate::services::property::set;
 use crate::services::session::{self, Change};
 
@@ -27,47 +25,79 @@ const ROLES: &[Role<Playlist>] = &[
 ];
 
 #[derive(Default)]
-pub struct PlaylistsModelRust {
-    pub(crate) count: i32,
-    pub(crate) loaded: bool,
-    pub(crate) current_row: i32,
+pub struct Playlists {
+    count: i32,
+    loaded: bool,
+    current_row: i32,
     /// By name.
     playlists: Vec<Playlist>,
 }
 
-impl cxx_qt::Initialize for qobject::PlaylistsModel {
-    fn initialize(mut self: Pin<&mut Self>) {
-        self.as_mut().refresh();
-        session::on_change(self.qt_thread(), Change::Playlists, Self::refresh);
-        session::on_change(self.qt_thread(), Change::Browse, Self::show_current);
-    }
-}
+// Playlists go by their `ListId` as text.
+#[qobject(Singleton, Base = QAbstractItemModel, ConvertToCamelCase)]
+impl Playlists {
+    qproperty!("count", Read = count, Notify = count_changed);
+    qproperty!("loaded", Read = loaded, Notify = loaded_changed);
+    qproperty!(
+        "currentRow",
+        Read = current_row,
+        Notify = current_row_changed
+    );
 
-impl qobject::PlaylistsModel {
-    fn refresh(mut self: Pin<&mut Self>) {
+    #[qsignal]
+    fn count_changed(&mut self);
+    #[qsignal]
+    fn loaded_changed(&mut self);
+    #[qsignal]
+    fn current_row_changed(&mut self);
+    #[qsignal]
+    fn playlist_chosen(&mut self, id: String);
+
+    fn count(&self) -> i32 {
+        self.count
+    }
+
+    fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    fn current_row(&self) -> i32 {
+        self.current_row
+    }
+
+    /// Lists the playlists, and follows them from now on.
+    #[qslot]
+    fn init(&mut self) {
+        self.refresh();
+        session::on_change(self.get_thread_handle(), Change::Playlists, Self::refresh);
+        session::on_change(self.get_thread_handle(), Change::Browse, Self::show_current);
+    }
+
+    fn refresh(&mut self) {
         let playlists: Vec<Playlist> = Playlist::by_name(&session::playlists())
             .into_iter()
             .cloned()
             .collect();
         let count = i32::try_from(playlists.len()).unwrap_or(i32::MAX);
-        self.as_mut().begin_reset_model();
-        self.as_mut().rust_mut().playlists = playlists;
-        self.as_mut().end_reset_model();
-        set!(self, count, count_changed, count);
-        set!(self, loaded, loaded_changed, session::playlists_loaded());
+        self.begin_reset_model();
+        self.playlists = playlists;
+        self.end_reset_model();
+        set!(self.count, count_changed, count);
+        set!(self.loaded, loaded_changed, session::playlists_loaded());
         self.show_current();
     }
 
-    fn show_current(mut self: Pin<&mut Self>) {
+    fn show_current(&mut self) {
         let row = match session::browse().source {
             Source::Playlist { id: Some(id) } => self.playlists.iter().position(|p| p.id == id),
             _ => None,
         };
         let row = row.and_then(|r| i32::try_from(r).ok()).unwrap_or(-1);
-        set!(self, current_row, current_row_changed, row);
+        set!(self.current_row, current_row_changed, row);
     }
 
-    pub(crate) fn select(self: Pin<&mut Self>, row: i32) {
+    #[qslot]
+    fn select(&mut self, row: i32) {
         if row == self.current_row {
             return;
         }
@@ -81,26 +111,30 @@ impl qobject::PlaylistsModel {
         list_model::item(&self.playlists, row)
     }
 
-    pub(crate) fn id_at(&self, row: i32) -> QString {
-        let id = self.playlist(row).map(|p| p.id.to_string());
-        QString::from(&id.unwrap_or_default())
-    }
-
-    pub(crate) fn name_at(&self, row: i32) -> QString {
-        let name = self.playlist(row).map(|p| p.name.as_str());
-        QString::from(name.unwrap_or_default())
-    }
-
-    pub(crate) fn create(self: Pin<&mut Self>, name: &QString, track_ids: &QList<i64>) -> QString {
-        let created = playlist_name(name)
-            .and_then(|name| session::create_playlist(name, track_ids.iter().copied().collect()));
-        created
-            .map(|id| QString::from(&id.to_string()))
+    #[qslot]
+    fn id_at(&self, row: i32) -> String {
+        self.playlist(row)
+            .map(|p| p.id.to_string())
             .unwrap_or_default()
     }
 
-    pub(crate) fn rename(self: Pin<&mut Self>, id: &QString, name: &QString) {
-        let (Some(id), Some(name)) = (list_id(id), playlist_name(name)) else {
+    #[qslot]
+    fn name_at(&self, row: i32) -> String {
+        self.playlist(row)
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    }
+
+    #[qslot]
+    fn create(&mut self, name: String, track_ids: Vec<i64>) -> String {
+        let created =
+            playlist_name(&name).and_then(|name| session::create_playlist(name, track_ids));
+        created.map(|id| id.to_string()).unwrap_or_default()
+    }
+
+    #[qslot]
+    fn rename(&mut self, id: String, name: String) {
+        let (Some(id), Some(name)) = (list_id(&id), playlist_name(&name)) else {
             return;
         };
         session::edit_playlists(|playlists| {
@@ -110,80 +144,97 @@ impl qobject::PlaylistsModel {
         });
     }
 
-    pub(crate) fn remove(self: Pin<&mut Self>, id: &QString) {
-        let Some(id) = list_id(id) else {
+    #[qslot]
+    fn remove(&mut self, id: String) {
+        let Some(id) = list_id(&id) else {
             return;
         };
         session::edit_playlists(|playlists| playlists.retain(|p| p.id != id));
     }
 
-    pub(crate) fn remove_tracks(self: Pin<&mut Self>, rows: &QList<i32>) {
-        edit_shown(|playlist, positions| remove_rows(playlist, positions, rows.iter().copied()));
+    #[qslot]
+    fn remove_tracks(&mut self, rows: Vec<i32>) {
+        edit_shown(|playlist, positions| remove_rows(playlist, positions, rows));
     }
 
-    pub(crate) fn move_tracks(self: Pin<&mut Self>, rows: &QList<i32>, to: i32) {
-        edit_shown(|playlist, positions| {
-            move_rows(playlist, positions, rows.iter().copied(), to);
-        });
+    #[qslot]
+    fn move_tracks(&mut self, rows: Vec<i32>, to: i32) {
+        edit_shown(|playlist, positions| move_rows(playlist, positions, rows, to));
     }
 
-    pub(crate) fn export_playlist(&self, id: &QString, file: &QUrl) -> QString {
-        let (Some(id), Some(target)) = (list_id(id), local_file(file)) else {
-            return QString::default();
+    /// `file` is a local `file:` URL, as a file dialog returns.
+    #[qslot]
+    fn export_playlist(&self, id: String, file: String) -> String {
+        let (Some(id), Some(target)) = (list_id(&id), local_file(&file)) else {
+            return String::new();
         };
         let playlists = session::playlists();
         let Some(playlist) = playlists.iter().find(|p| p.id == id) else {
-            return QString::default();
+            return String::new();
         };
         let catalog = session::catalog();
         let missing = session::missing();
         let (entries, gone) = export_entries(playlist, catalog.as_deref(), &missing);
-        let message = match lune_core::m3u::export(&target, entries) {
+        match lune_core::m3u::export(&target, entries) {
             Ok(unwritable) => export_message(&target, playlist.track_ids.len(), gone + unwritable),
             Err(err) => format!("Could not export “{}”: {err}", playlist.name),
-        };
-        QString::from(&message)
+        }
     }
 
-    pub(crate) fn import_playlist(mut self: Pin<&mut Self>, file: &QUrl) -> QString {
-        let Some(path) = local_file(file) else {
-            return QString::default();
+    /// `file` is a local `file:` URL, as a file dialog returns.
+    #[qslot]
+    fn import_playlist(&mut self, file: String) -> String {
+        let Some(path) = local_file(&file) else {
+            return String::new();
         };
         let shown = path.display();
         let listed = match lune_core::m3u::read(&path) {
             Ok(listed) => listed,
-            Err(err) => return QString::from(&format!("Could not read “{shown}”: {err}")),
+            Err(err) => return format!("Could not read “{shown}”: {err}"),
         };
         let catalog = session::catalog();
         let found = import_ids(&listed, catalog.as_deref(), &session::missing());
         let name = suggested_name(&imported_name(&path), &session::playlists());
-        let message = match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
+        match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
             Imported::Nothing(message) => message,
             Imported::Playlist(message) => match session::create_playlist(name, found) {
                 Some(id) => {
-                    self.as_mut()
-                        .playlist_chosen(QString::from(&id.to_string()));
+                    self.playlist_chosen(id.to_string());
                     message
                 }
                 None => "The playlists haven't loaded yet.".to_owned(),
             },
-        };
-        QString::from(&message)
+        }
     }
 
-    pub(crate) fn suggested_name_from_qml(&self, base: &QString) -> QString {
-        QString::from(&suggested_name(&base.to_string(), &self.playlists))
+    #[qslot(qml_name = "suggestedName")]
+    fn suggested_name_from_qml(&self, base: String) -> String {
+        suggested_name(&base, &self.playlists)
+    }
+}
+
+impl QAbstractItemModel for Playlists {
+    fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+        list_model::index(self, row, column, parent, self.playlists.len())
     }
 
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        list_model::data(ROLES, self.playlist(index.row()), role)
+    fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+        QModelIndex::default()
     }
 
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
+    fn row_count(&self, parent: &QModelIndex) -> i32 {
         list_model::row_count(self.playlists.len(), parent)
     }
 
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+    fn column_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::column_count(parent)
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        list_model::data(ROLES, self.playlist(index.row()), role)
+    }
+
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         list_model::role_names(ROLES)
     }
 }
@@ -245,21 +296,20 @@ fn menu_text(name: &str) -> String {
     name.replace('&', "&&").replace('<', "<\u{2060}")
 }
 
-fn list_id(id: &QString) -> Option<ListId> {
-    id.to_string().parse().ok()
+fn list_id(id: &str) -> Option<ListId> {
+    id.parse().ok()
 }
 
 /// Trimmed; `None` when that leaves nothing.
-fn playlist_name(name: &QString) -> Option<String> {
-    let name = name.to_string();
+fn playlist_name(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn local_file(file: &QUrl) -> Option<PathBuf> {
-    let path = file.to_local_file()?.to_string();
+fn local_file(url: &str) -> Option<PathBuf> {
+    let path = QUrl::from(url).to_local_file()?.to_string();
     if path.is_empty() {
-        tracing::warn!(url = %file.to_qstring(), "not a local file");
+        tracing::warn!(url, "not a local file");
         return None;
     }
     Some(PathBuf::from(path))

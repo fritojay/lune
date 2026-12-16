@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 ApplicationWindow {
     id: window
@@ -34,8 +35,19 @@ ApplicationWindow {
         normalHeight = height
     }
 
-    Component.onCompleted: WindowLayout.fit(Screen.desktopAvailableWidth, Screen.desktopAvailableHeight,
-                                            mainPane.SplitView.minimumWidth)
+    Component.onCompleted: {
+        // Qt Bridge objects have no constructor hook, so these singletons
+        // start their work here: loading the library, opening the audio
+        // output, and following changes. Without these calls the app stays empty.
+        Library.init()
+        Player.init()
+        Playlists.init()
+        Filters.init()
+        WindowLayout.fit(Screen.desktopAvailableWidth, Screen.desktopAvailableHeight,
+                         mainPane.SplitView.minimumWidth)
+        // Listed now, so the list is there when Preferences opens.
+        Preferences.refreshOutputDevices()
+    }
 
     Connections {
         target: Qt.application
@@ -120,6 +132,10 @@ ApplicationWindow {
 
     BenchProbe {
         id: bench
+        // Qt Bridge objects have no constructor hook, so the probe starts
+        // following the view here. Without this call the benchmark never
+        // sees the list fill and never starts scrolling.
+        Component.onCompleted: watch()
         onListFilled: benchRun.start()
     }
 
@@ -211,7 +227,7 @@ ApplicationWindow {
         nameFilters: [qsTr("Playlists (*.m3u8 *.m3u)"), qsTr("All files (*)")]
         onAccepted: notice.createObject(window, {
             title: qsTr("Import Playlist"),
-            text: Playlists.importPlaylist(selectedFile)
+            text: Playlists.importPlaylist(selectedFile.toString())
         }).open()
     }
 

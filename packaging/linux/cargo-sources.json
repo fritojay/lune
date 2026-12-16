@@ -2160,6 +2160,84 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge/qtbridge-0.4.1.crate",
+        "sha256": "4b1f45464845f3375cd55f4a03e96e557424ade46764e164efc095bf359bf67b",
+        "dest": "cargo/vendor/qtbridge-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"4b1f45464845f3375cd55f4a03e96e557424ade46764e164efc095bf359bf67b\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge-build-utils/qtbridge-build-utils-0.4.1.crate",
+        "sha256": "5801d0fd3e756c400aaea93f66e99e6e4b7030c13538ca701e52f45779d9dd21",
+        "dest": "cargo/vendor/qtbridge-build-utils-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5801d0fd3e756c400aaea93f66e99e6e4b7030c13538ca701e52f45779d9dd21\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-build-utils-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge-gen/qtbridge-gen-0.4.1.crate",
+        "sha256": "f4a1fccfab4ad36c6e61e9d8e5c15b6369c6dc5292ff190fbaef68614429fe82",
+        "dest": "cargo/vendor/qtbridge-gen-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"f4a1fccfab4ad36c6e61e9d8e5c15b6369c6dc5292ff190fbaef68614429fe82\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-gen-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge-interfaces/qtbridge-interfaces-0.4.1.crate",
+        "sha256": "7da031180d7e1ea520b5e9d1372a1d95651c21dcbbf881adff32811e457edc56",
+        "dest": "cargo/vendor/qtbridge-interfaces-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"7da031180d7e1ea520b5e9d1372a1d95651c21dcbbf881adff32811e457edc56\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-interfaces-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge-runtime/qtbridge-runtime-0.4.1.crate",
+        "sha256": "f48008749c95457dbdaf6d53dc8efc3c617eb5e0a78d4c4276ecbb9c578c5b13",
+        "dest": "cargo/vendor/qtbridge-runtime-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"f48008749c95457dbdaf6d53dc8efc3c617eb5e0a78d4c4276ecbb9c578c5b13\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-runtime-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qtbridge-type-lib/qtbridge-type-lib-0.4.1.crate",
+        "sha256": "1311d95cf22398ef32c181671f3fca23861efff731459283539b8a1e76b21832",
+        "dest": "cargo/vendor/qtbridge-type-lib-0.4.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"1311d95cf22398ef32c181671f3fca23861efff731459283539b8a1e76b21832\", \"files\": {}}",
+        "dest": "cargo/vendor/qtbridge-type-lib-0.4.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
         "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
         "dest": "cargo/vendor/quote-1.0.47"

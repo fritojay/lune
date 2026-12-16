@@ -2,20 +2,17 @@
 //! `columns` albums, so QML can open an album's tracks between two rows.
 
 use std::ops::Range;
-use std::pin::Pin;
 use std::rc::Rc;
 
-use cxx_qt::casting::Upcast;
-use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QList, QMap, QMapPair_QString_QVariant, QModelIndex, QString,
     QVariant,
 };
 use lune_core::{Catalog, View};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::albums::{self, Album, album_at};
 use crate::models::list_model;
-use crate::qml::album_grid::qobject;
 use crate::services::covers::{self, CoverRows};
 use crate::services::session::{self, Change};
 
@@ -41,9 +38,6 @@ const ROLES: &[Role] = &[
     ("albums", |t| t.maps()),
     ("openTile", |t| QVariant::from(&t.open_tile)),
 ];
-
-const ALBUMS_ROLE: i32 = list_model::role_id(ROLES, "albums");
-const OPEN_TILE_ROLE: i32 = list_model::role_id(ROLES, "openTile");
 
 struct Tiles<'a> {
     catalog: Option<&'a Catalog>,
@@ -79,19 +73,19 @@ fn tile(album: &Album<'_>) -> QVariant {
     QVariant::from(&map)
 }
 
-pub struct AlbumGridModelRust {
-    pub(crate) columns: i32,
-    pub(crate) active: bool,
+pub struct AlbumGridModel {
+    columns: i32,
+    active: bool,
     catalog: Option<Rc<Catalog>>,
     view: Rc<View>,
     cover_rows: CoverRows,
-    pub(crate) open_album_id: i64,
+    open_album_id: i64,
     /// The open album, of the view's albums.
     open: Option<usize>,
     playing: Option<i64>,
 }
 
-impl Default for AlbumGridModelRust {
+impl Default for AlbumGridModel {
     fn default() -> Self {
         Self {
             columns: 1,
@@ -106,19 +100,64 @@ impl Default for AlbumGridModelRust {
     }
 }
 
-impl cxx_qt::Initialize for qobject::AlbumGridModel {
-    fn initialize(self: Pin<&mut Self>) {
-        covers::update_rows_on_ready(self.qt_thread(), |model| &model.cover_rows, ALBUMS_ROLE);
-        session::on_change(self.qt_thread(), Change::View, |model| model.refresh(true));
-        session::on_change(self.qt_thread(), Change::ViewRefreshed, |model| {
+#[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
+impl AlbumGridModel {
+    qproperty!(
+        "columns",
+        Member = columns,
+        Write = set_columns,
+        Notify = columns_changed
+    );
+    // Off while the grid is hidden, so it holds no albums and skips
+    // reloading on every view change.
+    qproperty!(
+        "active",
+        Member = active,
+        Write = set_active,
+        Notify = active_changed
+    );
+    // The album whose tracks show between two rows, or -1. It closes when
+    // the grid is reset or the album leaves the view.
+    qproperty!(
+        "openAlbumId",
+        Read = open_album_id,
+        Notify = open_album_id_changed
+    );
+
+    #[qsignal]
+    fn columns_changed(&mut self);
+    #[qsignal]
+    fn active_changed(&mut self);
+    #[qsignal]
+    fn open_album_id_changed(&mut self);
+    /// Reloaded from `session::view`, or relaid for new `columns`.
+    /// `reset` is false when the grid should keep its place. `columns`
+    /// still has its old value at `modelAboutToBeReset`.
+    #[qsignal]
+    fn refreshed(&mut self, reset: bool);
+
+    fn open_album_id(&self) -> i64 {
+        self.open_album_id
+    }
+
+    /// Follows the view and the playing track from now on.
+    #[qslot]
+    fn watch(&mut self) {
+        covers::update_rows_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
+        session::on_change(self.get_thread_handle(), Change::View, |model| {
+            model.refresh(true)
+        });
+        session::on_change(self.get_thread_handle(), Change::ViewRefreshed, |model| {
             model.refresh(false);
         });
-        session::on_change(self.qt_thread(), Change::NowPlaying, Self::now_playing);
+        session::on_change(
+            self.get_thread_handle(),
+            Change::NowPlaying,
+            Self::now_playing,
+        );
     }
-}
 
-impl qobject::AlbumGridModel {
-    pub(crate) fn set_columns(self: Pin<&mut Self>, columns: i32) {
+    fn set_columns(&mut self, columns: i32) {
         let columns = columns.max(1);
         if self.columns != columns {
             let active = self.active;
@@ -126,21 +165,21 @@ impl qobject::AlbumGridModel {
         }
     }
 
-    pub(crate) fn set_active(self: Pin<&mut Self>, active: bool) {
+    fn set_active(&mut self, active: bool) {
         if self.active != active {
             let columns = self.columns;
             self.reload(columns, active, true);
         }
     }
 
-    fn refresh(self: Pin<&mut Self>, reset: bool) {
+    fn refresh(&mut self, reset: bool) {
         if self.active {
             let columns = self.columns;
             self.reload(columns, true, reset);
         }
     }
 
-    fn reload(mut self: Pin<&mut Self>, columns: i32, active: bool, reset: bool) {
+    fn reload(&mut self, columns: i32, active: bool, reset: bool) {
         let (view, catalog) = if active {
             (session::view(), session::catalog())
         } else {
@@ -151,34 +190,31 @@ impl qobject::AlbumGridModel {
             .map(|catalog| grid_cover_rows(catalog, &view, width(columns)))
             .unwrap_or_default();
         let open = still_open(catalog.as_deref(), &view, self.open_id(), reset);
-        self.as_mut().begin_reset_model();
+        self.begin_reset_model();
         let old = (self.columns, self.active, self.open_album_id);
-        {
-            let mut rust = self.as_mut().rust_mut();
-            rust.columns = columns;
-            rust.active = active;
-            rust.catalog = catalog;
-            rust.view = view;
-            rust.cover_rows = cover_rows;
-            rust.open = open;
-            rust.open_album_id = open.and_then(|album| rust.album_id(album)).unwrap_or(-1);
-        }
-        self.as_mut().end_reset_model();
+        self.columns = columns;
+        self.active = active;
+        self.catalog = catalog;
+        self.view = view;
+        self.cover_rows = cover_rows;
+        self.open = open;
+        self.open_album_id = open.and_then(|album| self.album_id(album)).unwrap_or(-1);
+        self.end_reset_model();
         if old.2 != self.open_album_id {
-            self.as_mut().open_album_id_changed();
+            self.open_album_id_changed();
         }
         if old.0 != columns {
-            self.as_mut().columns_changed();
+            self.columns_changed();
         }
         if old.1 != active {
-            self.as_mut().active_changed();
+            self.active_changed();
         }
         self.refreshed(reset);
     }
 
     /// Marks the new track's tile playing and unmarks the old one's, in only
     /// the rows that hold them.
-    fn now_playing(mut self: Pin<&mut Self>) {
+    fn now_playing(&mut self) {
         let playing = session::now_playing();
         let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
         let columns = width(self.columns);
@@ -187,11 +223,12 @@ impl qobject::AlbumGridModel {
             .filter_map(|album| i32::try_from(album / columns).ok())
             .collect();
         rows.dedup();
-        self.as_mut().rust_mut().playing = playing;
-        list_model::role_changed(self.upcast_pin(), &rows, ALBUMS_ROLE);
+        self.playing = playing;
+        list_model::rows_changed(self, &rows);
     }
 
-    pub(crate) fn toggle_album(self: Pin<&mut Self>, album_id: i64) {
+    #[qslot]
+    fn toggle_album(&mut self, album_id: i64) {
         let open = if self.open_id() == Some(album_id) {
             None
         } else {
@@ -200,11 +237,12 @@ impl qobject::AlbumGridModel {
         self.set_open(open);
     }
 
-    pub(crate) fn close_album(self: Pin<&mut Self>) {
+    #[qslot]
+    fn close_album(&mut self) {
         self.set_open(None);
     }
 
-    fn set_open(mut self: Pin<&mut Self>, open: Option<usize>) {
+    fn set_open(&mut self, open: Option<usize>) {
         if open == self.open {
             return;
         }
@@ -216,12 +254,9 @@ impl qobject::AlbumGridModel {
             .collect();
         rows.dedup();
         let id = open.and_then(|album| self.album_id(album)).unwrap_or(-1);
-        {
-            let mut rust = self.as_mut().rust_mut();
-            rust.open = open;
-            rust.open_album_id = id;
-        }
-        list_model::role_changed(self.as_mut().upcast_pin(), &rows, OPEN_TILE_ROLE);
+        self.open = open;
+        self.open_album_id = id;
+        list_model::rows_changed(self, &rows);
         self.open_album_id_changed();
     }
 
@@ -229,13 +264,34 @@ impl qobject::AlbumGridModel {
         (self.open_album_id >= 0).then_some(self.open_album_id)
     }
 
-    pub(crate) fn relaid_row(&self, row: i32, columns: i32) -> i32 {
+    /// The row that now holds the first album of row `row` of a grid that
+    /// was `columns` wide.
+    #[qslot]
+    fn relaid_row(&self, row: i32, columns: i32) -> i32 {
         let row = usize::try_from(row).unwrap_or(0);
         let relaid = row_holding(row, width(columns), width(self.columns));
         i32::try_from(relaid).unwrap_or(i32::MAX)
     }
 
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+    fn album_id(&self, album: usize) -> Option<i64> {
+        album_id(self.catalog.as_deref()?, &self.view, album)
+    }
+}
+
+impl QAbstractItemModel for AlbumGridModel {
+    fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+        list_model::index(self, row, column, parent, self.row_total())
+    }
+
+    fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+        QModelIndex::default()
+    }
+
+    fn column_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::column_count(parent)
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
         let tiles = usize::try_from(index.row())
             .ok()
             .and_then(|row| grid_row(self.view.albums.len(), width(self.columns), row))
@@ -249,18 +305,18 @@ impl qobject::AlbumGridModel {
         list_model::data(ROLES, tiles.as_ref(), role)
     }
 
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
-        list_model::row_count(self.view.albums.len().div_ceil(width(self.columns)), parent)
+    fn row_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::row_count(self.row_total(), parent)
     }
 
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         list_model::role_names(ROLES)
     }
 }
 
-impl AlbumGridModelRust {
-    fn album_id(&self, album: usize) -> Option<i64> {
-        album_id(self.catalog.as_deref()?, &self.view, album)
+impl AlbumGridModel {
+    fn row_total(&self) -> usize {
+        self.view.albums.len().div_ceil(width(self.columns))
     }
 }
 
