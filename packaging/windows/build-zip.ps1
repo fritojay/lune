@@ -38,6 +38,7 @@ Invoke-Native cargo build --locked --release -p lune-app --bin lune
 if (Test-Path $App) { Remove-Item -Recurse -Force $App }
 New-Item -ItemType Directory -Path $App | Out-Null
 Copy-Item "$TargetDir\release\lune.exe" $App
+Copy-Item "$Root\packaging\THIRD-PARTY-NOTICES.txt" $App
 
 # Qt's DLLs, plugins, and the QML modules the app's QML files import. Windows
 # 10 and later have the D3D compiler, and the RHI doesn't need software OpenGL.

@@ -44,6 +44,7 @@ cp "$TARGET_DIR/$TARGET/release/lune" "$APP/Contents/MacOS/lune"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@MIN_MACOS@/$MIN_MACOS/g" \
     packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+cp packaging/THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"
 
 # Icon: every size macOS asks for, from the 1024 px render of the SVG.
 ICONSET="$SCRATCH/lune.iconset"

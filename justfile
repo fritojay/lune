@@ -45,6 +45,10 @@ release-notes *tag:
 cargo-sources:
     packaging/linux/cargo-sources.sh
 
+# Regenerate packaging/THIRD-PARTY-NOTICES.txt after a Cargo.lock change
+notices:
+    packaging/third-party/notices.sh
+
 # Build the dist/*.flatpak bundle (on Linux with flatpak-builder)
 bundle-linux:
     packaging/linux/build-flatpak.sh
