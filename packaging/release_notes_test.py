@@ -83,6 +83,27 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(notes.stdout, "")
         self.assertIn("since v1.0.0", notes.stderr)
 
+    def test_a_pre_release_gets_the_commits_since_the_pre_release_before_it(self) -> None:
+        self.git("commit", "-q", "--allow-empty", "-m", "chore: start")
+        self.git("tag", "v1.0.0")
+        self.commit("feat: in rc.1")
+        self.git("tag", "v2.0.0-rc.1")
+        fix = self.commit("fix: in rc.2")
+        self.git("tag", "v2.0.0-rc.2")
+        self.assertEqual(self.notes("v2.0.0-rc.2").stdout, f"## Fixes\n\n- {fix} fix: in rc.2\n")
+
+    def test_a_final_release_gets_every_commit_since_the_last_final_release(self) -> None:
+        self.git("commit", "-q", "--allow-empty", "-m", "chore: start")
+        self.git("tag", "v1.0.0")
+        feat = self.commit("feat: in rc.1")
+        self.git("tag", "v2.0.0-rc.1")
+        fix = self.commit("fix: after rc.1")
+        self.git("tag", "v2.0.0")
+        self.assertEqual(self.notes("v2.0.0").stdout, (
+            f"## Features\n\n- {feat} feat: in rc.1\n\n"
+            f"## Fixes\n\n- {fix} fix: after rc.1\n"
+        ))
+
 
 if __name__ == "__main__":
     unittest.main()

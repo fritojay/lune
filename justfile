@@ -33,7 +33,7 @@ bundle-mac:
 bundle-windows:
     pwsh -NoProfile -File packaging/windows/build-zip.ps1
 
-# Set the release version (e.g. `just bump-version 0.1.2`), then commit and tag it
+# Set the release version (e.g. `just bump-version 0.1.2` or `2.0.0-rc.1`), then commit and tag it
 bump-version version:
     packaging/bump-version.py {{version}}
 

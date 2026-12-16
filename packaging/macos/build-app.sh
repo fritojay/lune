@@ -41,7 +41,8 @@ cargo build --locked --release -p lune-app --bin lune --target "$TARGET"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET_DIR/$TARGET/release/lune" "$APP/Contents/MacOS/lune"
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@MIN_MACOS@/$MIN_MACOS/g" \
+# macOS takes only numbers here, so 2.0.0-rc.1 shows as 2.0.0.
+sed -e "s/@VERSION@/${VERSION%%-*}/g" -e "s/@MIN_MACOS@/$MIN_MACOS/g" \
     packaging/macos/Info.plist > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp packaging/THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"

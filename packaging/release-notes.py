@@ -4,6 +4,9 @@
     release-notes.py          commits after the newest v* tag before HEAD
     release-notes.py v1.2.3   ...before that tag, for its own notes
 
+A final release's notes skip pre-release tags, so v2.0.0 lists everything
+since the last final release; v2.0.0-rc.2 lists what came after v2.0.0-rc.1.
+
 Lists feat, fix, and perf commits, oldest first, as their short SHA (which
 GitHub links) and subject. Other types are left out, and so are subjects
 that aren't Conventional Commits, which are named on stderr.
@@ -21,8 +24,9 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def last_tag(ref: str) -> str | None:
-    found = git("describe", "--tags", "--abbrev=0", "--match", "v*", f"{ref}^")
+def last_tag(ref: str, final: bool) -> str | None:
+    skip = ["--exclude", "v*-*"] if final else []
+    found = git("describe", "--tags", "--abbrev=0", "--match", "v*", *skip, f"{ref}^")
     return found.stdout.strip() if found.returncode == 0 else None
 
 
@@ -31,7 +35,7 @@ def main() -> None:
     if len(args) > 1:
         sys.exit(__doc__)
     ref = args[0] if args else "HEAD"
-    since = last_tag(ref)
+    since = last_tag(ref, final=bool(args) and "-" not in ref)
     log = git("log", "--reverse", "--no-merges", "--format=%h%x00%s",
               f"{since}..{ref}" if since else ref)
     if log.returncode != 0:

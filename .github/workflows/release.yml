@@ -131,7 +131,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # The notes are the tag's commits, whatever its message says.
+        # A pre-release (v2.0.0-rc.1) is marked so, and never shown as Latest.
         run: |
           packaging/release-notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --draft \
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft "${prerelease[@]}" \
             --title "Lune $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" dist/*
