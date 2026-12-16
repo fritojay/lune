@@ -1,7 +1,7 @@
 use super::*;
 use lune_core::{FolderScan, ListTrack};
 
-use crate::test_util::{TempDir, entry_value, list_track};
+use crate::test_util::{TempDir, list_track};
 
 #[test]
 fn a_scanned_folder_entry_has_its_path_time_in_ms_and_scan_times() {
@@ -14,14 +14,11 @@ fn a_scanned_folder_entry_has_its_path_time_in_ms_and_scan_times() {
             thorough_took_ms: None,
         }),
     });
-    let path = entry_value(&entry, "path").unwrap().value::<QString>();
-    assert_eq!(path, Some(QString::from("/music/a")));
-    let scanned = entry_value(&entry, "lastScanned").unwrap().value::<f64>();
-    assert_eq!(scanned, Some(1_700_000_000_123.0));
-    let times = entry_value(&entry, "scanTimes").unwrap().value::<QString>();
+    assert_eq!(entry["path"], "/music/a");
+    assert_eq!(entry["lastScanned"], 1_700_000_000_123.0);
     assert_eq!(
-        times,
-        Some(QString::from("Quick scan 2.3 s · No thorough scan yet"))
+        entry["scanTimes"],
+        "Quick scan 2.3 s · No thorough scan yet"
     );
 }
 
@@ -31,8 +28,8 @@ fn a_never_scanned_folder_entry_has_no_time() {
         path: PathBuf::from("/music/a"),
         scan: None,
     });
-    assert!(entry_value(&entry, "lastScanned").is_none());
-    assert!(entry_value(&entry, "scanTimes").is_none());
+    assert!(entry.get("lastScanned").is_none());
+    assert!(entry.get("scanTimes").is_none());
 }
 
 #[test]

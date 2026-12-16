@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 // The values of the chosen grouping, or the playlists, which have the same
 // roles (`label`, `detail`, `count`, `all`).

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 // One album: its cover beside its tracks. A flat view shows one track per
 // delegate, with no cover or header.

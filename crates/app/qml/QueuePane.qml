@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 ColumnLayout {
     id: queuePane
@@ -24,6 +25,10 @@ ColumnLayout {
 
     QueueModel {
         id: queueModel
+        // Qt Bridge objects have no constructor hook, so the model starts
+        // following the library's changes here. Without this call it stays
+        // empty and never updates.
+        Component.onCompleted: watch()
         currentRow: Player.queueIndex
         // Rows move on every change.
         onModelAboutToBeReset: queueList.keepPosition()

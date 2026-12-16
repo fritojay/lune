@@ -13,6 +13,10 @@ pub fn register() {
     tracing::debug!(name = %ffi::desktop_file_name(), "desktop entry");
 }
 
+pub fn set_version(version: &str) {
+    ffi::set_application_version(&QString::from(version));
+}
+
 #[cfg(test)]
 #[path = "../tests/platform/desktop_entry_test.rs"]
 mod tests;

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import com.lune.player
+import lune_app
 
 ColumnLayout {
     id: trackPane
@@ -59,6 +60,10 @@ ColumnLayout {
 
     AlbumListModel {
         id: albums
+        // Qt Bridge objects have no constructor hook, so the model starts
+        // following the library's changes here. Without this call it stays
+        // empty and never updates.
+        Component.onCompleted: watch()
         onModelAboutToBeReset: if (albumList.model) {
             albumList.keepPosition()
         }
@@ -80,6 +85,10 @@ ColumnLayout {
 
     AlbumGridModel {
         id: gridModel
+        // Qt Bridge objects have no constructor hook, so the model starts
+        // following the library's changes here. Without this call it stays
+        // empty and never updates.
+        Component.onCompleted: watch()
         columns: albumRows.columns
         active: trackPane.grid
         onModelAboutToBeReset: {
@@ -106,6 +115,10 @@ ColumnLayout {
     AlbumListModel {
         id: openAlbum
         oneAlbum: true
+        // Qt Bridge objects have no constructor hook, so the model starts
+        // following the library's changes here. Without this call it stays
+        // empty and never updates.
+        Component.onCompleted: watch()
         albumId: trackPane.shownAlbumId
     }
 

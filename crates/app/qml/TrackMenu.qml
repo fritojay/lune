@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import com.lune.player
+import lune_app
 
 // What can be done with some rows of a track list. Items declared inside a
 // TrackMenu come after these. Play, Go to Album, and Properties use the

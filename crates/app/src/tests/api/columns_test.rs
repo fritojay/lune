@@ -3,17 +3,12 @@ use proptest::sample::select;
 
 use super::*;
 
-use crate::test_util::entry_value;
-
-fn ids(entries: &QList<QVariant>) -> Vec<String> {
+fn ids(entries: &[Value]) -> Vec<String> {
     entries.iter().map(|entry| text(entry, "id")).collect()
 }
 
-fn text(entry: &QVariant, key: &str) -> String {
-    entry_value(entry, key)
-        .and_then(|value| value.value::<QString>())
-        .unwrap()
-        .to_string()
+fn text(entry: &Value, key: &str) -> String {
+    entry[key].as_str().unwrap().to_owned()
 }
 
 #[test]
@@ -25,7 +20,7 @@ fn every_column_is_listed_once() {
 
 #[test]
 fn an_entry_says_how_its_column_shows() {
-    let columns = ColumnsRust::default();
+    let columns = Columns::default();
     assert_eq!(
         ids(&columns.all),
         COLUMNS.map(|column| column.column.name())
@@ -39,7 +34,7 @@ fn an_entry_says_how_its_column_shows() {
             ("primary", column.primary),
             ("hideable", column.hideable),
         ] {
-            let read = entry_value(entry, key).and_then(|v| v.value::<bool>());
+            let read = entry[key].as_bool();
             assert_eq!(read, Some(value), "{} {key}", column.title);
         }
     }
@@ -54,7 +49,7 @@ fn the_hideable_columns_are_listed_in_order() {
         .filter(|column| column.hideable)
         .map(|column| column.column.name())
         .collect();
-    assert_eq!(ids(&ColumnsRust::default().hideable), expected);
+    assert_eq!(ids(&Columns::default().hideable), expected);
 }
 
 proptest! {
@@ -70,7 +65,6 @@ proptest! {
             .map(|column| column.column.name())
             .filter(|name| !hidden.iter().any(|h| h == name))
             .collect();
-        let hidden: QStringList = hidden.iter().map(QString::from).collect();
         prop_assert_eq!(ids(&entries(shown(&named(&hidden)))), expected);
     }
 }

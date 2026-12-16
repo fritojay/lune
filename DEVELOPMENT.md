@@ -7,7 +7,7 @@ How to set up a machine, build Lune from `main`, and run it. Before changing cod
 | Need | Fedora 44 | macOS | Windows (x64) |
 |---|---|---|---|
 | Rust | `rustup` (the version in `rust-toolchain.toml` installs itself) | same | same (MSVC toolchain) |
-| Qt 6.11 | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel` | `aqt install-qt mac desktop 6.11.2 clang_64 -O ~/Qt` | `aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -O C:\Qt` |
+| Qt 6.11 | `qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel` | `aqt install-qt mac desktop 6.11.2 clang_64 -O ~/Qt` | `aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -O C:\Qt` |
 | `QMAKE` env var | `/usr/bin/qmake6` | `$HOME/Qt/6.11.2/macos/bin/qmake` | `C:\Qt\6.10.3\msvc2022_64\bin\qmake.exe` |
 | Other | `gcc gcc-c++ lld pkgconf-pkg-config git just alsa-lib-devel dbus-devel` | `xcode-select --install`, `brew install just aqtinstall` | Visual Studio 2022 (or Build Tools) with "Desktop development with C++", Python 3.11+, `pip install aqtinstall==3.3.0` |
 
@@ -30,6 +30,7 @@ CI (`.github/workflows/ci.yml`) follows the same steps.
 | Qt | **6.11.2** (Windows: **6.10.3**) | The **minor** version (6.11) must match on Linux and macOS. Windows stays on 6.10 because aqtinstall 3.3.0 can't find Qt 6.11+ for Windows (Qt changed its download layout; the fix is merged upstream but not yet released). CI checks the exact version. |
 | Rust | stable | Set by `rust-toolchain.toml`. Minimum is `rust-version` in `Cargo.toml`. |
 | CXX-Qt | 0.10.0 | `cxx-qt`, `cxx-qt-lib`, `cxx-qt-build` are pinned with `=` in the root `Cargo.toml`. |
+| Qt Bridge | 0.4.1 | `qtbridge` is pinned with `=`. It builds on CXX-Qt 0.10, needs Qt 6.10 or newer with the private QML headers, and links Qt's QuickTest module. |
 | aqtinstall (macOS, Windows) | 3.3.0 | Installs the official Qt binaries. |
 
 Why not Homebrew's `qt` on macOS: Homebrew ships only the newest Qt (6.12 at the time of writing), has no `qt@6.11`, and `brew upgrade` can change it without warning. Fedora 44 ships 6.11. Using aqtinstall on macOS lets us pin the same version on both platforms.
@@ -49,7 +50,7 @@ If you change `QMAKE`, run `cargo clean -p lune-app` so the build script runs ag
 ```sh
 sudo dnf install -y \
   gcc gcc-c++ lld pkgconf-pkg-config git just \
-  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
+  qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
   alsa-lib-devel dbus-devel
 
 # Rust

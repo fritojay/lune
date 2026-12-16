@@ -1,16 +1,12 @@
 //! The grouping bar's list: every source the main pane can show, and which
 //! one it shows.
 
-use std::pin::Pin;
-
-use cxx_qt::casting::Upcast;
-use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use lune_core::Grouping;
 use lune_core::Source as Shown;
+use qtbridge::{QAbstractItemModel, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::qml::sources::qobject;
 use crate::services::session::{self, Change};
 
 /// One button of the grouping bar.
@@ -64,7 +60,7 @@ impl Tab {
     }
 }
 
-/// The kind of `source`, as QML names it: `FilterModel.sourceKind` and each
+/// The kind of `source`, as QML names it: `Filters.sourceKind` and each
 /// row's `kind`.
 pub fn kind(source: Shown) -> &'static str {
     match source {
@@ -88,8 +84,6 @@ const ROLES: &[Role<Source>] = &[
     ("sourceId", |s| text(s.tab.id())),
     ("current", |s| QVariant::from(&s.current)),
 ];
-
-const CURRENT_ROLE: i32 = list_model::role_id(ROLES, "current");
 
 fn sources(current: Shown) -> Vec<Source> {
     Tab::all_tabs()
@@ -117,63 +111,84 @@ fn changed_rows(old: &[Source], new: &[Source]) -> Vec<i32> {
         .collect()
 }
 
-pub struct SourcesModelRust {
-    sources: Vec<Source>,
-}
+#[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
+mod model {
+    use super::*;
 
-impl Default for SourcesModelRust {
-    fn default() -> Self {
-        Self {
-            sources: sources(session::browse().source),
+    pub struct SourcesModel {
+        sources: Vec<Source>,
+    }
+
+    impl Default for SourcesModel {
+        fn default() -> Self {
+            Self {
+                sources: sources(session::browse().source),
+            }
+        }
+    }
+
+    impl SourcesModel {
+        /// Follows the source the main pane shows from now on.
+        #[qslot]
+        fn watch(&mut self) {
+            session::on_change(self.get_thread_handle(), Change::Browse, Self::browsed);
+        }
+
+        fn browsed(&mut self) {
+            self.show(session::browse().source);
+        }
+
+        /// Marks the chosen row current at once: the `Change::Browse` that the
+        /// choice causes arrives queued, and until then the bar would still
+        /// show the old source.
+        #[qslot]
+        fn choose(&mut self, source_id: String) {
+            let Some(source) = self.sources.iter().find(|&&src| src.tab.id() == source_id) else {
+                return;
+            };
+            let shown = source.tab.source();
+            self.show(shown);
+        }
+
+        fn show(&mut self, current: Shown) {
+            let sources = sources(current);
+            let changed = changed_rows(&self.sources, &sources);
+            if changed.is_empty() {
+                return;
+            }
+            self.sources = sources;
+            list_model::rows_changed(self, &changed);
+        }
+    }
+
+    impl QAbstractItemModel for SourcesModel {
+        fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+            list_model::index(self, row, column, parent, self.sources.len())
+        }
+
+        fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+            QModelIndex::default()
+        }
+
+        fn row_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::row_count(self.sources.len(), parent)
+        }
+
+        fn column_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::column_count(parent)
+        }
+
+        fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+            list_model::data(ROLES, list_model::item(&self.sources, index.row()), role)
+        }
+
+        fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+            list_model::role_names(ROLES)
         }
     }
 }
 
-impl cxx_qt::Initialize for qobject::SourcesModel {
-    fn initialize(self: Pin<&mut Self>) {
-        session::on_change(self.qt_thread(), Change::Browse, Self::browsed);
-    }
-}
-
-impl qobject::SourcesModel {
-    fn browsed(self: Pin<&mut Self>) {
-        self.show(session::browse().source);
-    }
-
-    /// Marks the chosen row current at once: the `Change::Browse` that the
-    /// choice causes arrives queued, and until then the bar would still
-    /// show the old source.
-    pub(crate) fn choose(self: Pin<&mut Self>, source_id: &QString) {
-        let id = source_id.to_string();
-        let Some(source) = self.sources.iter().find(|&&src| src.tab.id() == id) else {
-            return;
-        };
-        let shown = source.tab.source();
-        self.show(shown);
-    }
-
-    fn show(mut self: Pin<&mut Self>, current: Shown) {
-        let sources = sources(current);
-        let changed = changed_rows(&self.sources, &sources);
-        if changed.is_empty() {
-            return;
-        }
-        self.as_mut().rust_mut().sources = sources;
-        list_model::role_changed(self.upcast_pin(), &changed, CURRENT_ROLE);
-    }
-
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        list_model::data(ROLES, list_model::item(&self.sources, index.row()), role)
-    }
-
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
-        list_model::row_count(self.sources.len(), parent)
-    }
-
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
-        list_model::role_names(ROLES)
-    }
-}
+pub use model::SourcesModel;
 
 #[cfg(test)]
 #[path = "../tests/models/sources_test.rs"]

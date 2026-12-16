@@ -1,5 +1,6 @@
 import QtQuick
 import com.lune.player
+import lune_app
 
 ScrollingList {
     // The row a dragged track would land before, or -1.

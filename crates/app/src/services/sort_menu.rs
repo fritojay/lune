@@ -1,8 +1,8 @@
 //! The sort menu's items and the column headings' sort marks, for a column
-//! sort or album order. A pick goes back through `FilterModel.setSort`
+//! sort or album order. A pick goes back through `Filters.setSort`
 //! (`lune_core::menu_choice`).
 
-use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use serde_json::{Value, json};
 
 use crate::api::columns::COLUMNS;
 
@@ -83,48 +83,36 @@ pub fn headings(column: &str, descending: bool) -> Vec<(&'static str, String, bo
 
 /// `{ albumOrder, columns, directions }` of items `{ text, column,
 /// descending, checked, enabled }`.
-pub fn menu_variant(menu: &SortMenu) -> QVariant {
-    let mut map = QMap::<QMapPair_QString_QVariant>::default();
-    map.insert(QString::from("albumOrder"), item_variant(&menu.album_order));
-    map.insert(QString::from("columns"), items_variant(&menu.columns));
-    map.insert(QString::from("directions"), items_variant(&menu.directions));
-    QVariant::from(&map)
+pub fn menu_json(menu: &SortMenu) -> Value {
+    json!({
+        "albumOrder": item_json(&menu.album_order),
+        "columns": menu.columns.iter().map(item_json).collect::<Vec<_>>(),
+        "directions": menu.directions.iter().map(item_json).collect::<Vec<_>>(),
+    })
 }
 
 /// By `SortColumn::name`, `{ text, active }`.
-pub fn headings_variant(headings: &[(&'static str, String, bool)]) -> QVariant {
-    let mut map = QMap::<QMapPair_QString_QVariant>::default();
-    for (name, text, active) in headings {
-        let mut heading = QMap::<QMapPair_QString_QVariant>::default();
-        heading.insert(QString::from("text"), QVariant::from(&QString::from(text)));
-        heading.insert(QString::from("active"), QVariant::from(active));
-        map.insert(QString::from(*name), QVariant::from(&heading));
-    }
-    QVariant::from(&map)
+pub fn headings_json(headings: &[(&'static str, String, bool)]) -> Value {
+    headings
+        .iter()
+        .map(|(name, text, active)| {
+            (
+                (*name).to_owned(),
+                json!({ "text": text, "active": active }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
-fn items_variant(items: &[SortItem]) -> QVariant {
-    let list: QList<QVariant> = items.iter().map(item_variant).collect();
-    QVariant::from(&list)
-}
-
-fn item_variant(item: &SortItem) -> QVariant {
-    let mut map = QMap::<QMapPair_QString_QVariant>::default();
-    map.insert(
-        QString::from("text"),
-        QVariant::from(&QString::from(item.text)),
-    );
-    map.insert(
-        QString::from("column"),
-        QVariant::from(&QString::from(item.column)),
-    );
-    map.insert(
-        QString::from("descending"),
-        QVariant::from(&item.descending),
-    );
-    map.insert(QString::from("checked"), QVariant::from(&item.checked));
-    map.insert(QString::from("enabled"), QVariant::from(&item.enabled));
-    QVariant::from(&map)
+fn item_json(item: &SortItem) -> Value {
+    json!({
+        "text": item.text,
+        "column": item.column,
+        "descending": item.descending,
+        "checked": item.checked,
+        "enabled": item.enabled,
+    })
 }
 
 #[cfg(test)]

@@ -410,16 +410,36 @@ criteria = "safe-to-deploy"
 version = "0.10.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.qtbridge]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.qtbridge-build-utils]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.qtbridge-gen]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.qtbridge-interfaces]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.qtbridge-runtime]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.qtbridge-type-lib]]
+version = "0.4.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.r-efi]]
 version = "6.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rand]]
 version = "0.10.4"
-criteria = "safe-to-run"
-
-[[exemptions.rand_xorshift]]
-version = "0.5.0"
 criteria = "safe-to-run"
 
 [[exemptions.realfft]]

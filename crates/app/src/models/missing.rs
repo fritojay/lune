@@ -1,57 +1,66 @@
 //! The Unavailable Tracks list: tracks whose files a scan no longer finds.
 //! It shows a copy of the list, taken after each change.
 
-use std::pin::Pin;
-use std::rc::Rc;
-
-use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use lune_core::MissingTrack;
+use qtbridge::{QListModel, QListModelBase, QModelItem, QmlObject, qobject};
 
-use crate::models::list_model::{self, Role, text};
-use crate::qml::missing::qobject;
 use crate::services::format;
 use crate::services::session::{self, Change};
 
-const ROLES: &[Role<MissingTrack>] = &[
-    ("label", |t| text(&label(t))),
-    ("path", |t| text(&t.path.display().to_string())),
+/// A row as QML reads it: each field is the role of the same name.
+#[derive(Clone, Default, QModelItem)]
+#[expect(non_snake_case, reason = "the fields name QML's roles")]
+pub struct MissingRow {
+    label: String,
+    path: String,
     // A JavaScript time, so QML can show it as a local date.
-    ("missingSince", |t| {
-        QVariant::from(&format::epoch_ms(t.missing_ns))
-    }),
-    ("trackId", |t| QVariant::from(&t.id)),
-];
-
-#[derive(Default)]
-pub struct MissingModelRust {
-    tracks: Rc<Vec<MissingTrack>>,
+    missingSince: f64,
+    trackId: i64,
 }
 
-impl cxx_qt::Initialize for qobject::MissingModel {
-    fn initialize(self: Pin<&mut Self>) {
-        session::on_change(self.qt_thread(), Change::Missing, Self::refresh);
+#[qobject(Base = QListModel, ConvertToCamelCase)]
+mod model {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct MissingModel {
+        rows: Vec<MissingRow>,
+    }
+
+    impl MissingModel {
+        /// Follows the session's list from now on.
+        #[qslot]
+        fn watch(&mut self) {
+            let qt_thread = self.get_thread_handle();
+            session::subscribe(Change::Missing, move || qt_thread.invoke_mut(Self::reset));
+        }
+    }
+
+    impl QListModel for MissingModel {
+        type Item = MissingRow;
+
+        fn len(&self) -> usize {
+            self.rows.len()
+        }
+
+        fn get(&self, index: usize) -> Option<&MissingRow> {
+            self.rows.get(index)
+        }
+
+        fn reset_unnotified(&mut self) {
+            self.rows = session::missing().iter().map(row).collect();
+        }
     }
 }
 
-impl qobject::MissingModel {
-    fn refresh(mut self: Pin<&mut Self>) {
-        let tracks = session::missing();
-        self.as_mut().begin_reset_model();
-        self.as_mut().rust_mut().tracks = tracks;
-        self.as_mut().end_reset_model();
-    }
+pub use model::MissingModel;
 
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        list_model::data(ROLES, list_model::item(&self.tracks, index.row()), role)
-    }
-
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
-        list_model::row_count(self.tracks.len(), parent)
-    }
-
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
-        list_model::role_names(ROLES)
+fn row(track: &MissingTrack) -> MissingRow {
+    MissingRow {
+        label: label(track),
+        path: track.path.display().to_string(),
+        missingSince: format::epoch_ms(track.missing_ns),
+        trackId: track.id,
     }
 }
 

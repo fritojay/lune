@@ -4,20 +4,17 @@
 //! `oneAlbum` set, it shows only the view's rows of album `albumId`.
 
 use std::ops::Range;
-use std::pin::Pin;
 use std::rc::Rc;
 
-use cxx_qt::casting::Upcast;
-use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QMap, QMapPair_QString_QVariant, QModelIndex, QString,
     QStringList, QVariant,
 };
 use lune_core::{Catalog, ListTrack, SortColumn, View, file_type};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::api::columns;
 use crate::models::list_model::{self, text};
-use crate::qml::albums::qobject;
 use crate::services::covers::{self, CoverRows};
 use crate::services::format;
 use crate::services::property::set;
@@ -111,14 +108,10 @@ pub const ROLES: &[Role] = &[
     }),
 ];
 
-const COVER_ROLE: i32 = list_model::role_id(ROLES, "cover");
-const PLAYING_ROLE: i32 = list_model::role_id(ROLES, "playingIndex");
-const TRACK_COLUMNS_ROLE: i32 = list_model::role_id(ROLES, "trackColumns");
-
-pub struct AlbumListModelRust {
-    pub(crate) album_count: i32,
-    pub(crate) one_album: bool,
-    pub(crate) album_id: i64,
+pub struct AlbumListModel {
+    album_count: i32,
+    one_album: bool,
+    album_id: i64,
     catalog: Option<Rc<Catalog>>,
     view: Rc<View>,
     rows: Vec<Row>,
@@ -128,7 +121,7 @@ pub struct AlbumListModelRust {
     shown_columns: Vec<SortColumn>,
 }
 
-impl Default for AlbumListModelRust {
+impl Default for AlbumListModel {
     fn default() -> Self {
         Self {
             playing: session::now_playing(),
@@ -144,36 +137,81 @@ impl Default for AlbumListModelRust {
     }
 }
 
-impl cxx_qt::Initialize for qobject::AlbumListModel {
-    fn initialize(self: Pin<&mut Self>) {
-        covers::update_rows_on_ready(self.qt_thread(), |model| &model.cover_rows, COVER_ROLE);
-        session::on_change(self.qt_thread(), Change::View, |model| model.refresh(true));
-        session::on_change(self.qt_thread(), Change::ViewRefreshed, |model| {
+#[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
+impl AlbumListModel {
+    qproperty!(
+        "albumCount",
+        Read = album_count,
+        Notify = album_count_changed
+    );
+    qproperty!(
+        "oneAlbum",
+        Member = one_album,
+        Write = set_one_album,
+        Notify = one_album_changed
+    );
+    // With `oneAlbum`, the album shown; -1 shows none.
+    qproperty!(
+        "albumId",
+        Member = album_id,
+        Write = set_album_id,
+        Notify = album_id_changed
+    );
+
+    #[qsignal]
+    fn album_count_changed(&mut self);
+    #[qsignal]
+    fn one_album_changed(&mut self);
+    #[qsignal]
+    fn album_id_changed(&mut self);
+    /// Reloaded from `session::view`. `reset` is false when the list
+    /// should keep its position (a rescan).
+    #[qsignal]
+    fn refreshed(&mut self, reset: bool);
+
+    fn album_count(&self) -> i32 {
+        self.album_count
+    }
+
+    /// Follows the view, the playing track, and the columns from now on.
+    #[qslot]
+    fn watch(&mut self) {
+        covers::update_rows_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
+        session::on_change(self.get_thread_handle(), Change::View, |model| {
+            model.refresh(true)
+        });
+        session::on_change(self.get_thread_handle(), Change::ViewRefreshed, |model| {
             model.refresh(false);
         });
-        session::on_change(self.qt_thread(), Change::NowPlaying, Self::now_playing);
-        session::on_change(self.qt_thread(), Change::Columns, Self::columns_changed);
+        session::on_change(
+            self.get_thread_handle(),
+            Change::NowPlaying,
+            Self::now_playing,
+        );
+        session::on_change(
+            self.get_thread_handle(),
+            Change::Columns,
+            Self::columns_changed,
+        );
     }
-}
 
-impl qobject::AlbumListModel {
-    pub(crate) fn set_one_album(mut self: Pin<&mut Self>, one_album: bool) {
+    fn set_one_album(&mut self, one_album: bool) {
         if self.one_album != one_album {
-            self.as_mut().rust_mut().one_album = one_album;
-            self.as_mut().one_album_changed();
+            self.one_album = one_album;
+            self.one_album_changed();
             self.refresh(true);
         }
     }
 
-    pub(crate) fn set_album_id(mut self: Pin<&mut Self>, album_id: i64) {
+    fn set_album_id(&mut self, album_id: i64) {
         if self.album_id != album_id {
-            self.as_mut().rust_mut().album_id = album_id;
-            self.as_mut().album_id_changed();
+            self.album_id = album_id;
+            self.album_id_changed();
             self.refresh(true);
         }
     }
 
-    fn refresh(mut self: Pin<&mut Self>, reset: bool) {
+    fn refresh(&mut self, reset: bool) {
         let view = session::view();
         let catalog = session::catalog();
         let rows = shown_rows(catalog.as_deref(), &view, self.one_album, self.album_id);
@@ -183,36 +221,51 @@ impl qobject::AlbumListModel {
             .as_deref()
             .map(|catalog| cover_rows(catalog, &view, &rows))
             .unwrap_or_default();
-        self.as_mut().begin_reset_model();
-        {
-            let mut rust = self.as_mut().rust_mut();
-            rust.catalog = catalog;
-            rust.view = view;
-            rust.rows = rows;
-            rust.cover_rows = cover_rows;
-        }
-        self.as_mut().end_reset_model();
-        set!(self, album_count, album_count_changed, count);
+        self.begin_reset_model();
+        self.catalog = catalog;
+        self.view = view;
+        self.rows = rows;
+        self.cover_rows = cover_rows;
+        self.end_reset_model();
+        set!(self.album_count, album_count_changed, count);
         self.refreshed(reset);
     }
 
     /// Marks the new track playing and unmarks the old, in only the rows
     /// that show them.
-    fn now_playing(mut self: Pin<&mut Self>) {
+    fn now_playing(&mut self) {
         let playing = session::now_playing();
         let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
         let rows = rows_showing(self.catalog.as_deref(), &self.view, &self.rows, &ids);
-        self.as_mut().rust_mut().playing = playing;
-        list_model::role_changed(self.upcast_pin(), &rows, PLAYING_ROLE);
+        self.playing = playing;
+        list_model::rows_changed(self, &rows);
     }
 
-    fn columns_changed(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().shown_columns = shown_columns();
+    fn columns_changed(&mut self) {
+        self.shown_columns = shown_columns();
         let rows = self.rows.len();
-        list_model::role_changed_everywhere(self.upcast_pin(), rows, TRACK_COLUMNS_ROLE);
+        list_model::all_rows_changed(self, rows);
+    }
+}
+
+impl QAbstractItemModel for AlbumListModel {
+    fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+        list_model::index(self, row, column, parent, self.rows.len())
     }
 
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+    fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+        QModelIndex::default()
+    }
+
+    fn row_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::row_count(self.rows.len(), parent)
+    }
+
+    fn column_count(&self, parent: &QModelIndex) -> i32 {
+        list_model::column_count(parent)
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
         let album = list_model::item(&self.rows, index.row()).and_then(|row| {
             row_at(
                 self.catalog.as_deref(),
@@ -225,11 +278,7 @@ impl qobject::AlbumListModel {
         list_model::data(ROLES, album.as_ref(), role)
     }
 
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
-        list_model::row_count(self.rows.len(), parent)
-    }
-
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         list_model::role_names(ROLES)
     }
 }

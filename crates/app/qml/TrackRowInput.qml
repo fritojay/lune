@@ -1,5 +1,6 @@
 import QtQuick
 import com.lune.player
+import lune_app
 
 // Fills the row; declare it after the row's content.
 Item {

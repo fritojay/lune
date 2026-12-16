@@ -2,30 +2,27 @@
 //! saved, with the browse position (`session::browse`), when the app quits.
 
 use std::collections::BTreeSet;
-use std::pin::Pin;
 
-use cxx_qt::CxxQtType;
-use cxx_qt_lib::{QList, QString, QStringList};
 use lune_core::{MAX_VOLUME_PERCENT, SortColumn, WindowState};
+use qtbridge::qobject;
 
 use crate::api::columns::{self, Column, SPACING};
-use crate::qml::window_layout::qobject;
 use crate::services::format::qml_int;
 use crate::services::property::set;
 use crate::services::session;
 
-pub struct WindowLayoutRust {
-    pub(crate) width: i32,
-    pub(crate) height: i32,
-    pub(crate) maximized: bool,
-    pub(crate) filter_pane_width: i32,
-    pub(crate) queue_pane_width: i32,
-    pub(crate) queue_shown: bool,
-    pub(crate) hidden_columns: QStringList,
-    pub(crate) album_grid: bool,
+pub struct WindowLayout {
+    width: i32,
+    height: i32,
+    maximized: bool,
+    filter_pane_width: i32,
+    queue_pane_width: i32,
+    queue_shown: bool,
+    hidden_columns: Vec<String>,
+    album_grid: bool,
 }
 
-impl From<&WindowState> for WindowLayoutRust {
+impl From<&WindowState> for WindowLayout {
     fn from(state: &WindowState) -> Self {
         Self {
             width: qml_int(state.width),
@@ -40,43 +37,100 @@ impl From<&WindowState> for WindowLayoutRust {
     }
 }
 
-impl Default for WindowLayoutRust {
+impl Default for WindowLayout {
     fn default() -> Self {
         Self::from(session::saved_window())
     }
 }
 
-impl qobject::WindowLayout {
-    pub(crate) fn fit(
-        mut self: Pin<&mut Self>,
-        available_width: i32,
-        available_height: i32,
-        main_pane_width: f64,
-    ) {
+#[qobject(Singleton, ConvertToCamelCase)]
+impl WindowLayout {
+    qproperty!("width", Read = width, Notify = width_changed);
+    qproperty!("height", Read = height, Notify = height_changed);
+    qproperty!("maximized", Member = maximized, Constant);
+    qproperty!(
+        "filterPaneWidth",
+        Read = filter_pane_width,
+        Notify = filter_pane_width_changed
+    );
+    qproperty!(
+        "queuePaneWidth",
+        Read = queue_pane_width,
+        Notify = queue_pane_width_changed
+    );
+    qproperty!("queueShown", Member = queue_shown, Constant);
+    // The main pane's hidden columns, by `SortColumn::name`.
+    qproperty!(
+        "hiddenColumns",
+        Read = hidden_columns,
+        Notify = hidden_columns_changed
+    );
+    qproperty!(
+        "albumGrid",
+        Member = album_grid,
+        Notify = album_grid_changed
+    );
+
+    #[qsignal]
+    fn width_changed(&mut self);
+    #[qsignal]
+    fn height_changed(&mut self);
+    #[qsignal]
+    fn filter_pane_width_changed(&mut self);
+    #[qsignal]
+    fn queue_pane_width_changed(&mut self);
+    #[qsignal]
+    fn hidden_columns_changed(&mut self);
+    #[qsignal]
+    fn album_grid_changed(&mut self);
+
+    fn width(&self) -> i32 {
+        self.width
+    }
+
+    fn height(&self) -> i32 {
+        self.height
+    }
+
+    fn filter_pane_width(&self) -> i32 {
+        self.filter_pane_width
+    }
+
+    fn queue_pane_width(&self) -> i32 {
+        self.queue_pane_width
+    }
+
+    fn hidden_columns(&self) -> &Vec<String> {
+        &self.hidden_columns
+    }
+
+    /// Fits the saved layout to the screen (`WindowState::fitted`).
+    #[qslot]
+    fn fit(&mut self, available_width: i32, available_height: i32, main_pane_width: f64) {
         let fitted = session::saved_window().clone().fitted(
             u32::try_from(available_width).unwrap_or(0),
             u32::try_from(available_height).unwrap_or(0),
             pixels(main_pane_width),
         );
-        let layout = WindowLayoutRust::from(&fitted);
-        set!(self, width, width_changed, layout.width);
-        set!(self, height, height_changed, layout.height);
+        let layout = WindowLayout::from(&fitted);
+        set!(self.width, width_changed, layout.width);
+        set!(self.height, height_changed, layout.height);
         set!(
-            self,
-            filter_pane_width,
+            self.filter_pane_width,
             filter_pane_width_changed,
             layout.filter_pane_width
         );
         set!(
-            self,
-            queue_pane_width,
+            self.queue_pane_width,
             queue_pane_width_changed,
             layout.queue_pane_width
         );
     }
 
-    pub(crate) fn save(
-        self: Pin<&mut Self>,
+    /// `width` and `height` are the size when not maximized.
+    #[qslot]
+    fn save(
+        &mut self,
         width: f64,
         height: f64,
         maximized: bool,
@@ -107,25 +161,28 @@ impl qobject::WindowLayout {
         }
     }
 
-    pub(crate) fn set_column_shown(mut self: Pin<&mut Self>, column: &QString, shown: bool) {
+    /// Shows or hides column `column` (a `SortColumn::name`).
+    #[qslot]
+    fn set_column_shown(&mut self, column: String, shown: bool) {
         let hidden = session::hidden_columns();
-        if let Some(hidden) = with_column_shown(hidden, &column.to_string(), shown) {
-            set!(self, hidden_columns, hidden_columns_changed, names(&hidden));
+        if let Some(hidden) = with_column_shown(hidden, &column, shown) {
+            set!(self.hidden_columns, hidden_columns_changed, names(&hidden));
             session::set_hidden_columns(hidden);
         }
     }
 
-    pub(crate) fn column_widths(&self, available: f64, hidden: &QStringList) -> QList<f64> {
-        column_widths(available, &columns::named(hidden))
-            .into_iter()
-            .collect()
+    /// `hidden` is passed in, though it is `hiddenColumns`, so a QML binding
+    /// updates when it changes.
+    #[qslot]
+    fn column_widths(&self, available: f64, hidden: Vec<String>) -> Vec<f64> {
+        column_widths(available, &columns::named(&hidden))
     }
 }
 
-fn names(columns: &BTreeSet<SortColumn>) -> QStringList {
+fn names(columns: &BTreeSet<SortColumn>) -> Vec<String> {
     columns
         .iter()
-        .map(|column| QString::from(column.name()))
+        .map(|column| column.name().to_owned())
         .collect()
 }
 

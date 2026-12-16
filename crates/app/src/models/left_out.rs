@@ -1,14 +1,12 @@
 //! The Files Not Added list: what the scans saw but didn't add, with why.
 
-use std::pin::Pin;
 use std::sync::Arc;
 
-use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use lune_core::{LeftOut, LeftOutReason};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::qml::left_out::qobject;
 use crate::services::session::{self, Change};
 
 const ROLES: &[Role<LeftOut>] = &[
@@ -16,37 +14,58 @@ const ROLES: &[Role<LeftOut>] = &[
     ("reason", |f| text(&reason(&f.reason))),
 ];
 
-#[derive(Default)]
-pub struct LeftOutModelRust {
-    files: Arc<Vec<LeftOut>>,
-}
+#[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
+mod model {
+    use super::*;
 
-impl cxx_qt::Initialize for qobject::LeftOutModel {
-    fn initialize(self: Pin<&mut Self>) {
-        session::on_change(self.qt_thread(), Change::LeftOut, Self::refresh);
+    #[derive(Default)]
+    pub struct LeftOutModel {
+        files: Arc<Vec<LeftOut>>,
+    }
+
+    impl LeftOutModel {
+        /// Follows the session's list from now on.
+        #[qslot]
+        fn watch(&mut self) {
+            session::on_change(self.get_thread_handle(), Change::LeftOut, Self::refresh);
+        }
+
+        fn refresh(&mut self) {
+            let files = session::left_out();
+            self.begin_reset_model();
+            self.files = files;
+            self.end_reset_model();
+        }
+    }
+
+    impl QAbstractItemModel for LeftOutModel {
+        fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+            list_model::index(self, row, column, parent, self.files.len())
+        }
+
+        fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+            QModelIndex::default()
+        }
+
+        fn row_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::row_count(self.files.len(), parent)
+        }
+
+        fn column_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::column_count(parent)
+        }
+
+        fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+            list_model::data(ROLES, list_model::item(&self.files, index.row()), role)
+        }
+
+        fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+            list_model::role_names(ROLES)
+        }
     }
 }
 
-impl qobject::LeftOutModel {
-    fn refresh(mut self: Pin<&mut Self>) {
-        let files = session::left_out();
-        self.as_mut().begin_reset_model();
-        self.as_mut().rust_mut().files = files;
-        self.as_mut().end_reset_model();
-    }
-
-    pub(crate) fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        list_model::data(ROLES, list_model::item(&self.files, index.row()), role)
-    }
-
-    pub(crate) fn row_count(&self, parent: &QModelIndex) -> i32 {
-        list_model::row_count(self.files.len(), parent)
-    }
-
-    pub(crate) fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
-        list_model::role_names(ROLES)
-    }
-}
+pub use model::LeftOutModel;
 
 fn reason(reason: &LeftOutReason) -> String {
     match reason {

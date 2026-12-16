@@ -51,28 +51,11 @@ fn main() -> std::io::Result<()> {
     };
     builder
         .files([
-            "src/qml/album_grid.rs",
-            "src/qml/albums.rs",
-            "src/qml/bench.rs",
             "src/qml/clipboard.rs",
             "src/qml/color_scheme.rs",
-            "src/qml/columns.rs",
             "src/qml/desktop_entry.rs",
-            "src/qml/filters.rs",
-            "src/qml/left_out.rs",
-            "src/qml/library.rs",
-            "src/qml/list_model.rs",
             "src/qml/logging.rs",
-            "src/qml/missing.rs",
-            "src/qml/player.rs",
-            "src/qml/playlists.rs",
-            "src/qml/preferences.rs",
-            "src/qml/properties.rs",
-            "src/qml/queue.rs",
             "src/qml/single_instance.rs",
-            "src/qml/sources.rs",
-            "src/qml/track_selection.rs",
-            "src/qml/window_layout.rs",
         ])
         .qrc_resources(files("qml/icons", "svg")?)
         // The app icon stays in packaging/, where the bundles take it from.

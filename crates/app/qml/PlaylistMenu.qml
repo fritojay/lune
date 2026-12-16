@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import com.lune.player
+import lune_app
 
 Menu {
     id: playlistMenu
@@ -59,7 +60,7 @@ Menu {
             nameFilters: [qsTr("M3U8 playlists (*.m3u8)"), qsTr("M3U playlists (*.m3u)")]
             defaultSuffix: "m3u8"
             onAccepted: {
-                const message = Playlists.exportPlaylist(playlistId, selectedFile)
+                const message = Playlists.exportPlaylist(playlistId, selectedFile.toString())
                 if (message !== "") {
                     notice.createObject(playlistMenu.parent, { title: qsTr("Export Playlist"), text: message }).open()
                 }

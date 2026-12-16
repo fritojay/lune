@@ -2,8 +2,8 @@ use lune_core::{AudioProperties, PictureInfo, TrackDetails};
 
 use super::*;
 
-fn track(details: Option<TrackDetails>) -> TrackProperties {
-    TrackProperties {
+fn track(details: Option<TrackDetails>) -> CoreProperties {
+    CoreProperties {
         id: 1,
         path: "/music/a.flac".to_owned(),
         size: 4_213_334,
@@ -135,7 +135,7 @@ fn a_track_is_shown_by_its_file_name_with_its_json() {
 
 #[test]
 fn an_unavailable_track_has_no_file_to_show_in_its_folder() {
-    let missing = TrackProperties {
+    let missing = CoreProperties {
         missing_ns: Some(3_000_000),
         ..track(None)
     };
