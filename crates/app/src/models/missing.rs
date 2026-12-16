@@ -31,8 +31,7 @@ mod model {
         /// Follows the session's list from now on.
         #[qslot]
         fn watch(&mut self) {
-            let qt_thread = self.get_thread_handle();
-            session::subscribe(Change::Missing, move || qt_thread.invoke_mut(Self::reset));
+            session::on_change(self.get_thread_handle(), Change::Missing, Self::reset);
         }
     }
 
