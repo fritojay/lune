@@ -1155,7 +1155,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lune-app"
-version = "1.2.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "lune-cli"
-version = "1.2.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "lune-core"
-version = "1.2.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "blake3",
  "caseless",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "lune-engine"
-version = "1.2.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "cpal",
  "lune-core",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "lune-pulse-cookie"
-version = "1.2.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "pulseaudio",
  "tracing",
