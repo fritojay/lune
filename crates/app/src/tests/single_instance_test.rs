@@ -9,9 +9,8 @@ fn a_message_carries_a_token_only_when_it_is_one_line() {
 
 #[test]
 fn a_running_app_answers_and_passes_on_the_token() {
-    let dir = std::env::temp_dir().join(format!("lune-app-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let address = dir.join("instance").to_str().unwrap().to_owned();
+    // A bare name, as the app gives on Windows: a pipe name can't hold a path.
+    let address = format!("lune-app-test-{}", std::process::id());
     let listener = ListenerOptions::new()
         .name(name(&address).unwrap())
         .create_sync()
@@ -19,8 +18,6 @@ fn a_running_app_answers_and_passes_on_the_token() {
     let server = thread::spawn(move || read_request(listener.accept().unwrap()).unwrap());
     assert!(bring_running_forward(&address, "abc"));
     assert_eq!(server.join().unwrap(), "abc");
-    #[expect(clippy::disallowed_methods, reason = "test fixture in a temp dir")]
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
