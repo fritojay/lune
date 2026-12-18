@@ -80,6 +80,11 @@ pub fn item<T>(items: &[T], row: i32) -> Option<&T> {
     usize::try_from(row).ok().and_then(|row| items.get(row))
 }
 
+/// A row as QML takes it: -1 for none.
+pub fn row(row: Option<usize>) -> i32 {
+    row.and_then(|row| i32::try_from(row).ok()).unwrap_or(-1)
+}
+
 pub fn row_count(len: usize, parent: &QModelIndex) -> i32 {
     if parent.is_valid() {
         return 0;

@@ -128,5 +128,5 @@ pub(super) fn resume_from(status: &Status) -> Option<Resume> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/api/player/opening_test.rs"]
+#[path = "../../tests/state/player/opening_test.rs"]
 mod tests;

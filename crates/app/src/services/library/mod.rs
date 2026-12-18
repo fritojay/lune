@@ -203,7 +203,7 @@ pub struct LibraryService {
 
 impl LibraryService {
     /// The library is pruned to `folders` at startup, or kept as is for
-    /// `None` ([`Store::startup_folders`](crate::api::preferences::Store::startup_folders)).
+    /// `None` ([`Store::startup_folders`](crate::services::settings::Store::startup_folders)).
     /// `thumbnail_dir`, if any, is cleared of stale covers after the startup
     /// scan, which `startup_scan` picks the mode of. The library is sent in
     /// `sort_order`. Each folder is

@@ -6,6 +6,7 @@ pub mod library;
 pub mod property;
 pub mod selection;
 pub mod session;
+pub mod settings;
 pub mod sort_menu;
 pub mod ticker;
 pub mod ui_thread;

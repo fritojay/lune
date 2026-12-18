@@ -1,110 +1,17 @@
-//! Which rows of a track list are selected, as clicks with modifier keys
-//! change it. QML reads `revision` so its bindings on `contains` update.
-
-use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicI64, Ordering};
+//! A track list's selection as QML reads it. QML reads `revision` so its
+//! bindings on `contains` update.
 
 use qtbridge::qobject;
 
 use crate::services::property::set;
-
-/// The selection itself, apart from Qt.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Rows {
-    selected: BTreeSet<usize>,
-    /// Where a Shift-click range starts: the last row clicked without Shift.
-    anchor: Option<usize>,
-}
-
-impl Rows {
-    pub fn click(&mut self, row: usize, extend: bool, toggle: bool) {
-        match (extend, self.anchor) {
-            (true, Some(anchor)) => {
-                if !toggle {
-                    self.selected.clear();
-                }
-                self.selected.extend(anchor.min(row)..=anchor.max(row));
-            }
-            _ if toggle => {
-                if !self.selected.remove(&row) {
-                    self.selected.insert(row);
-                }
-                self.anchor = Some(row);
-            }
-            _ => self.select_range(row, 1),
-        }
-    }
-
-    pub fn keep(&mut self, row: usize) {
-        if !self.selected.contains(&row) {
-            self.select_range(row, 1);
-        }
-    }
-
-    pub fn select_range(&mut self, start: usize, count: usize) {
-        self.selected = (start..start.saturating_add(count)).collect();
-        self.anchor = Some(start);
-    }
-
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    pub fn contains(&self, row: usize) -> bool {
-        self.selected.contains(&row)
-    }
-
-    pub fn rows(&self) -> impl Iterator<Item = usize> + '_ {
-        self.selected.iter().copied()
-    }
-
-    pub fn len(&self) -> usize {
-        self.selected.len()
-    }
-
-    pub fn dragged(&self, row: usize) -> Vec<usize> {
-        if self.contains(row) {
-            self.rows().collect()
-        } else {
-            vec![row]
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DropLine {
-    None,
-    Above,
-    /// Only the last row, for a drop after it: no row is there to show it
-    /// above.
-    Below,
-}
-
-pub fn drop_line(row: usize, last_row: Option<usize>, drop_row: Option<usize>) -> DropLine {
-    match drop_row {
-        Some(drop) if drop == row => DropLine::Above,
-        Some(drop) if Some(row) == last_row && drop == row + 1 => DropLine::Below,
-        _ => DropLine::None,
-    }
-}
+use crate::state::track_selection::{self, DropLine, Rows, drop_line};
 
 #[derive(Default)]
 pub struct TrackSelection {
     count: i32,
     revision: i32,
     selected_at: i64,
-    rows: Rows,
-}
-
-static SELECTIONS: AtomicI64 = AtomicI64::new(0);
-
-/// `selectedAt` after an edit leaves `rows` selected.
-fn selected_at(rows: &Rows) -> i64 {
-    if rows.len() > 0 {
-        SELECTIONS.fetch_add(1, Ordering::Relaxed) + 1
-    } else {
-        0
-    }
+    selection: track_selection::TrackSelection,
 }
 
 fn index(i: i32) -> Option<usize> {
@@ -150,17 +57,15 @@ impl TrackSelection {
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut Rows)) {
-        let before = self.rows.clone();
-        edit(&mut self.rows);
-        if self.rows == before {
-            return;
-        }
-        let count = i32::try_from(self.rows.len()).unwrap_or(i32::MAX);
+        self.selection.edit(edit);
+        let count = i32::try_from(self.selection.rows().len()).unwrap_or(i32::MAX);
         set!(self.count, count_changed, count);
-        let revision = self.revision.wrapping_add(1);
-        set!(self.revision, revision_changed, revision);
-        let selected_at = selected_at(&self.rows);
-        set!(self.selected_at, selected_at_changed, selected_at);
+        set!(self.revision, revision_changed, self.selection.revision());
+        set!(
+            self.selected_at,
+            selected_at_changed,
+            self.selection.selected_at()
+        );
     }
 
     /// `extend` is Shift, `toggle` is Ctrl (Cmd on macOS).
@@ -194,20 +99,20 @@ impl TrackSelection {
 
     #[qslot]
     fn contains(&self, row: i32) -> bool {
-        index(row).is_some_and(|row| self.rows.contains(row))
+        index(row).is_some_and(|row| self.selection.rows().contains(row))
     }
 
     /// In ascending order.
     #[qslot]
     fn rows(&self) -> Vec<i32> {
-        qml_rows(self.rows.rows())
+        qml_rows(self.selection.rows().rows())
     }
 
     /// What a drag of `row` moves, in ascending order: the selection if
     /// it holds `row`, else that row alone.
     #[qslot]
     fn dragged(&self, row: i32) -> Vec<i32> {
-        index(row).map_or_else(Vec::new, |row| qml_rows(self.rows.dragged(row)))
+        index(row).map_or_else(Vec::new, |row| qml_rows(self.selection.rows().dragged(row)))
     }
 
     /// Where row `row` of a list whose last row is `last_row` shows the
@@ -226,7 +131,3 @@ impl TrackSelection {
         .to_owned()
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/api/track_selection_test.rs"]
-mod tests;

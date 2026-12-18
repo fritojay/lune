@@ -1,6 +1,8 @@
 use proptest::prelude::*;
 use proptest::sample::select;
 
+use lune_core::SortColumn;
+
 use super::*;
 
 fn ids(entries: &[Value]) -> Vec<String> {
@@ -9,13 +11,6 @@ fn ids(entries: &[Value]) -> Vec<String> {
 
 fn text(entry: &Value, key: &str) -> String {
     entry[key].as_str().unwrap().to_owned()
-}
-
-#[test]
-fn every_column_is_listed_once() {
-    let mut listed: Vec<SortColumn> = COLUMNS.iter().map(|column| column.column).collect();
-    listed.sort_unstable();
-    assert_eq!(listed, SortColumn::ALL);
 }
 
 #[test]

@@ -86,7 +86,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
         .register::<models::queue::QueueModel>()
         .register::<models::sources::SourcesModel>()
         .load_qml_from_file(MAIN_QML);
-    platform::color_scheme::apply(api::preferences::with_store(|store| {
+    platform::color_scheme::apply(services::settings::with_store(|store| {
         store.settings().color_scheme
     }));
     platform::single_instance::listen(&crate::config().instance_address);

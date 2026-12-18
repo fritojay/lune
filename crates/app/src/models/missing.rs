@@ -1,24 +1,22 @@
-//! The Unavailable Tracks list: tracks whose files a scan no longer finds.
-//! It shows a copy of the list, taken after each change.
+//! The Unavailable Tracks model: QML's view of [`missing::rows`], a copy of
+//! the list taken after each change.
 
-use lune_core::MissingTrack;
-use qtbridge::{QListModel, QListModelBase, QModelItem, QmlObject, qobject};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
-use crate::services::format;
+use crate::models::list_model::{self, Role, text};
 use crate::services::session::{self, Change};
+use crate::state::missing::{self, MissingRow};
 
-/// A row as QML reads it: each field is the role of the same name.
-#[derive(Clone, Default, QModelItem)]
-#[expect(non_snake_case, reason = "the fields name QML's roles")]
-pub struct MissingRow {
-    label: String,
-    path: String,
+const ROLES: &[Role<MissingRow>] = &[
+    ("label", |r| text(&r.label)),
+    ("path", |r| text(&r.path)),
     // A JavaScript time, so QML can show it as a local date.
-    missingSince: f64,
-    trackId: i64,
-}
+    ("missingSince", |r| QVariant::from(&r.missing_since_ms)),
+    ("trackId", |r| QVariant::from(&r.track_id)),
+];
 
-#[qobject(Base = QListModel, ConvertToCamelCase)]
+#[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
 mod model {
     use super::*;
 
@@ -31,49 +29,42 @@ mod model {
         /// Follows the session's list from now on.
         #[qslot]
         fn watch(&mut self) {
-            session::on_change(self.get_thread_handle(), Change::Missing, Self::reset);
+            session::on_change(self.get_thread_handle(), Change::Missing, Self::refresh);
+        }
+
+        fn refresh(&mut self) {
+            let rows = missing::rows();
+            self.begin_reset_model();
+            self.rows = rows;
+            self.end_reset_model();
         }
     }
 
-    impl QListModel for MissingModel {
-        type Item = MissingRow;
-
-        fn len(&self) -> usize {
-            self.rows.len()
+    impl QAbstractItemModel for MissingModel {
+        fn index(&self, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex {
+            list_model::index(self, row, column, parent, self.rows.len())
         }
 
-        fn get(&self, index: usize) -> Option<&MissingRow> {
-            self.rows.get(index)
+        fn parent(&self, _child: &QModelIndex) -> QModelIndex {
+            QModelIndex::default()
         }
 
-        fn reset_unnotified(&mut self) {
-            self.rows = session::missing().iter().map(row).collect();
+        fn row_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::row_count(self.rows.len(), parent)
+        }
+
+        fn column_count(&self, parent: &QModelIndex) -> i32 {
+            list_model::column_count(parent)
+        }
+
+        fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+            list_model::data(ROLES, list_model::item(&self.rows, index.row()), role)
+        }
+
+        fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+            list_model::role_names(ROLES)
         }
     }
 }
 
 pub use model::MissingModel;
-
-fn row(track: &MissingTrack) -> MissingRow {
-    MissingRow {
-        label: label(track),
-        path: track.path.display().to_string(),
-        missingSince: format::epoch_ms(track.missing_ns),
-        trackId: track.id,
-    }
-}
-
-/// Built here rather than with QML's `arg()`, which would also fill in
-/// placeholders such as `%2` that the tag text itself contains.
-fn label(track: &MissingTrack) -> String {
-    format!(
-        "{} – {} · {}",
-        track.title,
-        format::artist(track.artist.as_deref().unwrap_or_default()),
-        format::album(&track.album)
-    )
-}
-
-#[cfg(test)]
-#[path = "../tests/models/missing_test.rs"]
-mod tests;

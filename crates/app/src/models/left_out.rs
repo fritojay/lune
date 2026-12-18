@@ -3,15 +3,16 @@
 use std::sync::Arc;
 
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
-use lune_core::{LeftOut, LeftOutReason};
+use lune_core::LeftOut;
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
 use crate::services::session::{self, Change};
+use crate::state::left_out;
 
 const ROLES: &[Role<LeftOut>] = &[
     ("path", |f| text(&f.path.display().to_string())),
-    ("reason", |f| text(&reason(&f.reason))),
+    ("reason", |f| text(&left_out::reason(&f.reason))),
 ];
 
 #[qobject(Base = QAbstractItemModel, ConvertToCamelCase)]
@@ -66,19 +67,3 @@ mod model {
 }
 
 pub use model::LeftOutModel;
-
-fn reason(reason: &LeftOutReason) -> String {
-    match reason {
-        LeftOutReason::Tags(cause) => format!("Tags couldn't be read: {cause}"),
-        LeftOutReason::Link => "Linked file; links aren't followed".to_owned(),
-        LeftOutReason::NonUtf8Name => "Name isn't valid UTF-8".to_owned(),
-        LeftOutReason::Unreadable(cause) => format!("Couldn't be opened: {cause}"),
-        LeftOutReason::UnsupportedCodec(codec) => {
-            format!("Can't be played: {codec} isn't supported")
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/models/left_out_test.rs"]
-mod tests;

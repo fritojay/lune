@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::api::columns::COLUMNS;
+use crate::state::columns::COLUMNS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortItem {

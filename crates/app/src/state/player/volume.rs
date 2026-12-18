@@ -24,5 +24,5 @@ impl Volume {
 }
 
 #[cfg(test)]
-#[path = "../../tests/api/player/volume_test.rs"]
+#[path = "../../tests/state/player/volume_test.rs"]
 mod tests;

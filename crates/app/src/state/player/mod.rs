@@ -1,29 +1,30 @@
 //! The player controller: transport, now playing, and every queue edit. Each
 //! edit tells the engine (`queue_changed`) so a pre-buffered next track that
-//! is no longer next is dropped, then emits `queueEdited` and saves.
+//! is no longer next is dropped, then notifies `session::queue_edited` and
+//! saves.
 
 mod opening;
 mod volume;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lune_core::{ListId, Queue, SlotId, TrackRef, gain_source};
+use lune_core::{ListId, Queue, Repeat, SlotId, TrackRef, gain_source};
 use lune_engine::{EntryId, OutputKind, PlaybackState, Player as Engine, PlayerConfig};
-use qtbridge::{QmlObject, qobject};
 
 use self::opening::{Finished, Opening, Resume, resume_from};
 use self::volume::Volume;
-use crate::api::preferences::with_store;
 use crate::platform::media_controls::{self, MediaCommand, MediaControls, NowPlaying, Playback};
 use crate::services::covers;
 use crate::services::format;
-use crate::services::property::set;
 use crate::services::selection::{Selection, index, queue_slots, selected_tracks, selection};
 use crate::services::session::{self, Change, Save};
+use crate::services::settings::with_store;
 use crate::services::ticker;
+use crate::services::ui_thread::{AnyUiThread, UiThread};
 
 pub struct Player {
     available: bool,
@@ -34,12 +35,11 @@ pub struct Player {
     title: String,
     artist: String,
     album: String,
-    /// The cover's `file:` URL, or empty.
-    cover: String,
-    current_track_id: i64,
-    queue_index: i32,
+    cover: Option<PathBuf>,
+    current_track_id: Option<i64>,
+    queue_index: Option<usize>,
     shuffle: bool,
-    repeat: i32,
+    repeat: Repeat,
     volume: f64,
     muted: bool,
     player: Option<Engine>,
@@ -55,6 +55,8 @@ pub struct Player {
     media_state: Option<PlaybackState>,
     /// Polled more often while playing, so the position moves smoothly.
     poll_fast: Arc<AtomicBool>,
+    /// Set by `init`.
+    ui: Option<AnyUiThread<Player>>,
 }
 
 impl Default for Player {
@@ -69,11 +71,11 @@ impl Default for Player {
             title: String::new(),
             artist: String::new(),
             album: String::new(),
-            cover: String::new(),
-            current_track_id: -1,
-            queue_index: -1,
+            cover: None,
+            current_track_id: None,
+            queue_index: None,
             shuffle: false,
-            repeat: 0,
+            repeat: Repeat::Off,
             volume,
             muted,
             player: None,
@@ -86,6 +88,7 @@ impl Default for Player {
             media_now: NowPlaying::default(),
             media_state: None,
             poll_fast: Arc::default(),
+            ui: None,
         }
     }
 }
@@ -119,127 +122,75 @@ fn close(player: Engine) -> Option<JoinHandle<()>> {
         .ok()
 }
 
-#[qobject(Singleton, ConvertToCamelCase)]
 impl Player {
-    qproperty!("available", Read = available, Notify = available_changed);
-    qproperty!("playing", Read = playing, Notify = playing_changed);
-    qproperty!("hasTrack", Read = has_track, Notify = has_track_changed);
-    qproperty!("position", Read = position, Notify = position_changed);
-    qproperty!("duration", Read = duration, Notify = duration_changed);
-    qproperty!("title", Read = title, Notify = title_changed);
-    qproperty!("artist", Read = artist, Notify = artist_changed);
-    qproperty!("album", Read = album, Notify = album_changed);
-    qproperty!("cover", Read = cover, Notify = cover_changed);
-    qproperty!(
-        "currentTrackId",
-        Read = current_track_id,
-        Notify = current_track_id_changed
-    );
-    qproperty!(
-        "queueIndex",
-        Read = queue_index,
-        Notify = queue_index_changed
-    );
-    qproperty!("shuffle", Read = shuffle, Notify = shuffle_changed);
-    // `Repeat::index`: 0 off, 1 all, 2 one.
-    qproperty!("repeat", Read = repeat, Notify = repeat_changed);
-    qproperty!("volume", Read = volume, Notify = volume_changed);
-    qproperty!("muted", Read = muted, Notify = muted_changed);
-
-    #[qsignal]
-    fn available_changed(&mut self);
-    #[qsignal]
-    fn playing_changed(&mut self);
-    #[qsignal]
-    fn has_track_changed(&mut self);
-    #[qsignal]
-    fn position_changed(&mut self);
-    #[qsignal]
-    fn duration_changed(&mut self);
-    #[qsignal]
-    fn title_changed(&mut self);
-    #[qsignal]
-    fn artist_changed(&mut self);
-    #[qsignal]
-    fn album_changed(&mut self);
-    #[qsignal]
-    fn cover_changed(&mut self);
-    #[qsignal]
-    fn current_track_id_changed(&mut self);
-    #[qsignal]
-    fn queue_index_changed(&mut self);
-    #[qsignal]
-    fn shuffle_changed(&mut self);
-    #[qsignal]
-    fn repeat_changed(&mut self);
-    #[qsignal]
-    fn volume_changed(&mut self);
-    #[qsignal]
-    fn muted_changed(&mut self);
-
-    fn available(&self) -> bool {
+    pub fn available(&self) -> bool {
         self.available
     }
 
-    fn playing(&self) -> bool {
+    pub fn playing(&self) -> bool {
         self.playing
     }
 
-    fn has_track(&self) -> bool {
+    pub fn has_track(&self) -> bool {
         self.has_track
     }
 
-    fn position(&self) -> f64 {
+    /// In seconds.
+    pub fn position(&self) -> f64 {
         self.position
     }
 
-    fn duration(&self) -> f64 {
+    /// In seconds.
+    pub fn duration(&self) -> f64 {
         self.duration
     }
 
-    fn title(&self) -> &String {
+    pub fn title(&self) -> &str {
         &self.title
     }
 
-    fn artist(&self) -> &String {
+    pub fn artist(&self) -> &str {
         &self.artist
     }
 
-    fn album(&self) -> &String {
+    pub fn album(&self) -> &str {
         &self.album
     }
 
-    fn cover(&self) -> &String {
-        &self.cover
+    /// The cover's thumbnail, once it is made.
+    pub fn cover(&self) -> Option<&Path> {
+        self.cover.as_deref()
     }
 
-    fn current_track_id(&self) -> i64 {
+    pub fn current_track_id(&self) -> Option<i64> {
         self.current_track_id
     }
 
-    fn queue_index(&self) -> i32 {
+    pub fn queue_index(&self) -> Option<usize> {
         self.queue_index
     }
 
-    fn shuffle(&self) -> bool {
+    pub fn shuffle(&self) -> bool {
         self.shuffle
     }
 
-    fn repeat(&self) -> i32 {
+    pub fn repeat(&self) -> Repeat {
         self.repeat
     }
 
-    fn volume(&self) -> f64 {
+    /// From 0 to 1.
+    pub fn volume(&self) -> f64 {
         self.volume
     }
 
-    fn muted(&self) -> bool {
+    pub fn muted(&self) -> bool {
         self.muted
     }
 
     /// Opens the audio output and starts following playback.
-    #[qslot]
-    fn init(&mut self) {
+    pub fn init(&mut self, ui: impl UiThread<Self>) {
+        let ui = AnyUiThread::new(ui);
+        self.ui = Some(ui.clone());
         apply_gain_source();
         self.open_output(None);
         let fast = Arc::clone(&self.poll_fast);
@@ -251,35 +202,31 @@ impl Player {
             }
         };
         // Also reconnects a lost output, so it runs while stopped too.
-        if let Err(err) = ticker::every(self.get_thread_handle(), interval, Self::poll) {
+        if let Err(err) = ticker::every(ui.clone(), interval, Self::poll) {
             session::report_error(&format!("Playback can't be followed: {err}"));
         }
-        covers::on_ready(self.get_thread_handle(), Self::cover_ready);
-        // Created on the Qt (main) thread, as macOS requires.
-        let qt_thread = self.get_thread_handle();
+        covers::on_ready(ui.clone(), Self::cover_ready);
+        // Created on the UI (main) thread, as macOS requires.
+        let commands = ui.clone();
         let media = media_controls::system(move |command| {
-            qt_thread.invoke_mut(move |player| player.media_command(command));
+            commands.invoke(move |player| player.media_command(command));
         });
         self.media = media;
         let output = self.volume_state().output();
         if let Some(media) = &mut self.media {
             media.set_volume(output);
         }
-        session::on_change(self.get_thread_handle(), Change::Catalog, Self::refresh);
-        session::on_change(
-            self.get_thread_handle(),
-            Change::QueueForgot,
-            |controller| {
-                controller.edited(Save::Queue);
-            },
-        );
-        session::on_change(self.get_thread_handle(), Change::OutputDevice, Self::reopen);
-        session::on_change(self.get_thread_handle(), Change::Gapless, |controller| {
+        session::on_change(ui.clone(), Change::Catalog, Self::refresh);
+        session::on_change(ui.clone(), Change::QueueForgot, |controller| {
+            controller.edited(Save::Queue);
+        });
+        session::on_change(ui.clone(), Change::OutputDevice, Self::reopen);
+        session::on_change(ui.clone(), Change::Gapless, |controller| {
             if let Some(player) = &controller.player {
                 apply_gapless(player);
             }
         });
-        session::on_change(self.get_thread_handle(), Change::ReplayGain, |controller| {
+        session::on_change(ui.clone(), Change::ReplayGain, |controller| {
             apply_gain_source();
             if let Some(player) = &controller.player {
                 log_err(player.regain());
@@ -292,8 +239,7 @@ impl Player {
 
     /// From the main pane, replaces the queue with the whole view and plays
     /// from `row`; from the queue, plays its `row`.
-    #[qslot]
-    fn play(&mut self, source: String, row: i32) {
+    pub fn play(&mut self, source: String, row: i32) {
         match Selection::new(&source, [row]) {
             Some(Selection::View(rows)) if !rows.is_empty() => self.play_view(rows[0]),
             Some(Selection::Queue(rows)) if !rows.is_empty() => self.play_queue_row(rows[0]),
@@ -302,19 +248,16 @@ impl Player {
     }
 
     /// Inserts the rows' tracks after the current track.
-    #[qslot]
-    fn play_next(&mut self, source: String, rows: Vec<i32>) {
+    pub fn play_next(&mut self, source: String, rows: Vec<i32>) {
         self.insert(&source, &rows, Queue::play_next);
     }
 
-    #[qslot]
-    fn add_to_queue(&mut self, source: String, rows: Vec<i32>) {
+    pub fn add_to_queue(&mut self, source: String, rows: Vec<i32>) {
         self.insert(&source, &rows, Queue::add);
     }
 
     /// `playlist` is its `ListId` as text.
-    #[qslot]
-    fn add_to_playlist(&mut self, source: String, rows: Vec<i32>, playlist: String) {
+    pub fn add_to_playlist(&mut self, source: String, rows: Vec<i32>, playlist: String) {
         let (Some(tracks), Ok(id)) = (
             selection(&source, &rows).and_then(|s| selected_tracks(&s)),
             playlist.parse::<ListId>(),
@@ -332,8 +275,7 @@ impl Player {
     }
 
     /// The rows' track ids, in list order.
-    #[qslot]
-    fn track_ids(&self, source: String, rows: Vec<i32>) -> Vec<i64> {
+    pub fn track_ids(&self, source: String, rows: Vec<i32>) -> Vec<i64> {
         selection(&source, &rows)
             .and_then(|s| selected_tracks(&s))
             .unwrap_or_default()
@@ -342,18 +284,15 @@ impl Player {
             .collect()
     }
 
-    /// The track at `row`, or -1 when it isn't in the library.
-    #[qslot]
-    fn track_id(&self, source: String, row: i32) -> i64 {
+    /// The track at `row`, unless it isn't in the library.
+    pub fn track_id(&self, source: String, row: i32) -> Option<i64> {
         let catalog = session::catalog();
         Selection::new(&source, [row])
             .and_then(|selection| selected_tracks(&selection)?.first().map(|t| t.id))
             .filter(|&id| catalog.is_some_and(|c| c.by_id(id).is_some()))
-            .unwrap_or(-1)
     }
 
-    #[qslot]
-    fn remove_queue_rows(&mut self, rows: Vec<i32>) {
+    pub fn remove_queue_rows(&mut self, rows: Vec<i32>) {
         {
             let mut queue = session::lock_queue();
             let slots = queue_slots(&queue, &rows);
@@ -364,8 +303,7 @@ impl Player {
 
     /// Moves the queue's `rows`, keeping their order, to before the row now
     /// at `to`.
-    #[qslot]
-    fn move_queue_rows(&mut self, rows: Vec<i32>, to: i32) {
+    pub fn move_queue_rows(&mut self, rows: Vec<i32>, to: i32) {
         let Some(to) = index(to) else {
             return;
         };
@@ -424,8 +362,7 @@ impl Player {
         self.edited(Save::Queue);
     }
 
-    #[qslot]
-    fn clear_queue(&mut self) {
+    pub fn clear_queue(&mut self) {
         session::lock_queue().clear();
         self.forget_resume();
         if let Some(player) = &self.player {
@@ -434,8 +371,7 @@ impl Player {
         self.edited(Save::Queue);
     }
 
-    #[qslot(qml_name = "setShuffle")]
-    fn set_shuffle_from_qml(&mut self, on: bool) {
+    pub fn set_shuffle(&mut self, on: bool) {
         session::lock_queue().set_shuffle(on);
         // The queue is saved unshuffled, so only the shuffle flag changed.
         self.edited(Save::Cursor);
@@ -447,8 +383,7 @@ impl Player {
     }
 
     /// Off, then all, then one.
-    #[qslot]
-    fn cycle_repeat(&mut self) {
+    pub fn cycle_repeat(&mut self) {
         {
             let mut queue = session::lock_queue();
             let repeat = queue.repeat().next();
@@ -458,11 +393,10 @@ impl Player {
         self.edited(Save::Cursor);
     }
 
-    #[qslot]
-    fn toggle_pause(&mut self) {
+    pub fn toggle_pause(&mut self) {
         let Some(player) = &self.player else {
             if let Some(playing) = self.opening.toggle_resume() {
-                set!(self.playing, playing_changed, playing);
+                self.playing = playing;
             }
             return;
         };
@@ -487,22 +421,19 @@ impl Player {
         self.update_now_playing();
     }
 
-    #[qslot]
-    fn next(&mut self) {
+    pub fn next(&mut self) {
         if let Some(player) = &self.player {
             log_err(player.next());
         }
     }
 
-    #[qslot]
-    fn previous(&mut self) {
+    pub fn previous(&mut self) {
         if let Some(player) = &self.player {
             log_err(player.previous());
         }
     }
 
-    #[qslot]
-    fn seek(&mut self, seconds: f64) {
+    pub fn seek(&mut self, seconds: f64) {
         if !seconds.is_finite() {
             return;
         }
@@ -518,22 +449,19 @@ impl Player {
     }
 
     /// Seeks `seconds` (negative for back) from the position.
-    #[qslot]
-    fn seek_by(&mut self, seconds: f64) {
+    pub fn seek_by(&mut self, seconds: f64) {
         let target = (self.position + seconds).clamp(0.0, self.duration.max(0.0));
         self.seek(target);
     }
 
     /// `volume` is 0 to 1, the slider's position.
-    #[qslot(qml_name = "setVolume")]
-    fn set_volume_from_qml(&mut self, volume: f64) {
+    pub fn set_volume(&mut self, volume: f64) {
         let mut state = self.volume_state();
         state.set_level(volume);
         self.apply_volume(state);
     }
 
-    #[qslot]
-    fn toggle_mute(&mut self) {
+    pub fn toggle_mute(&mut self) {
         let mut state = self.volume_state();
         state.toggle_mute();
         self.apply_volume(state);
@@ -547,8 +475,8 @@ impl Player {
     }
 
     fn apply_volume(&mut self, state: Volume) {
-        set!(self.volume, volume_changed, state.level);
-        set!(self.muted, muted_changed, state.muted);
+        self.volume = state.level;
+        self.muted = state.muted;
         session::set_volume(state.level, state.muted);
         let output = state.output();
         if let Some(player) = &self.player {
@@ -584,13 +512,12 @@ impl Player {
             }
             MediaCommand::Seek(position) => self.seek(position.as_secs_f64()),
             MediaCommand::SeekBy(seconds) => self.seek_by(seconds),
-            MediaCommand::SetVolume(volume) => self.set_volume_from_qml(volume),
+            MediaCommand::SetVolume(volume) => self.set_volume(volume),
         }
     }
 
     /// `seconds` as the time beside the seek bar.
-    #[qslot]
-    fn clock(&self, seconds: f64) -> String {
+    pub fn clock(&self, seconds: f64) -> String {
         format::clock(seconds)
     }
 
@@ -635,7 +562,7 @@ impl Player {
             self.update_now_playing();
         }
         let playing = status.state == PlaybackState::Playing;
-        set!(self.playing, playing_changed, playing);
+        self.playing = playing;
         self.poll_fast.store(playing, Ordering::Relaxed);
         let position = {
             let mut queue = session::lock_queue();
@@ -647,9 +574,9 @@ impl Player {
                 None => queue.resume_position(),
             }
         };
-        set!(self.position, position_changed, position.as_secs_f64());
+        self.position = position.as_secs_f64();
         if let Some(duration) = status.duration {
-            set!(self.duration, duration_changed, duration.as_secs_f64());
+            self.duration = duration.as_secs_f64();
         }
         // Only state changes: the OS extrapolates the position while playing.
         if self.media_state != Some(status.state) {
@@ -677,7 +604,9 @@ impl Player {
             ..PlayerConfig::default()
         };
         let closing = std::mem::take(&mut self.closing);
-        let qt_thread = self.get_thread_handle();
+        let Some(ui) = self.ui.clone() else {
+            return;
+        };
         let spawned = std::thread::Builder::new()
             .name("lune-output-open".into())
             .spawn(move || {
@@ -688,7 +617,7 @@ impl Player {
                 }
                 let opened = Engine::new(config, Arc::new(session::EngineQueue));
                 // An error means the object is gone (the app is quitting).
-                qt_thread.invoke_mut(move |player| player.opened(opened));
+                ui.invoke(move |player| player.opened(opened));
             });
         if let Err(err) = spawned {
             self.opened(Err(err.into()));
@@ -708,7 +637,7 @@ impl Player {
                 // It may have been toggled while the output opened.
                 apply_gapless(&player);
                 self.player = Some(player);
-                set!(self.available, available_changed, true);
+                self.available = true;
                 if let Some(resume) = resume {
                     self.go_on_from(resume);
                 }
@@ -719,7 +648,7 @@ impl Player {
                         "No sound output could be opened, so playback waits for one: {err}"
                     ));
                 }
-                set!(self.available, available_changed, false);
+                self.available = false;
             }
         }
     }
@@ -738,13 +667,13 @@ impl Player {
         // the track that was playing.
         self.playing_entry = None;
         self.playthrough = 0;
-        set!(self.available, available_changed, false);
+        self.available = false;
         self.open_output(resume);
     }
 
     fn forget_resume(&mut self) {
         if self.opening.forget_resume() {
-            set!(self.playing, playing_changed, false);
+            self.playing = false;
         }
     }
 
@@ -786,9 +715,8 @@ impl Player {
             let queue = session::lock_queue();
             (queue.shuffle(), queue.repeat())
         };
-        set!(self.shuffle, shuffle_changed, shuffle);
-        let repeat = i32::try_from(repeat.index()).unwrap_or(0);
-        set!(self.repeat, repeat_changed, repeat);
+        self.shuffle = shuffle;
+        self.repeat = repeat;
     }
 
     /// After a queue edit: the engine re-checks what's next, and `save` is saved.
@@ -812,20 +740,10 @@ impl Player {
             )
         };
         let track = track_id.and_then(|id| Some(session::catalog()?.by_id(id)?.clone()));
-        set!(
-            self.queue_index,
-            queue_index_changed,
-            queue_index
-                .and_then(|i| i32::try_from(i).ok())
-                .unwrap_or(-1)
-        );
-        set!(
-            self.current_track_id,
-            current_track_id_changed,
-            track_id.unwrap_or(-1)
-        );
+        self.queue_index = queue_index;
+        self.current_track_id = track_id;
         session::set_now_playing(track_id);
-        set!(self.has_track, has_track_changed, track.is_some());
+        self.has_track = track.is_some();
         let (title, artist, album) = match &track {
             Some(t) => (
                 t.title.clone(),
@@ -834,15 +752,11 @@ impl Player {
             ),
             None => Default::default(),
         };
-        set!(self.title, title_changed, title);
-        set!(self.artist, artist_changed, artist);
-        set!(self.album, album_changed, album);
+        self.title = title;
+        self.artist = artist;
+        self.album = album;
         if let Some(t) = &track {
-            set!(
-                self.duration,
-                duration_changed,
-                t.duration_ms as f64 / 1000.0
-            );
+            self.duration = t.duration_ms as f64 / 1000.0;
         }
         let cover_id = track.and_then(|t| t.art_id);
         self.cover_id = cover_id;
@@ -857,12 +771,7 @@ impl Player {
 
     fn show_cover(&mut self) {
         let path = self.cover_id.and_then(|id| covers::covers().path(id));
-        let url = path
-            .as_deref()
-            .and_then(crate::qt::file_url)
-            .map(|url| url.to_qstring().to_string())
-            .unwrap_or_default();
-        set!(self.cover, cover_changed, url);
+        self.cover.clone_from(&path);
         let now = NowPlaying {
             title: self.title.clone(),
             artist: self.artist.clone(),

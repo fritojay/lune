@@ -7,7 +7,7 @@ use lune_core::{CoreError, Library, ListTrack, Settings};
 use super::status::watch_status;
 use super::*;
 
-use crate::api::preferences::Store;
+use crate::services::settings::Store;
 use crate::test_util::{TempDir, wav_bytes};
 
 /// Longer than `WATCH_DELAY` plus a scan, with room for a slow CI machine.

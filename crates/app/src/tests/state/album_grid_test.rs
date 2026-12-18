@@ -101,12 +101,12 @@ proptest! {
         let mut row = 0;
         while let Some(tiles) = grid_row(albums, columns, row) {
             let expected = match open {
-                Some(album) if tiles.contains(&album) => (album - tiles.start) as i32,
-                _ => -1,
+                Some(album) if tiles.contains(&album) => Some(album - tiles.start),
+                _ => None,
             };
             prop_assert_eq!(open_tile(open, &tiles), expected);
-            if expected >= 0 {
-                prop_assert_eq!(tiles.start + expected as usize, open.unwrap());
+            if let Some(tile) = expected {
+                prop_assert_eq!(tiles.start + tile, open.unwrap());
             }
             row += 1;
         }
