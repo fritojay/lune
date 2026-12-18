@@ -9,7 +9,7 @@ fn a_message_carries_a_token_only_when_it_is_one_line() {
 
 #[test]
 fn a_running_app_answers_and_passes_on_the_token() {
-    let dir = std::env::temp_dir().join(format!("lune-gpui-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lune-app-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let address = dir.join("instance").to_str().unwrap().to_owned();
     let listener = ListenerOptions::new()
@@ -26,7 +26,7 @@ fn a_running_app_answers_and_passes_on_the_token() {
 #[test]
 fn nothing_listening_is_not_heard() {
     let address = std::env::temp_dir()
-        .join(format!("lune-gpui-none-{}", std::process::id()))
+        .join(format!("lune-app-none-{}", std::process::id()))
         .to_str()
         .unwrap()
         .to_owned();

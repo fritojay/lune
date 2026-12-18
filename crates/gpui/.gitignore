@@ -1,2 +1,0 @@
-# Its own workspace, so its own build folder when CARGO_TARGET_DIR is unset.
-/target/

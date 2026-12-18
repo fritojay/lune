@@ -24,7 +24,7 @@ fn only_a_path_without_a_type_gets_the_playlist_type() {
 #[gpui::test]
 #[expect(clippy::disallowed_methods, reason = "test fixture in a temp dir")]
 fn a_file_under_the_added_type_is_replaced_only_once_confirmed(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("lune-gpui-export-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lune-app-export-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let kept = dir.join("Kept.m3u8");
     std::fs::write(&kept, "#EXTM3U\n").unwrap();
