@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
-    ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, canvas,
-    div, img, list, prelude::*, px,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    Window, canvas, div, img, list, prelude::*, px,
 };
 
 use lune_core::SortColumn;
@@ -168,14 +168,10 @@ impl TrackList {
 
     /// `reset` is false when the list should keep its place.
     fn refresh(&mut self, reset: bool) {
-        let old = self.albums.len();
         self.albums = self.albums.reloaded();
         self.selection.edit(Rows::clear);
-        if reset {
-            self.rows.reset(self.albums.len());
-        } else {
-            self.rows.splice(0..old, self.albums.len());
-        }
+        let top = (!reset).then(|| self.rows.logical_scroll_top());
+        replace_rows(&self.rows, self.albums.len(), None, top);
         self.estimated = false;
     }
 
@@ -591,6 +587,22 @@ pub fn empty_hint(text: &'static str, theme: &Theme) -> impl IntoElement {
         .text_color(theme.tint(0.6))
         // Full width, so a long hint wraps rather than overflows the pane.
         .child(div().w_full().text_center().child(text))
+}
+
+/// Gives `rows` `count` new rows, each `height` until it is measured,
+/// scrolled to `top` if given. A splice over every row would scroll to the
+/// start.
+fn replace_rows(rows: &ListState, count: usize, height: Option<Pixels>, top: Option<ListOffset>) {
+    match height {
+        Some(height) => rows.reset_with_uniform_height(count, height),
+        None => rows.reset(count),
+    }
+    if let Some(top) = top.filter(|_| count > 0) {
+        rows.scroll_to(ListOffset {
+            item_ix: top.item_ix.min(count - 1),
+            offset_in_item: top.offset_in_item,
+        });
+    }
 }
 
 /// Records its parent's width in `width`, drawing again when it changed.

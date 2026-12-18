@@ -3,8 +3,8 @@
 //! in a panel under its row, and the play button on its cover plays it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, div,
-    img, prelude::*, px,
+    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ListOffset, MouseButton,
+    MouseDownEvent, div, img, prelude::*, px,
 };
 
 use lune_ui::services::covers;
@@ -37,22 +37,21 @@ impl TrackList {
     /// Lays the grid out again from the view and the width; `reset` closes
     /// the open album and goes back to the top.
     pub(super) fn reload_grid(&mut self, reset: bool) {
-        let old = self.grid.row_count();
+        let (top, columns) = (self.grid_rows.logical_scroll_top(), self.grid.columns());
         self.grid = self
             .grid
             .reloaded(self.grid_columns(), self.grid_shown, reset);
         self.follow_open_album();
-        if reset {
-            self.grid_rows.reset(self.grid.row_count());
-        } else {
-            self.grid_rows.splice(0..old, self.grid.row_count());
-        }
-        // So the scroll bar fits all the rows before they are drawn. A clone
-        // shares the list's state.
-        let _ = self
-            .grid_rows
-            .clone()
-            .with_uniform_item_height(px(TILE_HEIGHT));
+        let top = (!reset).then(|| ListOffset {
+            item_ix: self.grid.relaid_row(top.item_ix, columns),
+            offset_in_item: px(0.),
+        });
+        super::replace_rows(
+            &self.grid_rows,
+            self.grid.row_count(),
+            Some(px(TILE_HEIGHT)),
+            top,
+        );
     }
 
     /// Loads the open album's tracks for its panel.

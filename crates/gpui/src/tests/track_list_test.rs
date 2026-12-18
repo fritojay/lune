@@ -1,12 +1,10 @@
-//! A headless benchmark of drawing the track pane over a synthetic
-//! library: the frames of steady scrolling, of jumps across the list (as a
-//! scroll bar drag makes), and of scrolling the album grid. It lays out and
-//! shapes text with the platform's text system, but doesn't draw on the GPU.
-//! Run with `--nocapture` to see the times.
+//! The track pane over a synthetic library, laid out and drawn headless
+//! with the platform's text system but no GPU: where it keeps its place,
+//! and a benchmark of its frames (`--ignored --nocapture` to see them).
 
 use std::time::{Duration, Instant};
 
-use gpui::{ListOffset, TestAppContext, TestDispatcher, VisualTestContext, px, size};
+use gpui::{Entity, ListOffset, TestAppContext, TestDispatcher, VisualTestContext, px, size};
 use lune_core::Catalog;
 use lune_ui::services::session;
 
@@ -21,13 +19,16 @@ const STEP: f32 = 50.;
 const SCROLL_FRAMES: usize = 300;
 const JUMPS: usize = 100;
 
-#[test]
-fn the_track_pane_draws_a_large_library() {
-    let mut cx = TestAppContext::build_with_text_system(
+fn app() -> TestAppContext {
+    TestAppContext::build_with_text_system(
         TestDispatcher::new(0),
         None,
         gpui_platform::current_platform(true).text_system(),
-    );
+    )
+}
+
+/// The pane in a 1280 by 800 window.
+fn pane(cx: &mut TestAppContext) -> (Entity<TrackList>, &mut VisualTestContext) {
     let (list, cx) = cx.add_window_view(|_, cx| {
         let filters = cx.new(FilterPane::new);
         let player = cx.new(PlayerBar::unopened);
@@ -37,13 +38,77 @@ fn the_track_pane_draws_a_large_library() {
         TrackList::new(filters, player, library, cx)
     });
     cx.simulate_resize(size(px(1280.), px(800.)));
+    (list, cx)
+}
 
-    let generating = Instant::now();
+fn synthetic_catalog(tracks: usize) -> Catalog {
     let mut library = lune_core::Library::open_in_memory().unwrap();
-    lune_test::synthetic::generate(&mut library, TRACKS).unwrap();
+    lune_test::synthetic::generate(&mut library, tracks).unwrap();
+    Catalog::new(library.track_list().unwrap())
+}
+
+/// The library loads again, as after a scan: the view is refreshed.
+fn rescan(catalog: &Catalog, cx: &mut VisualTestContext) {
+    session::set_catalog(catalog.clone());
+    cx.run_until_parked();
+    frame(cx);
+}
+
+#[test]
+fn a_refreshed_view_keeps_the_list_where_it_was() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    let catalog = synthetic_catalog(2_000);
+    rescan(&catalog, cx);
+    let to = ListOffset {
+        item_ix: 40,
+        offset_in_item: px(10.),
+    };
+    list.read_with(cx, |list, _| list.rows.scroll_to(to));
+    frame(cx);
+    rescan(&catalog, cx);
+    let top = list.read_with(cx, |list, _| list.rows.logical_scroll_top());
+    assert_eq!(top.item_ix, to.item_ix);
+}
+
+#[test]
+fn a_resized_grid_keeps_its_first_album_in_view() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    rescan(&synthetic_catalog(2_000), cx);
+    list.update(cx, |list, cx| list.set_album_grid(true, cx));
+    frame(cx);
+    let (columns, row) = (list.read_with(cx, |list, _| list.grid.columns()), 20);
+    list.read_with(cx, |list, _| {
+        list.grid_rows.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+    });
+    frame(cx);
+    cx.simulate_resize(size(px(800.), px(800.)));
+    frame(cx);
+    frame(cx);
+    let (now, top) = list.read_with(cx, |list, _| {
+        (
+            list.grid.columns(),
+            list.grid_rows.logical_scroll_top().item_ix,
+        )
+    });
+    assert_ne!(now, columns, "the grid didn't relay");
+    assert_eq!(top, row * columns / now);
+}
+
+#[test]
+#[ignore = "a benchmark: run with --ignored --nocapture"]
+fn the_track_pane_draws_a_large_library() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    let generating = Instant::now();
+    let catalog = synthetic_catalog(TRACKS);
     println!("{TRACKS} tracks: generated in {:.1?}", generating.elapsed());
     let loading = Instant::now();
-    session::set_catalog(Catalog::new(library.track_list().unwrap()));
+    session::set_catalog(catalog);
     cx.run_until_parked();
     let first = frame(cx);
     println!(
