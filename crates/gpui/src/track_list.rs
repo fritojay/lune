@@ -18,17 +18,20 @@ use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::album_grid::AlbumGrid;
 use lune_ui::state::albums::{Album, AlbumList};
 use lune_ui::state::columns::{COLUMNS, SPACING};
+use lune_ui::state::filters::EmptyPane;
 use lune_ui::state::playlists::Playlists;
 use lune_ui::state::track_selection::{Rows, TrackSelection};
 use lune_ui::state::window_layout::column_widths;
 
 use crate::filter_pane::FilterPane;
 use crate::icons::icon;
+use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
 use crate::menus::SetSort;
 use crate::player_bar::{PlayerBar, tool_button};
 use crate::reorder::{self, DraggedRows};
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
+use crate::tooltip;
 use crate::track_menu;
 use crate::ui_thread::GpuiThread;
 
@@ -42,6 +45,7 @@ pub struct TrackList {
     rows: ListState,
     filters: Entity<FilterPane>,
     player: Entity<PlayerBar>,
+    library: Entity<LibraryState>,
     /// By the view's track index.
     pub selection: TrackSelection,
     menu: ContextMenu,
@@ -82,6 +86,7 @@ impl TrackList {
     pub fn new(
         filters: Entity<FilterPane>,
         player: Entity<PlayerBar>,
+        library: Entity<LibraryState>,
         cx: &mut Context<Self>,
     ) -> Self {
         let albums = AlbumList::default().reloaded();
@@ -122,12 +127,15 @@ impl TrackList {
         });
         // The title, counts, and sort come from the filter pane.
         cx.observe(&filters, |_, _, cx| cx.notify()).detach();
+        // The scan's progress shows in the counts.
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             albums,
             cells_width: Rc::new(Cell::new(0.)),
             rows,
             filters,
             player,
+            library,
             selection: TrackSelection::default(),
             menu: ContextMenu::default(),
             drop_row: None,
@@ -214,6 +222,12 @@ impl TrackList {
                 plural(browser.track_count(), "track")
             )
         };
+        let library = &self.library.read(cx).library;
+        let counts = if library.busy() {
+            format!("{counts} · {}", library.status())
+        } else {
+            counts
+        };
         // As `TrackPane.qml`: a sorted or searched playlist can't be dragged.
         let counts = if browser.source_kind() == "playlists"
             && !browser.reorderable()
@@ -240,7 +254,15 @@ impl TrackList {
                             .truncate()
                             .child(browser.title().to_owned()),
                     )
-                    .child(div().pt_1().text_color(theme.muted()).child(counts)),
+                    .when(!browser.loading(), |title| {
+                        title.child(
+                            div()
+                                .pt_1()
+                                .text_color(theme.muted())
+                                .truncate()
+                                .child(counts),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -248,11 +270,13 @@ impl TrackList {
                     .gap_1()
                     .child(
                         tool_button("list", "list", theme.text, theme)
+                            .tooltip(tooltip::text("Show albums as a list"))
                             .when(!self.album_grid, |b| b.bg(theme.hover()))
                             .on_click(cx.listener(|list, _, _, cx| list.set_album_grid(false, cx))),
                     )
                     .child(
                         tool_button("grid", "grid", theme.text, theme)
+                            .tooltip(tooltip::text("Show albums as a grid"))
                             .when(self.album_grid, |b| b.bg(theme.hover()))
                             .on_click(cx.listener(|list, _, _, cx| list.set_album_grid(true, cx))),
                     ),
@@ -504,6 +528,19 @@ fn sort_entries(sort: &SortMenu) -> Vec<Entry> {
         .collect()
 }
 
+/// Why a pane is empty, as `EmptyHint.qml`.
+pub fn empty_hint(text: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(16.))
+        .text_color(theme.tint(0.6))
+        // Full width, so a long hint wraps rather than overflows the pane.
+        .child(div().w_full().text_center().child(text))
+}
+
 /// Records its parent's width in `width`, drawing again when it changed.
 fn measure(width: Rc<Cell<f32>>) -> impl IntoElement {
     canvas(
@@ -637,12 +674,49 @@ impl Render for TrackList {
                     }
                 }))
         };
+        let empty = self.filters.read(cx).browser.empty_pane();
+        let body = match empty {
+            EmptyPane::Tracks => body.into_any_element(),
+            EmptyPane::Hint(hint) => empty_hint(hint, &theme).into_any_element(),
+            EmptyPane::Library { has_folders } => {
+                let hover = gpui::ColorExt::opacity(&theme.highlight, 0.85);
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .child(div().text_size(scaled(1.4)).child(empty.library_heading()))
+                    .when(!has_folders, |screen| {
+                        screen.child(
+                            div()
+                                .id("add-folder")
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .bg(theme.highlight)
+                                .text_color(theme.highlighted_text)
+                                .hover(move |s| s.bg(hover))
+                                .child("Add a Music Folder…")
+                                .on_click(cx.listener(|list, _, window, cx| {
+                                    library::add_folder(list.library.clone(), window, cx);
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            }
+        };
+        let tracks_shown = empty == EmptyPane::Tracks;
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(self.header(&theme, cx))
-            .when(!grid_shown, |pane| pane.child(self.headings(&theme, cx)))
+            .when(!grid_shown && tracks_shown, |pane| {
+                pane.child(self.headings(&theme, cx))
+            })
             .child(body)
             .children(self.menu.render())
     }

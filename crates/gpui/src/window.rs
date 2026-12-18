@@ -8,12 +8,12 @@ use gpui::{
 };
 
 use lune_ui::services::session::{self, Change};
-use lune_ui::state::library::Library;
 use lune_ui::state::window_layout;
 
 use crate::dialog;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
+use crate::library::LibraryState;
 use crate::menu_bar::{self, MenuBar};
 use crate::menus::{self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn};
 use crate::now_playing_cover::NowPlayingCover;
@@ -31,7 +31,7 @@ pub struct MainWindow {
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
     search: Entity<SearchField>,
-    library: Library,
+    library: Entity<LibraryState>,
     grouping: Entity<GroupingBar>,
     filters: Entity<FilterPane>,
     cover: Entity<NowPlayingCover>,
@@ -49,18 +49,15 @@ impl MainWindow {
     /// Loads the library, opens the audio output, and follows changes, in
     /// the order the Qt window starts them.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut library = Library::default();
-        library.init(
-            GpuiThread::new(cx),
-            |window: &mut Self, update| window.library.apply(update),
-            |window: &mut Self, message| window.library.set_error(message),
-        );
+        let library = cx.new(LibraryState::new);
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let player = cx.new(PlayerBar::new);
         let filters = cx.new(FilterPane::new);
         let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
         let search = cx.new(|cx| SearchField::new(filters.clone(), cx));
-        let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), cx));
-        let tracks = cx.new(|cx| TrackList::new(filters.clone(), player.clone(), cx));
+        let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), filters.clone(), cx));
+        let tracks =
+            cx.new(|cx| TrackList::new(filters.clone(), player.clone(), library.clone(), cx));
         let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
         cx.observe(&filters, |window, _, cx| window.update_menus(cx))
             .detach();
@@ -109,7 +106,7 @@ impl MainWindow {
     }
 
     fn error_banner(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let error = self.library.error();
+        let error = self.library.read(cx).library.error().to_owned();
         if error.is_empty() {
             return None;
         }
@@ -147,8 +144,10 @@ impl MainWindow {
                         .hover(move |s| s.bg(hover))
                         .child("Dismiss")
                         .on_click(cx.listener(|window, _, _, cx| {
-                            window.library.clear_error();
-                            cx.notify();
+                            window.library.update(cx, |state, cx| {
+                                state.library.clear_error();
+                                cx.notify();
+                            });
                         })),
                 ),
         )

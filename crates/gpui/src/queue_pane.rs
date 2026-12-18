@@ -20,6 +20,8 @@ use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::PlayerBar;
 use crate::reorder::{self, DraggedRows};
 use crate::theme::Theme;
+use crate::tooltip;
+use crate::track_list::empty_hint;
 use crate::track_menu::{self, on_player};
 use crate::ui_thread::GpuiThread;
 
@@ -108,6 +110,9 @@ impl QueuePane {
                 Some(
                     div()
                         .id(row)
+                        .when(queued.is_missing(), |r| {
+                            r.tooltip(tooltip::text("File not found; skipped when playing"))
+                        })
                         .relative()
                         .w_full()
                         .h(px(ROW_HEIGHT))
@@ -223,11 +228,10 @@ impl Render for QueuePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
         let count = self.list.len();
-        let summary = match count {
-            0 => "Empty".to_owned(),
+        let summary = (count > 0).then(|| match count {
             1 => format!("1 track · {}", self.list.total_duration()),
             n => format!("{n} tracks · {}", self.list.total_duration()),
-        };
+        });
         let hover = theme.hover();
         let header = div()
             .flex()
@@ -240,12 +244,12 @@ impl Render for QueuePane {
                 div()
                     .flex_1()
                     .child(div().font_weight(FontWeight::BOLD).child("Queue"))
-                    .child(
+                    .children(summary.map(|summary| {
                         div()
                             .text_color(theme.muted())
                             .text_size(crate::theme::scaled(0.92))
-                            .child(summary),
-                    ),
+                            .child(summary)
+                    })),
             )
             .child(
                 div()
@@ -253,10 +257,15 @@ impl Render for QueuePane {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                    .when(count > 0, |b| {
+                        b.cursor_pointer().hover(move |s| s.bg(hover))
+                    })
+                    .when(count == 0, |b| b.text_color(theme.tint(0.4)))
                     .child("Clear")
-                    .on_click(cx.listener(|pane, _, _, cx| {
+                    .on_click(cx.listener(move |pane, _, _, cx| {
+                        if count == 0 {
+                            return;
+                        }
                         pane.player.update(cx, |bar, cx| {
                             bar.player.clear_queue();
                             cx.notify();
@@ -273,6 +282,12 @@ impl Render for QueuePane {
             .border_color(theme.border)
             .bg(theme.window)
             .child(header)
+            .when(count == 0, |pane| {
+                pane.child(empty_hint(
+                    "The queue is empty.\nDouble-click a track to play it, or right-click to add it here.",
+                    &theme,
+                ))
+            })
             .child(
                 uniform_list(
                     "queue",
@@ -284,6 +299,8 @@ impl Render for QueuePane {
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .min_h_0()
+                // Empty, it leaves the pane to the hint.
+                .when(count == 0, |list| list.flex_none().h_0())
                 .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
                     if let Some(to) = pane.drop_row.take() {
                         let rows = dragged.0.iter().map(|&row| row_number(row)).collect();

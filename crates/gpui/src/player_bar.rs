@@ -13,6 +13,7 @@ use lune_ui::state::player::Player;
 use crate::icons::icon;
 use crate::slider::slider;
 use crate::theme::Theme;
+use crate::tooltip;
 use crate::ui_thread::GpuiThread;
 
 /// The queue button was toggled: whether the queue should show.
@@ -85,6 +86,11 @@ impl PlayerBar {
                 px(20.),
                 theme.highlighted_text,
             ));
+        let play = play.tooltip(tooltip::text(if player.playing() {
+            "Pause"
+        } else {
+            "Play"
+        }));
         let play = if play_enabled {
             play.bg(theme.highlight)
                 .cursor_pointer()
@@ -107,6 +113,11 @@ impl PlayerBar {
                     toggled(player.shuffle(), theme),
                     theme,
                 )
+                .tooltip(tooltip::text(if player.shuffle() {
+                    "Shuffle is on"
+                } else {
+                    "Shuffle is off"
+                }))
                 .on_click(cx.listener(|bar, _, _, cx| {
                     let on = !bar.player.shuffle();
                     bar.player.set_shuffle(on);
@@ -114,21 +125,21 @@ impl PlayerBar {
                 })),
             )
             .child(
-                tool_button("previous", "previous", theme.text, theme).on_click(cx.listener(
-                    |bar, _, _, cx| {
+                tool_button("previous", "previous", theme.text, theme)
+                    .tooltip(tooltip::text("Previous"))
+                    .on_click(cx.listener(|bar, _, _, cx| {
                         bar.player.previous();
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .child(play)
             .child(
-                tool_button("next", "next", theme.text, theme).on_click(cx.listener(
-                    |bar, _, _, cx| {
+                tool_button("next", "next", theme.text, theme)
+                    .tooltip(tooltip::text("Next"))
+                    .on_click(cx.listener(|bar, _, _, cx| {
                         bar.player.next();
                         cx.notify();
-                    },
-                )),
+                    })),
             )
             .child(
                 tool_button(
@@ -141,6 +152,11 @@ impl PlayerBar {
                     toggled(repeat != Repeat::Off, theme),
                     theme,
                 )
+                .tooltip(tooltip::text(match repeat {
+                    Repeat::Off => "Repeat is off",
+                    Repeat::All => "Repeating the queue",
+                    Repeat::One => "Repeating this track",
+                }))
                 .on_click(cx.listener(|bar, _, _, cx| {
                     bar.player.cycle_repeat();
                     cx.notify();
@@ -328,6 +344,11 @@ impl Render for PlayerBar {
         let queue_shown = self.queue_shown;
         let queue = tool_button("queue", "queue", theme.text, &theme)
             .when(queue_shown, |b| b.bg(theme.hover()))
+            .tooltip(tooltip::text(if queue_shown {
+                "Hide Queue"
+            } else {
+                "Show Queue"
+            }))
             .on_click(cx.listener(|bar, _, _, cx| {
                 bar.queue_shown = !bar.queue_shown;
                 cx.emit(QueueToggled(bar.queue_shown));

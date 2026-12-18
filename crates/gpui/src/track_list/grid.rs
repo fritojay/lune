@@ -13,6 +13,7 @@ use lune_ui::state::albums::Album;
 use super::TrackList;
 use crate::icons::icon;
 use crate::theme::{ALBUM_PADDING, COVER_SIZE, ROW_HEIGHT, Theme};
+use crate::tooltip;
 
 const TILE_WIDTH: f32 = COVER_SIZE + 2. * ALBUM_PADDING;
 const TILE_HEIGHT: f32 = COVER_SIZE + 2. * ALBUM_PADDING + 2. * ROW_HEIGHT;
@@ -141,6 +142,7 @@ impl TrackList {
                                 .rounded_sm()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
+                                .tooltip(tooltip::text("Close the album"))
                                 .child(icon("clear", px(14.), theme.text))
                                 .on_click(cx.listener(|list, _, _, cx| list.close_album(cx))),
                         ),

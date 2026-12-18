@@ -14,6 +14,7 @@ use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged
 
 use crate::icons::icon;
 use crate::theme::Theme;
+use crate::tooltip;
 
 type Accept = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -275,6 +276,7 @@ impl Render for Dialog {
                             .rounded_sm()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
+                            .tooltip(tooltip::text("Close"))
                             .child(icon("clear", px(14.), theme.text))
                             .on_click(cx.listener(|_, _, window, cx| close(window, cx))),
                     ),
