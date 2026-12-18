@@ -15,7 +15,7 @@ use crate::dialog;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
 use crate::menu_bar::{self, MenuBar};
-use crate::menus::{self, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn};
+use crate::menus::{self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn};
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
@@ -64,6 +64,8 @@ impl MainWindow {
         let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
         cx.observe(&filters, |window, _, cx| window.update_menus(cx))
             .detach();
+        cx.observe(&tracks, |window, _, cx| window.update_menus(cx))
+            .detach();
         // Import Playlist waits for them; the menus are checked as it redraws.
         session::on_change(GpuiThread::new(cx), Change::Playlists, |_: &mut Self| {});
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
@@ -94,6 +96,7 @@ impl MainWindow {
             sort: self.filters.read(cx).browser.shown_sort().0.clone(),
             hidden: session::hidden_columns(),
             playlists_loaded: session::playlists_loaded(),
+            album_grid: self.tracks.read(cx).album_grid,
         };
         if self.menus_built.as_ref() == Some(&shown) {
             return;
@@ -204,7 +207,14 @@ impl Render for MainWindow {
                     this.update_menus(cx);
                 }
             }))
-            .on_action(|_: &AlbumsAsList, _, _| {})
+            .on_action(cx.listener(|this, _: &AlbumsAsList, _, cx| {
+                this.tracks
+                    .update(cx, |list, cx| list.set_album_grid(false, cx));
+            }))
+            .on_action(cx.listener(|this, _: &AlbumsAsGrid, _, cx| {
+                this.tracks
+                    .update(cx, |list, cx| list.set_album_grid(true, cx));
+            }))
             .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
                 playlists::import(this.filters.clone(), window, cx);
             }))

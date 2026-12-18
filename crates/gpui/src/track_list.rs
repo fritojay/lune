@@ -14,6 +14,8 @@ use gpui::{
 use lune_core::SortColumn;
 use lune_ui::services::covers;
 use lune_ui::services::session::{self, Change};
+use lune_ui::services::sort_menu::{SortItem, SortMenu};
+use lune_ui::state::album_grid::AlbumGrid;
 use lune_ui::state::albums::{Album, AlbumList};
 use lune_ui::state::columns::{COLUMNS, SPACING};
 use lune_ui::state::playlists::Playlists;
@@ -23,11 +25,14 @@ use lune_ui::state::window_layout::column_widths;
 use crate::filter_pane::FilterPane;
 use crate::icons::icon;
 use crate::menu::{ContextMenu, Entry};
+use crate::menus::SetSort;
 use crate::player_bar::{PlayerBar, tool_button};
 use crate::reorder::{self, DraggedRows};
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::track_menu;
 use crate::ui_thread::GpuiThread;
+
+mod grid;
 
 pub struct TrackList {
     albums: AlbumList,
@@ -42,16 +47,28 @@ pub struct TrackList {
     menu: ContextMenu,
     /// The track a dragged track would land before, in a playlist.
     drop_row: Option<usize>,
+    /// Albums as a grid rather than a list, as `WindowLayout.albumGrid`.
+    pub album_grid: bool,
+    /// Whether the grid shows: it does for albums, not a flat list.
+    grid_shown: bool,
+    grid: AlbumGrid,
+    grid_rows: ListState,
+    /// The grid's width at the last frame, which decides its columns.
+    grid_width: Rc<Cell<f32>>,
+    /// The album open in the grid, for its panel.
+    open_album: AlbumList,
 }
 
 impl TrackList {
     /// Each shown column's width, as `WindowLayout.columnWidths`: hideable
     /// columns shrink, then drop out (0 wide) when the pane is narrow.
     fn widths(&self) -> Vec<(SortColumn, f32)> {
-        let widths = column_widths(
-            f64::from(self.cells_width.get()),
-            &session::hidden_columns(),
-        );
+        let available = if self.grid_shown {
+            self.panel_cells_width()
+        } else {
+            self.cells_width.get()
+        };
+        let widths = column_widths(f64::from(available), &session::hidden_columns());
         self.albums
             .shown_columns()
             .iter()
@@ -73,12 +90,18 @@ impl TrackList {
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {});
         session::on_change(GpuiThread::new(cx), Change::View, |list: &mut Self| {
             list.refresh(true);
+            if list.grid_shown {
+                list.reload_grid(true);
+            }
         });
         session::on_change(
             GpuiThread::new(cx),
             Change::ViewRefreshed,
             |list: &mut Self| {
                 list.refresh(false);
+                if list.grid_shown {
+                    list.reload_grid(false);
+                }
             },
         );
         session::on_change(
@@ -86,11 +109,16 @@ impl TrackList {
             Change::NowPlaying,
             |list: &mut Self| {
                 list.albums.now_playing();
+                list.open_album.now_playing();
+                let rows = list.grid.now_playing();
+                list.grid_rows_changed(&rows);
             },
         );
         session::on_change(GpuiThread::new(cx), Change::Columns, |list: &mut Self| {
             list.albums.columns_changed();
+            list.open_album.columns_changed();
             list.rows.remeasure();
+            list.grid_rows.remeasure();
         });
         // The title, counts, and sort come from the filter pane.
         cx.observe(&filters, |_, _, cx| cx.notify()).detach();
@@ -103,7 +131,23 @@ impl TrackList {
             selection: TrackSelection::default(),
             menu: ContextMenu::default(),
             drop_row: None,
+            album_grid: session::saved_window().album_grid,
+            grid_shown: false,
+            grid: AlbumGrid::default(),
+            grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
+            grid_width: Rc::new(Cell::new(0.)),
+            open_album: {
+                let mut open = AlbumList::default();
+                open.set_shown(true, -1);
+                open
+            },
         }
+    }
+
+    /// Shows albums as a grid, or as a list.
+    pub fn set_album_grid(&mut self, grid: bool, cx: &mut Context<Self>) {
+        self.album_grid = grid;
+        cx.notify();
     }
 
     /// `reset` is false when the list should keep its place.
@@ -170,6 +214,15 @@ impl TrackList {
                 plural(browser.track_count(), "track")
             )
         };
+        // As `TrackPane.qml`: a sorted or searched playlist can't be dragged.
+        let counts = if browser.source_kind() == "playlists"
+            && !browser.reorderable()
+            && browser.track_count() > 1
+        {
+            format!("{counts} · Clear the sort and search to reorder")
+        } else {
+            counts
+        };
         div()
             .flex()
             .items_start()
@@ -193,11 +246,15 @@ impl TrackList {
                 div()
                     .flex()
                     .gap_1()
-                    .child(tool_button("list", "list", theme.text, theme).bg(theme.hover()))
+                    .child(
+                        tool_button("list", "list", theme.text, theme)
+                            .when(!self.album_grid, |b| b.bg(theme.hover()))
+                            .on_click(cx.listener(|list, _, _, cx| list.set_album_grid(false, cx))),
+                    )
                     .child(
                         tool_button("grid", "grid", theme.text, theme)
-                            .opacity(0.5)
-                            .cursor_default(),
+                            .when(self.album_grid, |b| b.bg(theme.hover()))
+                            .on_click(cx.listener(|list, _, _, cx| list.set_album_grid(true, cx))),
                     ),
             )
     }
@@ -237,6 +294,21 @@ impl TrackList {
             .border_b_1()
             .border_color(theme.border)
             .text_size(scaled(0.92))
+            .id("headings")
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|list, event: &MouseDownEvent, window, cx| {
+                    let sort = list.filters.read(cx).browser.shown_sort().0.clone();
+                    list.menu = ContextMenu::open(
+                        sort_entries(&sort),
+                        event.position,
+                        |list: &mut Self| &mut list.menu,
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                }),
+            )
             .child(
                 div()
                     .relative()
@@ -257,9 +329,25 @@ impl TrackList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = Theme::of(window);
-        let flat = self.filters.read(cx).browser.flat();
-        let Some(album) = self.albums.get(row) else {
+        self.album_row(row, false, &Theme::of(window), cx)
+    }
+
+    /// Row `row` of the list, or with `panel` of the album open in the
+    /// grid, which is never flat and can't be reordered.
+    fn album_row(
+        &self,
+        row: usize,
+        panel: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let flat = !panel && self.filters.read(cx).browser.flat();
+        let list = if panel {
+            &self.open_album
+        } else {
+            &self.albums
+        };
+        let Some(album) = list.get(row) else {
             return div().into_any_element();
         };
         let first = album.first_index();
@@ -268,7 +356,7 @@ impl TrackList {
         let widths = self.widths();
         let count = album.track_count();
         let browser = &self.filters.read(cx).browser;
-        let reorderable = browser.reorderable();
+        let reorderable = !panel && browser.reorderable();
         let last_row = browser.track_count().checked_sub(1);
         let drop_row = self.drop_row.filter(|_| cx.has_active_drag());
         let tracks = (0..count).map(|i| {
@@ -325,7 +413,7 @@ impl TrackList {
                         },
                     ))
                 })
-                .children(reorder::line(index, last_row, drop_row, &theme));
+                .children(reorder::line(index, last_row, drop_row, theme));
             line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
@@ -347,7 +435,7 @@ impl TrackList {
         if flat {
             return div().w_full().child(tracks).into_any_element();
         }
-        let header = album.is_header().then(|| album_header(&album, &theme));
+        let header = album.is_header().then(|| album_header(&album, theme));
         let album_tracks = album.album_track_count();
         // The cover and header stand for the whole album, as in
         // `AlbumDelegate.qml`. Only an album's first row has them, so its
@@ -372,7 +460,7 @@ impl TrackList {
         let header = header.map(|header| whole_album("album-header", div().child(header)));
         let cover = album
             .is_header()
-            .then(|| whole_album("album-cover", div().child(cover(&album, &theme))));
+            .then(|| whole_album("album-cover", div().child(cover(&album, theme))));
         div()
             .w_full()
             .flex()
@@ -392,6 +480,28 @@ impl TrackList {
             )
             .into_any_element()
     }
+}
+
+/// The sort menu, as `SortMenu.qml`: album order, the columns, then the
+/// directions.
+fn sort_entries(sort: &SortMenu) -> Vec<Entry> {
+    let item = |item: &SortItem| {
+        let action = SetSort {
+            column: item.column,
+            descending: item.descending,
+        };
+        Entry::item(item.text, move |window, cx| {
+            window.dispatch_action(Box::new(action.clone()), cx);
+        })
+        .checked(item.checked)
+        .disabled(!item.enabled)
+    };
+    std::iter::once(item(&sort.album_order))
+        .chain([Entry::Separator])
+        .chain(sort.columns.iter().map(item))
+        .chain([Entry::Separator])
+        .chain(sort.directions.iter().map(item))
+        .collect()
 }
 
 /// Records its parent's width in `width`, drawing again when it changed.
@@ -441,7 +551,8 @@ fn cell(column: SortColumn, width: f32) -> Div {
         .truncate()
         .whitespace_nowrap();
     match def {
-        Some(c) if c.align_right => cell.flex().justify_end().text_right(),
+        // Not flex: that would clip a long text rather than end it with "…".
+        Some(c) if c.align_right => cell.text_right(),
         _ => cell,
     }
 }
@@ -482,31 +593,57 @@ fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let rows = div()
-            .flex_1()
-            .min_h_0()
-            .child(
-                list(
-                    self.rows.clone(),
-                    cx.processor(|list, row: usize, window, cx| list.render_row(row, window, cx)),
+        let grid_shown = self.album_grid && !self.filters.read(cx).browser.flat();
+        if grid_shown != self.grid_shown {
+            self.grid_shown = grid_shown;
+            self.reload_grid(true);
+        } else if grid_shown && self.grid.columns() != self.grid_columns() {
+            self.reload_grid(false);
+        }
+        let body = if grid_shown {
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    list(
+                        self.grid_rows.clone(),
+                        cx.processor(|list, row: usize, window, cx| {
+                            list.render_grid_row(row, &Theme::of(window), cx)
+                        }),
+                    )
+                    .size_full(),
                 )
-                .size_full(),
-            )
-            .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
-                if let Some(to) = list.drop_row.take() {
-                    let number = |row: usize| i32::try_from(row).unwrap_or(i32::MAX);
-                    let rows = dragged.0.iter().map(|&row| number(row)).collect();
-                    Playlists::default().move_tracks(rows, number(to));
-                    cx.notify();
-                }
-            }));
+                .child(measure(self.grid_width.clone()))
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    list(
+                        self.rows.clone(),
+                        cx.processor(|list, row: usize, window, cx| {
+                            list.render_row(row, window, cx)
+                        }),
+                    )
+                    .size_full(),
+                )
+                .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
+                    if let Some(to) = list.drop_row.take() {
+                        let number = |row: usize| i32::try_from(row).unwrap_or(i32::MAX);
+                        let rows = dragged.0.iter().map(|&row| number(row)).collect();
+                        Playlists::default().move_tracks(rows, number(to));
+                        cx.notify();
+                    }
+                }))
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(self.header(&theme, cx))
-            .child(self.headings(&theme, cx))
-            .child(rows)
+            .when(!grid_shown, |pane| pane.child(self.headings(&theme, cx)))
+            .child(body)
             .children(self.menu.render())
     }
 }

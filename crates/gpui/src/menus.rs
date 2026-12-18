@@ -32,6 +32,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-1", AlbumsAsList, None),
+        KeyBinding::new("secondary-2", AlbumsAsGrid, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -42,6 +43,7 @@ pub struct Shown {
     pub sort: SortMenu,
     pub hidden: BTreeSet<SortColumn>,
     pub playlists_loaded: bool,
+    pub album_grid: bool,
 }
 
 pub fn menus(shown: &Shown) -> Vec<Menu> {
@@ -49,6 +51,7 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         sort,
         hidden,
         playlists_loaded,
+        album_grid,
     } = shown;
     let import = MenuItem::action("Import Playlist…", ImportPlaylist).disabled(!playlists_loaded);
     let quit = MenuItem::action("Quit", Quit);
@@ -91,8 +94,8 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         .checked(shown)
     }));
     let view = Menu::new("View").items([
-        MenuItem::action("Albums as List", AlbumsAsList).checked(true),
-        MenuItem::action("Albums as Grid", AlbumsAsGrid).disabled(true),
+        MenuItem::action("Albums as List", AlbumsAsList).checked(!album_grid),
+        MenuItem::action("Albums as Grid", AlbumsAsGrid).checked(*album_grid),
         MenuItem::separator(),
         MenuItem::submenu(sort_menu),
         MenuItem::submenu(columns_menu),
