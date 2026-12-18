@@ -62,3 +62,36 @@ fn queued_missing_of_an_empty_queue_or_list_is_empty() {
     assert!(queued_missing(&[missing_track(1)], &[]).is_empty());
     assert!(queued_missing(&[], &[1]).is_empty());
 }
+
+#[test]
+fn each_row_shows_a_listed_a_missing_or_a_removed_track() {
+    let catalog = Catalog::new(vec![track(1, 1, Some(7))]);
+    let list = QueueList {
+        track_ids: vec![1, 2, 3],
+        catalog: Some(Rc::new(catalog)),
+        missing: queued_missing(&[missing_track(2)], &[1, 2, 3]),
+        ..QueueList::default()
+    };
+    let rows: Vec<_> = (0..list.len())
+        .map(|row| {
+            let q = list.get(row).unwrap();
+            (
+                q.art_id(),
+                q.duration().is_some(),
+                q.artist().is_some(),
+                q.is_missing(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some(7), true, true, false),
+            (None, false, true, true),
+            (None, false, false, false),
+        ]
+    );
+    assert_eq!(list.get(1).unwrap().title(), "Track 2");
+    assert_eq!(list.get(2).unwrap().title(), "(missing)");
+    assert!(list.get(3).is_none());
+}

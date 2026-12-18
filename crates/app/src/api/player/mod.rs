@@ -859,7 +859,7 @@ impl Player {
         let path = self.cover_id.and_then(|id| covers::covers().path(id));
         let url = path
             .as_deref()
-            .and_then(covers::file_url)
+            .and_then(crate::qt::file_url)
             .map(|url| url.to_qstring().to_string())
             .unwrap_or_default();
         set!(self.cover, cover_changed, url);

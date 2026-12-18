@@ -4,14 +4,11 @@
 //! view after a fast scroll appear before ones scrolled past.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use cxx_qt_lib::{QString, QUrl, QVariant};
-use qtbridge::{QAbstractItemModel, QObjectHolder, QThreadHandle};
-
-use crate::models::list_model;
 use crate::services::library::connections;
+use crate::services::ui_thread::UiThread;
 
 /// Longest side, in pixels: album covers are 160 logical pixels, and this
 /// keeps them sharp on 2x displays. The now-playing cover can be larger, so
@@ -152,37 +149,12 @@ pub fn rows_by_cover(covers: impl IntoIterator<Item = Option<i64>>) -> CoverRows
     rows
 }
 
-pub fn on_ready<T: QObjectHolder + 'static>(qt_thread: QThreadHandle<T>, ready: fn(&mut T, i64)) {
-    covers().subscribe(move |art_id| qt_thread.invoke_mut(move |object| ready(object, art_id)));
-}
-
-pub fn update_rows_on_ready<T>(qt_thread: QThreadHandle<T>, rows: fn(&T) -> &CoverRows)
-where
-    T: QAbstractItemModel + 'static,
-{
-    covers().subscribe(move |art_id| {
-        qt_thread.invoke_mut(move |model| {
-            if let Some(changed) = rows(model).get(&art_id).cloned() {
-                list_model::rows_changed(model, &changed);
-            }
-        });
-    });
-}
-
-/// A model's cover role: the thumbnail's URL, or empty until it is ready.
-pub fn url(art_id: Option<i64>) -> QVariant {
-    art_id
-        .and_then(|id| covers().path(id))
-        .and_then(|path| file_url(&path))
-        .map_or_else(QVariant::default, |url| QVariant::from(&url))
-}
-
-/// `None` for a path that isn't valid UTF-8 (only possible in an unusual
-/// cache directory): the cover is then shown as missing.
-pub fn file_url(path: &Path) -> Option<QUrl> {
-    // Not a plain `file` scheme and path: a Windows path needs the leading
-    // `/` and forward slashes that `fromLocalFile` adds.
-    Some(QUrl::from_local_file(&QString::from(path.to_str()?)))
+/// Calls `ready` with the object behind `ui` and each finished cover id.
+pub fn on_ready<T: 'static>(
+    ui: impl UiThread<T>,
+    ready: impl Fn(&mut T, i64) + Copy + Send + Sync + 'static,
+) {
+    covers().subscribe(move |art_id| ui.invoke(move |object| ready(object, art_id)));
 }
 
 /// The app's cover cache, reading the library at the configured path.

@@ -2,7 +2,9 @@
 //! built on qtbridge's item model base.
 
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
-use qtbridge::{QAbstractItemModel, QAbstractItemModelBase};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QThreadHandle};
+
+use crate::services::covers::{self, CoverRows};
 
 /// `QAbstractItemModel::index` for a list of `len` rows.
 pub fn index<M: QAbstractItemModel>(
@@ -87,6 +89,26 @@ pub fn row_count(len: usize, parent: &QModelIndex) -> i32 {
 
 pub fn text(text: &str) -> QVariant {
     QVariant::from(&QString::from(text))
+}
+
+/// A model's cover role: the thumbnail's URL, or empty until it is ready.
+pub fn cover(art_id: Option<i64>) -> QVariant {
+    art_id
+        .and_then(|id| covers::covers().path(id))
+        .and_then(|path| crate::qt::file_url(&path))
+        .map_or_else(QVariant::default, |url| QVariant::from(&url))
+}
+
+/// Updates the rows `rows` lists for each cover as it is made.
+pub fn update_covers_on_ready<M>(qt_thread: QThreadHandle<M>, rows: fn(&M) -> &CoverRows)
+where
+    M: QAbstractItemModel + 'static,
+{
+    covers::on_ready(qt_thread, move |model, art_id| {
+        if let Some(changed) = rows(model).get(&art_id).cloned() {
+            rows_changed(model, &changed);
+        }
+    });
 }
 
 #[cfg(test)]

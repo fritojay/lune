@@ -1,16 +1,16 @@
-//! Calls an object on the Qt thread at an interval, from Rust rather than a
-//! QML Timer, so what it keeps going doesn't depend on the QML.
+//! Calls a UI object at an interval, from Rust rather than a UI timer, so
+//! what it keeps going doesn't depend on the UI.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use qtbridge::{QObjectHolder, QThreadHandle};
+use crate::services::ui_thread::UiThread;
 
-/// Calls `tick` on `qt_thread`'s object every `interval()`. Once the object
-/// is gone, the ticks are dropped, and the thread ends with the app.
-pub fn every<T: QObjectHolder + 'static>(
-    qt_thread: QThreadHandle<T>,
+/// Calls `tick` on `ui`'s object every `interval()`. Once the object is
+/// gone, the ticks are dropped, and the thread ends with the app.
+pub fn every<T: 'static>(
+    ui: impl UiThread<T>,
     interval: impl Fn() -> Duration + Send + 'static,
     tick: fn(&mut T),
 ) -> std::io::Result<()> {
@@ -18,7 +18,7 @@ pub fn every<T: QObjectHolder + 'static>(
         .name("lune-ticker".into())
         .spawn(move || {
             run(interval, |run_tick| {
-                qt_thread.invoke_mut(move |object| {
+                ui.invoke(move |object| {
                     run_tick();
                     tick(object);
                 });

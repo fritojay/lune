@@ -86,7 +86,7 @@ pub const ROLES: &[Role] = &[
         text(&total_duration(&a.tracks(a.range.clone())))
     }),
     ("cover", |a| {
-        covers::url(shown_cover(a.view, a.first).filter(|_| a.is_header()))
+        list_model::cover(shown_cover(a.view, a.first).filter(|_| a.is_header()))
     }),
     ("albumId", |a| QVariant::from(&a.first.album_id)),
     ("firstIndex", |a| {
@@ -176,7 +176,7 @@ impl AlbumListModel {
     /// Follows the view, the playing track, and the columns from now on.
     #[qslot]
     fn watch(&mut self) {
-        covers::update_rows_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
+        list_model::update_covers_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
         session::on_change(self.get_thread_handle(), Change::View, |model| {
             model.refresh(true)
         });

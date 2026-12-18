@@ -143,7 +143,7 @@ impl AlbumGridModel {
     /// Follows the view and the playing track from now on.
     #[qslot]
     fn watch(&mut self) {
-        covers::update_rows_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
+        list_model::update_covers_on_ready(self.get_thread_handle(), |model| &model.cover_rows);
         session::on_change(self.get_thread_handle(), Change::View, |model| {
             model.refresh(true)
         });

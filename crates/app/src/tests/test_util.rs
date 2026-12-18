@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use std::collections::BTreeSet;
 
 use lune_core::{ListTrack, SortColumn};
 use proptest::prelude::*;
 use proptest::sample::select;
+
+use crate::services::ui_thread::UiThread;
 
 /// Each test gets a name no earlier one had: Windows can't create a
 /// directory where a dropped one is still pending deletion.
@@ -137,6 +140,41 @@ pub fn list_track(id: i64, album_id: i64, art_id: Option<i64>) -> ListTrack {
         art_id,
         codec: "flac".to_owned(),
         ..Default::default()
+    }
+}
+
+type QueuedCall<T> = Box<dyn FnOnce(&mut T) + Send>;
+
+/// A UI thread for tests: calls wait until [`QueuedCalls::run`] runs them.
+pub struct QueuedCalls<T>(Arc<Mutex<Vec<QueuedCall<T>>>>);
+
+impl<T> Default for QueuedCalls<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> Clone for QueuedCalls<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> QueuedCalls<T> {
+    /// Runs the calls queued so far on `object`, and says how many ran.
+    pub fn run(&self, object: &mut T) -> usize {
+        let calls = std::mem::take(&mut *self.0.lock().unwrap());
+        let ran = calls.len();
+        for call in calls {
+            call(object);
+        }
+        ran
+    }
+}
+
+impl<T: 'static> UiThread<T> for QueuedCalls<T> {
+    fn invoke(&self, call: impl FnOnce(&mut T) + Send + 'static) {
+        self.0.lock().unwrap().push(Box::new(call));
     }
 }
 

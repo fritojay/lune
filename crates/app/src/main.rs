@@ -8,7 +8,9 @@ mod logging;
 mod models;
 mod platform;
 mod qml;
+mod qt;
 mod services;
+mod state;
 #[cfg(test)]
 #[path = "tests/test_util.rs"]
 mod test_util;

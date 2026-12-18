@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use lune_core::{Gains, Grouping, Library, Queue, SortColumn, TrackFilter, TrackRef};
 
-use crate::test_util::list_track;
+use crate::test_util::{QueuedCalls, list_track};
 
 const ALL: [Change; 15] = [
     Change::Catalog,
@@ -86,6 +86,17 @@ fn only_the_listeners_of_a_change_hear_it_in_the_order_they_subscribed() {
     queue_edited();
     queue_edited();
     assert_eq!(*order.borrow(), [0, 2, 0, 2]);
+}
+
+#[test]
+fn on_change_queues_its_call_for_the_ui_thread_rather_than_running_it_in_the_change() {
+    let ui = QueuedCalls::default();
+    on_change(ui.clone(), Change::Folders, |heard: &mut u32| *heard += 1);
+    set_has_folders(true);
+    set_has_folders(false);
+    let mut heard = 0;
+    assert_eq!(ui.run(&mut heard), 2);
+    assert_eq!(heard, 2);
 }
 
 #[test]

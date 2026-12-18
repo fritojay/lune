@@ -1,4 +1,4 @@
-//! Plain Rust behind the QML-facing objects: the library thread, the state they share, and helpers. Nothing here is a QML type.
+//! Plain Rust behind the UI objects: the library thread, the state they share, and helpers. Nothing here depends on Qt.
 
 pub mod covers;
 pub mod format;
@@ -8,4 +8,5 @@ pub mod selection;
 pub mod session;
 pub mod sort_menu;
 pub mod ticker;
+pub mod ui_thread;
 pub mod uri;

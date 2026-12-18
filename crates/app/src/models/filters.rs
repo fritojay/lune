@@ -11,7 +11,7 @@ use lune_core::{
     BrowseState, Filter, FilterValue, Grouping, ListId, MenuChoice, Playlist, Source, TrackFilter,
     View, after_heading_click, menu_choice, sort_state,
 };
-use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QThreadHandle, QmlObject, qobject};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 use serde_json::Value;
 
 use crate::models::list_model::{self, Role, text};
@@ -21,6 +21,7 @@ use crate::services::library::connections;
 use crate::services::property::set;
 use crate::services::session::{self, Change};
 use crate::services::sort_menu::{SortMenu, headings, headings_json, menu_json, sort_menu};
+use crate::services::ui_thread::UiThread;
 
 const ROLES: &[Role<Filter>] = &[
     ("label", |f| text(&format::filter_label(f))),
@@ -512,7 +513,7 @@ impl QAbstractItemModel for Filters {
 
 /// Runs searches on their own thread and DB connection. `None` when the
 /// thread couldn't start; search is then unavailable.
-fn start_search(qt_thread: QThreadHandle<Filters>) -> Option<Sender<(u64, String)>> {
+fn start_search(ui: impl UiThread<Filters>) -> Option<Sender<(u64, String)>> {
     let (tx, rx) = mpsc::channel::<(u64, String)>();
     let spawned = std::thread::Builder::new()
         .name("lune-search".into())
@@ -533,7 +534,7 @@ fn start_search(qt_thread: QThreadHandle<Filters>) -> Option<Sender<(u64, String
                         continue;
                     }
                 };
-                qt_thread.invoke_mut(move |model| model.apply_search(generation, matches));
+                ui.invoke(move |model| model.apply_search(generation, matches));
             }
         });
     match spawned {

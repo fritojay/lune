@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Sender};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use lune_core::TrackProperties as CoreProperties;
 use lune_core::{TagEntry, file_type};
-use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QThreadHandle, QmlObject, qobject};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
 use crate::platform::clipboard;
@@ -17,6 +17,7 @@ use crate::services::format;
 use crate::services::library::connections;
 use crate::services::property::set;
 use crate::services::session;
+use crate::services::ui_thread::UiThread;
 
 #[derive(Debug, PartialEq)]
 pub struct Row {
@@ -280,7 +281,7 @@ impl QAbstractItemModel for TrackProperties {
 }
 
 /// Reads properties on a thread with its own read-only connection.
-fn start_reads(qt_thread: QThreadHandle<TrackProperties>) -> std::io::Result<Sender<(u64, i64)>> {
+fn start_reads(ui: impl UiThread<TrackProperties>) -> std::io::Result<Sender<(u64, i64)>> {
     let (tx, rx) = mpsc::channel::<(u64, i64)>();
     std::thread::Builder::new()
         .name("lune-properties".into())
@@ -300,7 +301,7 @@ fn start_reads(qt_thread: QThreadHandle<TrackProperties>) -> std::io::Result<Sen
                         library.track_properties(track_id)
                     }))
                 });
-                qt_thread.invoke_mut(move |model| match read {
+                ui.invoke(move |model| match read {
                     Some(Ok(read)) => model.apply(generation, read),
                     Some(Err(_)) => {
                         session::report_error("Reading the track's properties failed unexpectedly");

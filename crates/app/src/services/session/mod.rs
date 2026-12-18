@@ -1,4 +1,4 @@
-//! State shared by the QML-facing objects. QML creates those objects without
+//! State shared by the UI objects. QML creates those objects without
 //! constructor arguments, so what they share lives here: the catalog and
 //! current view (UI thread only), and the queue (shared with the output
 //! buffer handler thread through [`EngineQueue`]). Objects that show it
@@ -24,7 +24,6 @@ use std::time::SystemTime;
 use lune_core::{
     BrowseState, Catalog, LeftOut, ListId, MissingTrack, Playlist, SortColumn, View, WindowState,
 };
-use qtbridge::{QObjectHolder, QThreadHandle};
 
 pub use self::errors::{report_error, subscribe_errors};
 pub use self::playlists::{
@@ -33,6 +32,7 @@ pub use self::playlists::{
 };
 pub use self::queue::{EngineQueue, entry, lock_queue, queue_edited, set_gain_source};
 pub use self::saves::{Save, Saver, finish_saving, save, set_writes};
+use crate::services::ui_thread::UiThread;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -238,14 +238,10 @@ pub fn subscribe(change: Change, listener: impl Fn() + 'static) {
     UI.with_borrow_mut(|ui| ui.listeners.push((change, Rc::new(listener))));
 }
 
-/// Calls `changed` on `qt_thread`'s object with each `change`. It is
-/// queued, so it never runs inside another object's update.
-pub fn on_change<T: QObjectHolder + 'static>(
-    qt_thread: QThreadHandle<T>,
-    change: Change,
-    changed: fn(&mut T),
-) {
-    subscribe(change, move || qt_thread.invoke_mut(changed));
+/// Calls `changed` on `ui`'s object with each `change`. It is queued, so it
+/// never runs inside another object's update.
+pub fn on_change<T: 'static>(ui: impl UiThread<T>, change: Change, changed: fn(&mut T)) {
+    subscribe(change, move || ui.invoke(changed));
 }
 
 fn notify(change: Change) {
