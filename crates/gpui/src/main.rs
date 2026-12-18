@@ -23,6 +23,7 @@ mod reorder;
 mod scroll_bar;
 mod search_field;
 mod shortcuts;
+mod single_instance;
 mod slider;
 mod theme;
 mod tooltip;
@@ -61,7 +62,14 @@ fn run(started: Instant) -> anyhow::Result<()> {
     let _lock = match lune_core::lock_library(&config.db_path) {
         Ok(lock) => lock,
         Err(lune_core::CoreError::LibraryInUse(_)) => {
-            tracing::warn!("another Lune has the library open; quitting");
+            if single_instance::bring_running_forward(
+                &config.instance_address,
+                &config.activation_token,
+            ) {
+                tracing::warn!("another Lune has the library open; brought its window forward");
+            } else {
+                tracing::warn!("another Lune has the library open but didn't answer; quitting");
+            }
             return Ok(());
         }
         Err(err) => bail!("couldn't lock the library: {err}"),
@@ -97,6 +105,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
             // it would wait forever (gpui-ce/gpui-ce#432). This runs just
             // after the callback returns.
             cx.spawn(async |cx| cx.update(open_main_window)).detach();
+            single_instance::listen(&lune_ui::config().instance_address, cx);
         });
     Ok(())
 }
