@@ -3,12 +3,12 @@
 
 use gpui::{Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 
-use lune_ui::services::session::{self, Change};
+use lune_ui::services::session::Change;
 use lune_ui::state::sources::{Sources, Tab};
 
 use crate::filter_pane::FilterPane;
 use crate::theme::Theme;
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::on_change;
 
 pub struct GroupingBar {
     sources: Sources,
@@ -18,7 +18,7 @@ pub struct GroupingBar {
 impl GroupingBar {
     /// Follows the source the main pane shows from now on.
     pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
-        session::on_change(GpuiThread::new(cx), Change::Browse, |bar: &mut Self| {
+        on_change(Change::Browse, cx, |bar: &mut Self, _| {
             bar.sources.browsed();
         })
         .detach();

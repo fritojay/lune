@@ -11,7 +11,7 @@ use gpui::{
 
 use lune_ui::services::covers;
 use lune_ui::services::selection::TrackSource;
-use lune_ui::services::session::{self, Change};
+use lune_ui::services::session::Change;
 use lune_ui::state::properties::Selected;
 use lune_ui::state::queue::QueueList;
 use lune_ui::state::track_selection::{Rows, TrackSelection};
@@ -26,7 +26,7 @@ use crate::theme::Theme;
 use crate::tooltip;
 use crate::track_list::empty_hint;
 use crate::track_menu::{self, on_player};
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::{GpuiThread, on_change};
 
 const ROW_HEIGHT: f32 = 38.;
 const THUMBNAIL: f32 = 32.;
@@ -53,7 +53,7 @@ impl QueuePane {
     ) -> Self {
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
         for change in [Change::Catalog, Change::Missing, Change::Queue] {
-            session::on_change(GpuiThread::new(cx), change, |pane: &mut Self| {
+            on_change(change, cx, |pane: &mut Self, _| {
                 pane.list = QueueList::current();
                 // Rows move on every change.
                 pane.selection.edit(Rows::clear);

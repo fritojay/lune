@@ -12,7 +12,7 @@ use gpui::{
 
 use lune_core::{FilterValue, ListId, SortColumn};
 use lune_ui::services::format;
-use lune_ui::services::session::{self, Change};
+use lune_ui::services::session::Change;
 use lune_ui::state::filters::{Browsed, Browser};
 use lune_ui::state::playlists::Playlists;
 use lune_ui::state::sources::Tab;
@@ -21,7 +21,7 @@ use crate::menu::ContextMenu;
 use crate::playlists;
 use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::{GpuiThread, on_change};
 
 /// Every row the same, as `uniform_list` needs.
 const ROW_HEIGHT: f32 = 28.;
@@ -63,30 +63,30 @@ impl FilterPane {
         pane.playlists.set(Playlists::current());
         pane.browser
             .start_search(GpuiThread::new(cx), Self::apply_search);
-        session::on_change(GpuiThread::new(cx), Change::Catalog, |pane: &mut Self| {
+        on_change(Change::Catalog, cx, |pane: &mut Self, _| {
             let first = pane.browser.loading();
             pane.rebuild(first);
             pane.browser.loaded();
         })
         .detach();
-        session::on_change(GpuiThread::new(cx), Change::Played, |pane: &mut Self| {
+        on_change(Change::Played, cx, |pane: &mut Self, _| {
             if pane.browser.played() {
                 pane.rebuild(false);
             }
         })
         .detach();
-        session::on_change(GpuiThread::new(cx), Change::Browse, |pane: &mut Self| {
+        on_change(Change::Browse, cx, |pane: &mut Self, _| {
             pane.playlists.show_current();
         })
         .detach();
-        session::on_change(GpuiThread::new(cx), Change::Playlists, |pane: &mut Self| {
+        on_change(Change::Playlists, cx, |pane: &mut Self, _| {
             pane.playlists.set(Playlists::current());
             if pane.browser.playlists_changed() {
                 pane.rebuild(false);
             }
         })
         .detach();
-        session::on_change(GpuiThread::new(cx), Change::Folders, |pane: &mut Self| {
+        on_change(Change::Folders, cx, |pane: &mut Self, _| {
             pane.browser.show_empty_pane();
         })
         .detach();

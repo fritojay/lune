@@ -39,7 +39,7 @@ use crate::shortcuts::{
 };
 use crate::theme::{TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::on_change;
 
 gpui::actions!(lune, [FocusSearch]);
 
@@ -101,7 +101,11 @@ impl MainWindow {
         let library = cx.new(LibraryState::new);
         let preferences = cx.new(PreferencesState::new);
         cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |window, _, cx| {
+            window.update_menus(cx);
+            cx.notify();
+        })
+        .detach();
         let player = cx.new(PlayerBar::new);
         let filters = cx.new(FilterPane::new);
         let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
@@ -114,8 +118,9 @@ impl MainWindow {
             .detach();
         cx.observe(&tracks, |window, _, cx| window.update_menus(cx))
             .detach();
-        // Import Playlist waits for them; the menus are checked as it redraws.
-        session::on_change(GpuiThread::new(cx), Change::Playlists, |_: &mut Self| {}).detach();
+        for change in [Change::Playlists, Change::Columns] {
+            on_change(change, cx, |window: &mut Self, cx| window.update_menus(cx)).detach();
+        }
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
             window.queue_shown = *shown;
             cx.notify();
@@ -430,7 +435,6 @@ impl Focusable for MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_menus(cx);
         let theme = Theme::of(window);
         let left = div()
             .w(px(self.filter_width))

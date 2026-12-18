@@ -3,6 +3,7 @@ use gpui::{
     point, px, size,
 };
 use lune_core::TrackRef;
+use lune_ui::services::session;
 
 use super::*;
 use crate::filter_pane::FilterPane;

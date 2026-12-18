@@ -36,7 +36,7 @@ use crate::scroll_bar::scroll_bar;
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::tooltip;
 use crate::track_menu;
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::{GpuiThread, on_change};
 
 mod grid;
 
@@ -102,36 +102,28 @@ impl TrackList {
         let rows = ListState::new(albums.len(), ListAlignment::Top, px(400.));
         // A finished cover only needs a redraw, which every call makes.
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
-        session::on_change(GpuiThread::new(cx), Change::View, |list: &mut Self| {
+        on_change(Change::View, cx, |list: &mut Self, _| {
             list.refresh(true);
             if list.grid_shown {
                 list.reload_grid(true);
             }
         })
         .detach();
-        session::on_change(
-            GpuiThread::new(cx),
-            Change::ViewRefreshed,
-            |list: &mut Self| {
-                list.refresh(false);
-                if list.grid_shown {
-                    list.reload_grid(false);
-                }
-            },
-        )
+        on_change(Change::ViewRefreshed, cx, |list: &mut Self, _| {
+            list.refresh(false);
+            if list.grid_shown {
+                list.reload_grid(false);
+            }
+        })
         .detach();
-        session::on_change(
-            GpuiThread::new(cx),
-            Change::NowPlaying,
-            |list: &mut Self| {
-                list.albums.now_playing();
-                list.open_album.now_playing();
-                let rows = list.grid.now_playing();
-                list.grid_rows_changed(&rows);
-            },
-        )
+        on_change(Change::NowPlaying, cx, |list: &mut Self, _| {
+            list.albums.now_playing();
+            list.open_album.now_playing();
+            let rows = list.grid.now_playing();
+            list.grid_rows_changed(&rows);
+        })
         .detach();
-        session::on_change(GpuiThread::new(cx), Change::Columns, |list: &mut Self| {
+        on_change(Change::Columns, cx, |list: &mut Self, _| {
             list.albums.columns_changed();
             list.open_album.columns_changed();
             list.rows.remeasure();

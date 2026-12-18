@@ -19,7 +19,7 @@ use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::library::LibraryState;
 use crate::scroll_bar::with_bar;
 use crate::theme::{Theme, scaled};
-use crate::ui_thread::GpuiThread;
+use crate::ui_thread::on_change;
 
 /// A dialog's bordered list, `empty` when it has no rows.
 fn list(
@@ -87,13 +87,9 @@ pub struct Unavailable {
 /// Shows the tracks whose files are gone, as the list changes.
 pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        let missing = session::on_change(
-            GpuiThread::new(cx),
-            Change::Missing,
-            |list: &mut Unavailable| {
-                list.rows = missing::rows();
-            },
-        );
+        let missing = on_change(Change::Missing, cx, |list: &mut Unavailable, _| {
+            list.rows = missing::rows();
+        });
         Unavailable {
             library,
             rows: missing::rows(),
@@ -254,8 +250,7 @@ pub struct LeftOut {
 /// Shows the files the scans didn't add, as the list changes.
 pub fn show_left_out(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        let left_out =
-            session::on_change(GpuiThread::new(cx), Change::LeftOut, |_: &mut LeftOut| {});
+        let left_out = on_change(Change::LeftOut, cx, |_: &mut LeftOut, _| {});
         LeftOut {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
