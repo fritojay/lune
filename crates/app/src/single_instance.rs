@@ -6,7 +6,6 @@
 //! can add their own. The app answers "ok".
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -147,7 +146,7 @@ fn name(address: &str) -> io::Result<Name<'static>> {
     #[cfg(not(windows))]
     {
         use interprocess::local_socket::GenericFilePath;
-        let mut path = PathBuf::from(address);
+        let mut path = std::path::PathBuf::from(address);
         if !path.is_absolute() {
             path = std::env::temp_dir().join(path);
         }

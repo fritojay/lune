@@ -38,5 +38,10 @@ embed-resource = "3.0.12"
 gpui = { package = "gpui-ce", version = "=0.3.0", features = ["test-support"] }
 lune-test.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The track pane tests' text system, which gpui_platform makes only with the
+# Mac platform, and that only on the main thread.
+gpui_apple = { package = "gpui_ce_apple", version = "=0.3.0" }
+
 [lints]
 workspace = true

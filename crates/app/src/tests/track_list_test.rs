@@ -23,11 +23,19 @@ const SCROLL_FRAMES: usize = 300;
 const JUMPS: usize = 100;
 
 fn app() -> TestAppContext {
-    TestAppContext::build_with_text_system(
-        TestDispatcher::new(0),
-        None,
-        gpui_platform::current_platform(true).text_system(),
-    )
+    TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system())
+}
+
+// The Mac platform may only be made on the main thread, which tests don't
+// run on; its text system needs no platform.
+#[cfg(target_os = "macos")]
+fn text_system() -> std::sync::Arc<dyn gpui::PlatformTextSystem> {
+    std::sync::Arc::new(gpui_apple::MacTextSystem::new())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn text_system() -> std::sync::Arc<dyn gpui::PlatformTextSystem> {
+    gpui_platform::current_platform(true).text_system()
 }
 
 /// The pane in a 1280 by 800 window.
