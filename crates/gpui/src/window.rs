@@ -6,9 +6,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString,
-    Window, WindowBounds, canvas, div, prelude::*, px,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Div, Entity, FocusHandle, Focusable,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render,
+    SharedString, Window, WindowBounds, canvas, div, prelude::*, px,
 };
 
 use lune_core::WindowState;
@@ -311,6 +311,69 @@ impl MainWindow {
         }
     }
 
+    /// What the menus and shortcuts do. Not while a dialog shows: it is
+    /// modal, and they would act behind it.
+    fn on_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        if !dialog::shown(cx).is_empty() {
+            return root;
+        }
+        root.on_action(cx.listener(|this, sort: &SetSort, _, cx| {
+            this.filters.update(cx, |filters, cx| {
+                filters.set_sort(sort.column, sort.descending, cx)
+            });
+        }))
+        .on_action(cx.listener(|this, column: &ShowColumn, _, cx| {
+            if window_layout::set_column_shown(column.column, column.shown) {
+                this.tracks.update(cx, |_, cx| cx.notify());
+                this.update_menus(cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &AlbumsAsList, _, cx| {
+            this.tracks
+                .update(cx, |list, cx| list.set_album_grid(false, cx));
+        }))
+        .on_action(cx.listener(|this, _: &AlbumsAsGrid, _, cx| {
+            this.tracks
+                .update(cx, |list, cx| list.set_album_grid(true, cx));
+        }))
+        .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+            this.on_player(cx, |player| player.toggle_pause());
+        }))
+        .on_action(cx.listener(|this, _: &SeekBack, _, cx| {
+            this.on_player(cx, |player| player.seek_by(-5.));
+        }))
+        .on_action(cx.listener(|this, _: &SeekForward, _, cx| {
+            this.on_player(cx, |player| player.seek_by(5.));
+        }))
+        .on_action(cx.listener(|this, _: &PreviousTrack, _, cx| {
+            this.on_player(cx, |player| player.previous());
+        }))
+        .on_action(cx.listener(|this, _: &NextTrack, _, cx| {
+            this.on_player(cx, |player| player.next());
+        }))
+        .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
+        .on_action(cx.listener(|this, _: &ShowUnavailable, window, cx| {
+            error_lists::show_unavailable(this.library.clone(), window, cx);
+        }))
+        .on_action(|_: &ShowLeftOut, window, cx| error_lists::show_left_out(window, cx))
+        .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
+        .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
+        .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
+            let view = this.tracks.read(cx).selected(cx);
+            let queue = this.queue_shown.then(|| this.queue.read(cx).selected(cx));
+            properties::show_selected(std::iter::once(view).chain(queue), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
+            preferences::open(this.preferences.clone(), this.library.clone(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
+            playlists::import(this.filters.clone(), window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+            this.search.focus_handle(cx).focus(window, cx);
+        }))
+    }
+
     /// An error, as `ErrorBanner.qml`; Dismiss calls `dismiss`.
     fn error_banner(
         id: &'static str,
@@ -392,67 +455,13 @@ impl Render for MainWindow {
             .flex_col()
             .child(div().flex_1().min_h_0().child(self.tracks.clone()))
             .child(self.player.clone());
-        div()
+        let root = div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, sort: &SetSort, _, cx| {
-                this.filters.update(cx, |filters, cx| {
-                    filters.set_sort(sort.column, sort.descending, cx)
-                });
-            }))
-            .on_action(cx.listener(|this, column: &ShowColumn, _, cx| {
-                if window_layout::set_column_shown(column.column, column.shown) {
-                    this.tracks.update(cx, |_, cx| cx.notify());
-                    this.update_menus(cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &AlbumsAsList, _, cx| {
-                this.tracks
-                    .update(cx, |list, cx| list.set_album_grid(false, cx));
-            }))
-            .on_action(cx.listener(|this, _: &AlbumsAsGrid, _, cx| {
-                this.tracks
-                    .update(cx, |list, cx| list.set_album_grid(true, cx));
-            }))
-            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
-                this.on_player(cx, |player| player.toggle_pause());
-            }))
-            .on_action(cx.listener(|this, _: &SeekBack, _, cx| {
-                this.on_player(cx, |player| player.seek_by(-5.));
-            }))
-            .on_action(cx.listener(|this, _: &SeekForward, _, cx| {
-                this.on_player(cx, |player| player.seek_by(5.));
-            }))
-            .on_action(cx.listener(|this, _: &PreviousTrack, _, cx| {
-                this.on_player(cx, |player| player.previous());
-            }))
-            .on_action(cx.listener(|this, _: &NextTrack, _, cx| {
-                this.on_player(cx, |player| player.next());
-            }))
-            .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
-            .on_action(cx.listener(|this, _: &ShowUnavailable, window, cx| {
-                error_lists::show_unavailable(this.library.clone(), window, cx);
-            }))
-            .on_action(|_: &ShowLeftOut, window, cx| error_lists::show_left_out(window, cx))
-            .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
-            .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
-            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
-                let view = this.tracks.read(cx).selected(cx);
-                let queue = this.queue_shown.then(|| this.queue.read(cx).selected(cx));
-                properties::show_selected(std::iter::once(view).chain(queue), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
-                preferences::open(this.preferences.clone(), this.library.clone(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
-                playlists::import(this.filters.clone(), window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.search.focus_handle(cx).focus(window, cx);
-            }))
+            .track_focus(&self.focus);
+        self.on_actions(root, cx)
             .bg(theme.window)
             .text_color(theme.text)
             .text_size(px(TEXT_SIZE))
