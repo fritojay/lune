@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Gains, Result, TrackRef, normalize};
 
-/// Shown and parsed as its number, which is how QML names a playlist.
+/// Shown and parsed as its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ListId(i64);

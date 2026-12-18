@@ -1,4 +1,4 @@
-//! This crate must stay free of Qt types and platform-specific (`std::os::*`) APIs.
+//! This crate must stay free of UI toolkit types and platform-specific (`std::os::*`) APIs.
 
 mod decode;
 mod error;

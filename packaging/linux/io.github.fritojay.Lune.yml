@@ -1,8 +1,9 @@
 id: io.github.fritojay.Lune
-# KDE 6.11 ships Qt 6.11.x on freedesktop 25.08.
-runtime: org.kde.Platform
-runtime-version: '6.11'
-sdk: org.kde.Sdk
+# gpui needs only what the base runtime has: Mesa (Vulkan), Wayland and X11,
+# fontconfig, and the portals.
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: lune
@@ -35,8 +36,7 @@ modules:
       # This is the SDK extension's rustc, not rust-toolchain.toml's (rustup
       # isn't in the SDK); log it so a release records what built it.
       - rustc --version && cargo --version
-      # cxx-qt finds Qt through QMAKE; the SDK's Qt 6 qmake may be either name.
-      - QMAKE="$(command -v qmake6 || command -v qmake)" cargo build --offline --locked --release -p lune-app --bin lune
+      - cargo build --offline --locked --release -p lune-app --bin lune
       - install -Dm755 target/release/lune /app/bin/lune
       - install -Dm644 packaging/linux/io.github.fritojay.Lune.desktop -t /app/share/applications
       - install -Dm644 packaging/linux/io.github.fritojay.Lune.metainfo.xml -t /app/share/metainfo

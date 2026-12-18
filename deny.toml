@@ -15,6 +15,9 @@ ignore = [
     # paste is unmaintained (no fixed version). It's a compile-time proc-macro
     # pulled in by lofty, so nothing of it ships. Remove when lofty drops it.
     { id = "RUSTSEC-2024-0436", reason = "compile-time only, via lofty; no alternative upstream" },
+    # chrono is unmaintained (no fixed version). gpui-ce depends on it, so it
+    # ships whatever lune-app uses for its dates. Remove when gpui-ce drops it.
+    { id = "RUSTSEC-2026-0543", reason = "via gpui-ce, which has no alternative" },
 ]
 
 [licenses]
@@ -22,22 +25,16 @@ ignore = [
 allow = [
     "MIT",
     "Apache-2.0",
-    "MPL-2.0",     # symphonia (file-level copyleft; we don't modify it)
-    "Unicode-3.0", # unicode-ident
-    "Zlib",        # foldhash (via cxx and hashbrown)
-    "ISC",         # inotify (via notify), equivalent to MIT
-    "CC0-1.0",     # notify (public-domain dedication)
+    "MPL-2.0",      # symphonia (file-level copyleft; we don't modify it)
+    "Unicode-3.0",  # unicode-ident
+    "Zlib",         # foldhash (via hashbrown), slotmap and zlib-rs (via gpui)
+    "ISC",          # inotify (via notify), equivalent to MIT
+    "CC0-1.0",      # notify (public-domain dedication)
+    "BSD-2-Clause", # rav1e, arrayref, v_frame, av1-grain (via gpui's image)
+    "BSD-3-Clause", # tiny-skia (via gpui's resvg), exr, subtle, encoding_rs
+    "0BSD",         # interprocess, recvmsg, doctest-file
 ]
 confidence-threshold = 0.9
-# Qt Bridge offers only LGPL-3.0 or Qt's commercial license.
-exceptions = [
-    { crate = "qtbridge", allow = ["LGPL-3.0-only"] },
-    { crate = "qtbridge-build-utils", allow = ["LGPL-3.0-only"] },
-    { crate = "qtbridge-gen", allow = ["LGPL-3.0-only"] },
-    { crate = "qtbridge-interfaces", allow = ["LGPL-3.0-only"] },
-    { crate = "qtbridge-runtime", allow = ["LGPL-3.0-only"] },
-    { crate = "qtbridge-type-lib", allow = ["LGPL-3.0-only"] },
-]
 
 [bans]
 multiple-versions = "allow"

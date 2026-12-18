@@ -69,21 +69,6 @@ fn sort(column: SortColumn, descending: bool) -> Option<Sort> {
     Some(Sort { column, descending })
 }
 
-#[test]
-fn each_heading_maps_to_its_column() {
-    assert_eq!(
-        sort_of("track_number", false),
-        sort(SortColumn::TrackNumber, false)
-    );
-    assert_eq!(sort_of("bit_rate", true), sort(SortColumn::BitRate, true));
-}
-
-#[test]
-fn album_order_and_unknown_columns_have_no_sort() {
-    assert_eq!(sort_of("", false), None);
-    assert_eq!(sort_of("bitrate", true), None);
-}
-
 fn every_sort() -> impl Iterator<Item = Option<Sort>> {
     SortColumn::ALL
         .into_iter()
@@ -91,73 +76,41 @@ fn every_sort() -> impl Iterator<Item = Option<Sort>> {
         .chain([None])
 }
 
-/// Every column name QML can send: real ones, album order, and junk.
-fn every_name() -> impl Iterator<Item = &'static str> {
-    SortColumn::ALL
-        .into_iter()
-        .map(SortColumn::name)
-        .chain(["", "nope", "-1"])
-}
-
-#[test]
-fn a_heading_click_on_a_known_column_follows_the_click_cycle() {
-    let title = after_heading_click(None, "title").unwrap();
-    assert_eq!(title, sort(SortColumn::Title, false));
-    let title = after_heading_click(title, "title").unwrap();
-    assert_eq!(title, sort(SortColumn::Title, true));
-    assert_eq!(after_heading_click(title, "title"), Some(None));
-    assert_eq!(
-        after_heading_click(title, "artist"),
-        Some(sort(SortColumn::Artist, false))
-    );
-
-    for current in every_sort() {
-        for name in every_name() {
-            let expected = SortColumn::from_name(name).map(|c| Sort::after_click(current, c));
-            assert_eq!(
-                after_heading_click(current, name),
-                expected,
-                "{current:?} {name:?}"
-            );
-        }
-    }
+/// Album order (`None`) and every column.
+fn every_column() -> impl Iterator<Item = Option<SortColumn>> {
+    std::iter::once(None).chain(SortColumn::ALL.map(Some))
 }
 
 #[test]
 fn the_menu_reaches_what_was_picked_and_reports_only_changes() {
     let album = |descending| Some(MenuChoice::AlbumDescending(descending));
     let column = |sort| Some(MenuChoice::Sort(sort));
-    assert_eq!(menu_choice(None, false, true, "", true), album(true));
-    assert_eq!(menu_choice(None, false, true, "", false), None);
-    assert_eq!(menu_choice(None, false, false, "", true), None);
+    assert_eq!(menu_choice(None, false, true, None, true), album(true));
+    assert_eq!(menu_choice(None, false, true, None, false), None);
+    assert_eq!(menu_choice(None, false, false, None, true), None);
     let title = sort(SortColumn::Title, true);
-    assert_eq!(menu_choice(title, false, true, "", true), column(None));
+    assert_eq!(menu_choice(title, false, true, None, true), column(None));
     assert_eq!(
-        menu_choice(None, true, false, "artist", true),
+        menu_choice(None, true, false, Some(SortColumn::Artist), true),
         column(sort(SortColumn::Artist, true))
     );
-    assert_eq!(menu_choice(None, true, true, "nope", true), None);
 
     for current in every_sort() {
         for album_descending in [false, true] {
             for directional in [false, true] {
-                for name in every_name() {
+                for picked_column in every_column() {
                     for descending in [false, true] {
                         let case = format!(
-                            "{current:?} {album_descending} {directional} {name:?} {descending}"
+                            "{current:?} {album_descending} {directional} {picked_column:?} {descending}"
                         );
-                        let choice =
-                            menu_choice(current, album_descending, directional, name, descending);
-                        let picked = match name {
-                            "" => None,
-                            name => match SortColumn::from_name(name) {
-                                Some(column) => Some(Sort { column, descending }),
-                                None => {
-                                    assert_eq!(choice, None, "{case}");
-                                    continue;
-                                }
-                            },
-                        };
+                        let choice = menu_choice(
+                            current,
+                            album_descending,
+                            directional,
+                            picked_column,
+                            descending,
+                        );
+                        let picked = picked_column.map(|column| Sort { column, descending });
                         let picked_direction =
                             if picked.is_none() && current.is_none() && directional {
                                 descending
@@ -189,7 +142,7 @@ fn the_saved_sort_or_album_direction_maps_back_to_itself() {
             let (column, descending) = sort_state(saved, album_descending);
             assert_eq!(sort_of(column, descending), saved);
             if saved.is_none() {
-                assert_eq!((column, descending), ("", album_descending));
+                assert_eq!((column, descending), (None, album_descending));
             }
         }
     }

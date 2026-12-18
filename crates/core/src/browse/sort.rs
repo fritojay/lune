@@ -28,7 +28,7 @@ impl SortColumn {
         Self::BitRate,
     ];
 
-    /// The name it's saved under, which QML also uses for the column.
+    /// The name it's saved under.
     pub fn name(self) -> &'static str {
         static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| serde_names(&SortColumn::ALL));
         NAMES.get(self as usize).map_or("", String::as_str)
@@ -64,35 +64,27 @@ impl Sort {
     }
 }
 
-/// The sort that sort menu column `column` and `descending` describe. ""
-/// is album order.
-fn sort_of(column: &str, descending: bool) -> Option<Sort> {
-    let column = SortColumn::from_name(column)?;
-    Some(Sort { column, descending })
+/// The sort that sort menu column `column` and `descending` describe:
+/// `None` is album order.
+fn sort_of(column: Option<SortColumn>, descending: bool) -> Option<Sort> {
+    column.map(|column| Sort { column, descending })
 }
 
-/// The sort menu's column and direction for `sort`, or for album order in
-/// direction `album_descending`.
-pub fn sort_state(sort: Option<Sort>, album_descending: bool) -> (&'static str, bool) {
-    sort.map_or(("", album_descending), |sort| {
-        (sort.column.name(), sort.descending)
+/// The sort menu's column and direction for `sort`, or for album order
+/// (`None`) in direction `album_descending`.
+pub fn sort_state(sort: Option<Sort>, album_descending: bool) -> (Option<SortColumn>, bool) {
+    sort.map_or((None, album_descending), |sort| {
+        (Some(sort.column), sort.descending)
     })
 }
 
-/// The sort after a click on heading `clicked`, or `None` for a heading
-/// that doesn't exist.
-pub fn after_heading_click(current: Option<Sort>, clicked: &str) -> Option<Option<Sort>> {
-    Some(Sort::after_click(current, SortColumn::from_name(clicked)?))
-}
-
-/// The sort picked from the menu, or `None` for a column that doesn't exist
-/// or the sort already in effect.
-fn chosen(current: Option<Sort>, column: &str, descending: bool) -> Option<Option<Sort>> {
-    let sort = if column.is_empty() {
-        None
-    } else {
-        Some(sort_of(column, descending)?)
-    };
+/// The sort picked from the menu, or `None` for the sort already in effect.
+fn chosen(
+    current: Option<Sort>,
+    column: Option<SortColumn>,
+    descending: bool,
+) -> Option<Option<Sort>> {
+    let sort = sort_of(column, descending);
     (sort != current).then_some(sort)
 }
 
@@ -105,17 +97,17 @@ pub enum MenuChoice {
 }
 
 /// What picking `column` and `descending` from the sort menu changes, or
-/// `None` for a column that doesn't exist or what's already in effect. ""
-/// is album order: from a column sort it comes back in the direction it
-/// had, and in album order it sets that direction if it is `directional`.
+/// `None` for what's already in effect. `None` is album order: from a
+/// column sort it comes back in the direction it had, and in album order it
+/// sets that direction if it is `directional`.
 pub fn menu_choice(
     current: Option<Sort>,
     album_descending: bool,
     directional: bool,
-    column: &str,
+    column: Option<SortColumn>,
     descending: bool,
 ) -> Option<MenuChoice> {
-    if !column.is_empty() || current.is_some() {
+    if column.is_some() || current.is_some() {
         return chosen(current, column, descending).map(MenuChoice::Sort);
     }
     (directional && descending != album_descending)

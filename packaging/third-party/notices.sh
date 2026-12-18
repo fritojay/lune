@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates packaging/THIRD-PARTY-NOTICES.txt, which every package ships:
-# the licenses of the crates compiled into the app (cargo-about), the Qt and
-# Qt Bridge notices the LGPL-3.0 asks for (notices.hbs), and the GPL-3.0 text
-# the LGPL-3.0 builds on. Run it after any change to Cargo.lock.
+# the licenses of the crates compiled into the app (cargo-about, through
+# notices.hbs). Run it after any change to Cargo.lock.
 #
 #     notices.sh           rewrite THIRD-PARTY-NOTICES.txt
 #     notices.sh --check   fail if it is out of date with Cargo.lock
@@ -46,7 +45,6 @@ cargo about generate --frozen --fail \
     --manifest-path "$ROOT/crates/app/Cargo.toml" \
     --output-file "$WORK/notices.txt" \
     "$DIR/notices.hbs"
-cat "$DIR/GPL-3.0-only.txt" >> "$WORK/notices.txt"
 # Some crates' license files have CRLF endings, which Git turns into LF
 # (.gitattributes), so the output must be LF too or --check never passes.
 tr -d '\r' < "$WORK/notices.txt" > "$WORK/notices.lf"

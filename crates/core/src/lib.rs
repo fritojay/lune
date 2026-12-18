@@ -1,4 +1,4 @@
-//! This crate must stay free of Qt types and platform-specific (`std::os::*`) APIs.
+//! This crate must stay free of UI toolkit types and platform-specific (`std::os::*`) APIs.
 //! Music files are only ever opened read-only.
 
 mod art;
@@ -29,7 +29,7 @@ mod window_state;
 
 pub use browse::{
     Browsed, Catalog, Field, Filter, FilterValue, Grouping, MenuChoice, Sort, SortColumn, Source,
-    TrackFilter, View, after_heading_click, file_type, menu_choice, sort_state,
+    TrackFilter, View, file_type, menu_choice, sort_state,
 };
 pub use error::{CoreError, Result};
 pub use folders::{FolderScan, tracks_outside};

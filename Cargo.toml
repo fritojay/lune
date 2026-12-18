@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/cli", "crates/app"]
-default-members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/cli", "crates/app"]
+members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/test", "crates/ui", "crates/app"]
+default-members = ["crates/core", "crates/engine", "crates/pulse-cookie", "crates/test", "crates/ui", "crates/app"]
 
 [workspace.package]
 version = "2.0.0-rc.1"
 edition = "2024"
-# Highest MSRV among dependencies (lofty, rusqlite). Checked in CI (msrv job).
-rust-version = "1.89"
+# Highest MSRV among dependencies (gpui-ce). Checked in CI (msrv job).
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -15,6 +15,8 @@ publish = false
 lune-core = { path = "crates/core" }
 lune-engine = { path = "crates/engine" }
 lune-pulse-cookie = { path = "crates/pulse-cookie" }
+lune-test = { path = "crates/test" }
+lune-ui = { path = "crates/ui" }
 
 thiserror = "2.0.21"
 anyhow = "1.0.104"
@@ -23,13 +25,6 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 clap = { version = "4.6.7", features = ["derive"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
-# CXX-Qt: pinned exact versions (see CONTRIBUTING.md). Only crates/app may depend on these.
-cxx = "=1.0.205"
-cxx-qt = "=0.10.0"
-cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
-cxx-qt-build = "=0.10.0"
-qtbridge = { version = "=0.4.1", features = ["serde_json"] }
-serde_json = "1.0.157"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

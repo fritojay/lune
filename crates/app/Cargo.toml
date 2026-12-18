@@ -1,6 +1,6 @@
 [package]
 name = "lune-app"
-description = "Desktop UI: CXX-Qt bridge and QML. The only crate allowed to depend on Qt."
+description = "Desktop UI on gpui-ce, over lune-ui. The only crate allowed to depend on gpui."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,41 +13,35 @@ path = "src/main.rs"
 
 [dependencies]
 lune-core.workspace = true
-lune-engine.workspace = true
+lune-ui.workspace = true
 anyhow.workspace = true
-clap.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
-cxx.workspace = true
-cxx-qt.workspace = true
-cxx-qt-lib.workspace = true
-qtbridge.workspace = true
-serde_json.workspace = true
-# Media keys and Now Playing; the default libdbus backend on Linux.
-souvlaki = "0.9.3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6.0.0"
+futures = "0.3.34"
+# gpui-ce: pinned exact versions, as its 0.x releases change the API.
+gpui = { package = "gpui-ce", version = "=0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "=0.3.0", features = ["wayland", "x11"] }
+gpui_elements = { package = "gpui_ce_elements", version = "=0.3.0" }
+interprocess = "2.4.11"
 
-# Show in Folder: the OpenURI portal and the file manager.
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus = { version = "0.9.12", features = ["stdfd"] }
 lune-pulse-cookie.workspace = true
-
-# The hidden window Windows' media controls attach to, and the bench's memory reading.
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    "Win32_System_ProcessStatus",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_UI_WindowsAndMessaging",
-] }
+# The window icon, which gpui takes as pixels on Linux only.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [build-dependencies]
-cxx-qt-build.workspace = true
 # The Windows exe's icon (packaging/windows/lune.rc); a no-op elsewhere.
 embed-resource = "3.0.12"
 
 [dev-dependencies]
-proptest.workspace = true
+gpui = { package = "gpui-ce", version = "=0.3.0", features = ["test-support"] }
+lune-test.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The track pane tests' text system, which gpui_platform makes only with the
+# Mac platform, and that only on the main thread.
+gpui_apple = { package = "gpui_ce_apple", version = "=0.3.0" }
 
 [lints]
 workspace = true

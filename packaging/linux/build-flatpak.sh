@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/Lune-<version>.flatpak, a single-file bundle that installs
-# on any Linux with Flatpak (the KDE runtime comes from Flathub).
+# on any Linux with Flatpak (the Freedesktop runtime comes from Flathub).
 #
 # Needs flatpak and flatpak-builder (Fedora: sudo dnf install flatpak-builder).
 set -euo pipefail
