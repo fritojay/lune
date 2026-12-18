@@ -11,6 +11,7 @@ use lune_ui::services::session::{self, Change};
 use lune_ui::state::player::Player;
 use lune_ui::state::window_layout;
 
+use crate::about;
 use crate::dialog;
 use crate::error_lists;
 use crate::filter_pane::FilterPane;
@@ -18,8 +19,8 @@ use crate::grouping_bar::GroupingBar;
 use crate::library::LibraryState;
 use crate::menu_bar::{self, MenuBar};
 use crate::menus::{
-    self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn, ShowLeftOut, ShowLog,
-    ShowPreferences, ShowUnavailable,
+    self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowAbout, ShowColumn, ShowLeftOut,
+    ShowLog, ShowPreferences, ShowUnavailable,
 };
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
@@ -259,6 +260,7 @@ impl Render for MainWindow {
             }))
             .on_action(|_: &ShowLeftOut, window, cx| error_lists::show_left_out(window, cx))
             .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
+            .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
             .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
                 let view = this.tracks.read(cx).selected_track(cx);
                 let queue = if this.queue_shown {

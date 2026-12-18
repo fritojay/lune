@@ -1,6 +1,6 @@
 //! The menu bar's menus, as `main.qml`'s: native on macOS, drawn by
-//! `MenuBar` elsewhere. Items for dialogs the app doesn't have yet are left
-//! out until it does.
+//! `MenuBar` elsewhere. On macOS, About, Preferences, and Quit are in the
+//! app's menu, where Qt moves them.
 
 use std::collections::BTreeSet;
 
@@ -19,7 +19,8 @@ gpui::actions!(
         ShowPreferences,
         ShowUnavailable,
         ShowLeftOut,
-        ShowLog
+        ShowLog,
+        ShowAbout
     ]
 );
 
@@ -87,11 +88,18 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
     let import = MenuItem::action("Import Playlist…", ImportPlaylist).disabled(!playlists_loaded);
     let quit = MenuItem::action("Quit", Quit);
     let preferences = MenuItem::action("Preferences…", ShowPreferences);
+    let about = || MenuItem::action("About Lune…", ShowAbout);
     let file = if cfg!(target_os = "macos") {
         // macOS keeps Preferences and Quit in the app's menu, named after
         // the app.
         vec![
-            Menu::new("Lune").items([preferences, MenuItem::separator(), quit]),
+            Menu::new("Lune").items([
+                about(),
+                MenuItem::separator(),
+                preferences,
+                MenuItem::separator(),
+                quit,
+            ]),
             Menu::new("File").items([import, MenuItem::separator(), errors]),
         ]
     } else {
@@ -140,6 +148,11 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         MenuItem::submenu(sort_menu),
         MenuItem::submenu(columns_menu),
     ]);
-    let help = Menu::new("Help").items([MenuItem::action("Keyboard Shortcuts", ShowShortcuts)]);
+    let shortcuts = MenuItem::action("Keyboard Shortcuts", ShowShortcuts);
+    let help = if cfg!(target_os = "macos") {
+        Menu::new("Help").items([shortcuts])
+    } else {
+        Menu::new("Help").items([shortcuts, MenuItem::separator(), about()])
+    };
     file.into_iter().chain([view, help]).collect()
 }

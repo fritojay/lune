@@ -1,6 +1,7 @@
 //! Lune on gpui-ce: the same library, playback, and state as the Qt app
 //! (`lune-app`), through `lune-ui`.
 
+mod about;
 mod controls;
 mod dates;
 mod dialog;
