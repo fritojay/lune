@@ -4,8 +4,9 @@ use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use qtbridge::{QAbstractItemModel, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::services::session::{self, Change};
-use crate::state::sources::{Source, Sources, kind};
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::sources::{Source, Sources, kind};
 
 /// `sourceId` is what QML passes back when a source is chosen: a grouping's
 /// `Grouping::name` or "playlists".
@@ -29,10 +30,14 @@ mod model {
         /// Follows the source the main pane shows from now on.
         #[qslot]
         fn watch(&mut self) {
-            session::on_change(self.get_thread_handle(), Change::Browse, |model| {
-                let changed = model.sources.browsed();
-                list_model::rows_changed(model, &changed);
-            });
+            session::on_change(
+                QtThread(self.get_thread_handle()),
+                Change::Browse,
+                |model| {
+                    let changed = model.sources.browsed();
+                    list_model::rows_changed(model, &changed);
+                },
+            );
         }
 
         #[qslot]

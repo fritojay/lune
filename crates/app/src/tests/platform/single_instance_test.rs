@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::*;
 
-use crate::test_util::TempDir;
+use lune_ui::test_util::TempDir;
 
 fn send(name: &Path, token: &str) -> bool {
     ffi::send_to_running(

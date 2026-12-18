@@ -2,10 +2,11 @@
 
 use qtbridge::{QmlObject, qobject};
 
-use crate::services::property::set;
-use crate::services::session;
-use crate::services::ui_thread::Part;
-use crate::state::player::Player as State;
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::session;
+use lune_ui::services::ui_thread::Part;
+use lune_ui::state::player::Player as State;
 
 pub struct Player {
     available: bool,
@@ -173,7 +174,7 @@ impl Player {
     #[qslot]
     fn init(&mut self) {
         let ui = Part::new(
-            self.get_thread_handle(),
+            QtThread(self.get_thread_handle()),
             |player: &mut Self| &mut player.state,
             Self::sync,
         );

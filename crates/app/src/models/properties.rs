@@ -6,8 +6,9 @@ use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
 use crate::platform::clipboard;
-use crate::services::property::set;
-use crate::state::properties::{GONE, Reader, Row, Shown, UNREADABLE, selected_track};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::state::properties::{GONE, Reader, Row, Shown, UNREADABLE, selected_track};
 
 const ROLES: &[Role<Row>] = &[
     ("section", |r| text(&r.section)),
@@ -74,7 +75,7 @@ impl TrackProperties {
     #[qslot]
     fn show(&mut self, track_id: i64) {
         let generation = self.open(Shown::default(), true);
-        let handle = self.get_thread_handle();
+        let handle = QtThread(self.get_thread_handle());
         if !self
             .reader
             .request(generation, track_id, handle, Self::read)
@@ -106,7 +107,7 @@ impl TrackProperties {
     /// Shows `shown` in the dialog, asking for it, and returns the new
     /// generation.
     fn open(&mut self, shown: Shown, loading: bool) -> u64 {
-        let generation = self.reader.next();
+        let generation = self.reader.next_generation();
         self.display(shown);
         set!(self.loading, loading_changed, loading);
         self.shown();

@@ -57,6 +57,10 @@ impl Rows {
         self.selected.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn dragged(&self, row: usize) -> Vec<usize> {
         if self.contains(row) {
             self.rows().collect()
@@ -121,7 +125,7 @@ static SELECTIONS: AtomicI64 = AtomicI64::new(0);
 
 /// `selectedAt` after an edit leaves `rows` selected.
 fn selected_at(rows: &Rows) -> i64 {
-    if rows.len() > 0 {
+    if !rows.is_empty() {
         SELECTIONS.fetch_add(1, Ordering::Relaxed) + 1
     } else {
         0

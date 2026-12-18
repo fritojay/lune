@@ -9,9 +9,10 @@ use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::albums;
 use crate::models::list_model;
-use crate::services::session::{self, Change};
-use crate::state::album_grid::{AlbumGrid, Tiles};
-use crate::state::albums::Album;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::album_grid::{AlbumGrid, Tiles};
+use lune_ui::state::albums::Album;
 
 /// The roles of [`albums::ROLES`] a tile shows. The track columns are
 /// left out: building them for every album in view would be wasted. A tile
@@ -111,19 +112,27 @@ impl AlbumGridModel {
     /// Follows the view and the playing track from now on.
     #[qslot]
     fn watch(&mut self) {
-        list_model::update_covers_on_ready(self.get_thread_handle(), |model| {
+        list_model::update_covers_on_ready(QtThread(self.get_thread_handle()), |model| {
             model.grid.cover_rows()
         });
-        session::on_change(self.get_thread_handle(), Change::View, |model| {
+        session::on_change(QtThread(self.get_thread_handle()), Change::View, |model| {
             model.refresh(true)
         });
-        session::on_change(self.get_thread_handle(), Change::ViewRefreshed, |model| {
-            model.refresh(false);
-        });
-        session::on_change(self.get_thread_handle(), Change::NowPlaying, |model| {
-            let rows = model.grid.now_playing();
-            list_model::rows_changed(model, &rows);
-        });
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::ViewRefreshed,
+            |model| {
+                model.refresh(false);
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::NowPlaying,
+            |model| {
+                let rows = model.grid.now_playing();
+                list_model::rows_changed(model, &rows);
+            },
+        );
     }
 
     fn set_columns(&mut self, columns: i32) {

@@ -3,14 +3,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod api;
-mod config;
 mod logging;
 mod models;
 mod platform;
+mod property;
 mod qml;
 mod qt;
-mod services;
-mod state;
 #[cfg(test)]
 #[path = "tests/test_util.rs"]
 mod test_util;
@@ -23,14 +21,14 @@ use qtbridge::QApp;
 
 const MAIN_QML: &str = "qrc:/qt/qml/com/lune/player/qml/main.qml";
 
-pub use config::config;
+use lune_ui::{config, services};
 
 fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     logging::init();
     run(started).inspect_err(|err| {
         // With a console, returning the error prints it.
-        if !logging::HAS_CONSOLE {
+        if !lune_ui::logging::HAS_CONSOLE {
             tracing::error!("{err:#}");
         }
     })
@@ -89,7 +87,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
     platform::color_scheme::apply(services::settings::with_store(|store| {
         store.settings().color_scheme
     }));
-    platform::single_instance::listen(&crate::config().instance_address);
+    platform::single_instance::listen(&lune_ui::config().instance_address);
 
     let code = app.run();
     // Before the library loads, the queue in memory is empty, not the saved one.

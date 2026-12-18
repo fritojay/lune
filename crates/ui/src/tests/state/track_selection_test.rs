@@ -103,7 +103,7 @@ proptest! {
         for (pane, op) in &ops {
             apply(&mut panes[*pane], op);
             stamps[*pane] = selected_at(&panes[*pane]);
-            prop_assert_eq!(stamps[*pane] == 0, panes[*pane].len() == 0);
+            prop_assert_eq!(stamps[*pane] == 0, panes[*pane].is_empty());
             prop_assert!(stamps[*pane] == 0 || stamps[*pane] > stamps[1 - pane]);
         }
     }

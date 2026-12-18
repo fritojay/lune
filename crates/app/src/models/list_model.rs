@@ -2,9 +2,11 @@
 //! built on qtbridge's item model base.
 
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
-use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QThreadHandle};
+use qtbridge::{QAbstractItemModel, QAbstractItemModelBase};
 
-use crate::services::covers::{self, CoverRows};
+use lune_ui::services::covers::{self, CoverRows};
+
+use crate::qt::QtThread;
 
 /// `QAbstractItemModel::index` for a list of `len` rows.
 pub fn index<M: QAbstractItemModel>(
@@ -105,7 +107,7 @@ pub fn cover(art_id: Option<i64>) -> QVariant {
 }
 
 /// Updates the rows `rows` lists for each cover as it is made.
-pub fn update_covers_on_ready<M>(qt_thread: QThreadHandle<M>, rows: fn(&M) -> &CoverRows)
+pub fn update_covers_on_ready<M>(qt_thread: QtThread<M>, rows: fn(&M) -> &CoverRows)
 where
     M: QAbstractItemModel + 'static,
 {

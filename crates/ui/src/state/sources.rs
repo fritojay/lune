@@ -8,7 +8,7 @@ use crate::services::session;
 
 /// One button of the grouping bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tab {
+pub enum Tab {
     Grouping(Grouping),
     Playlists,
 }
@@ -38,18 +38,18 @@ impl Tab {
         }
     }
 
-    pub(crate) fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Grouping(grouping) => grouping.name(),
             Self::Playlists => "playlists",
         }
     }
 
-    pub(crate) fn from_id(source_id: &str) -> Option<Tab> {
+    pub fn from_id(source_id: &str) -> Option<Tab> {
         Tab::all_tabs().find(|&t| t.id() == source_id)
     }
 
-    pub(crate) fn all_tabs() -> impl Iterator<Item = Tab> {
+    pub fn all_tabs() -> impl Iterator<Item = Tab> {
         Grouping::ALL
             .into_iter()
             .map(Tab::Grouping)
@@ -118,6 +118,10 @@ impl Sources {
 
     pub fn len(&self) -> usize {
         self.sources.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Marks the source the main pane shows now current. Returns the rows

@@ -7,8 +7,9 @@ use lune_core::LeftOut;
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::services::session::{self, Change};
-use crate::state::left_out;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::left_out;
 
 const ROLES: &[Role<LeftOut>] = &[
     ("path", |f| text(&f.path.display().to_string())),
@@ -28,7 +29,11 @@ mod model {
         /// Follows the session's list from now on.
         #[qslot]
         fn watch(&mut self) {
-            session::on_change(self.get_thread_handle(), Change::LeftOut, Self::refresh);
+            session::on_change(
+                QtThread(self.get_thread_handle()),
+                Change::LeftOut,
+                Self::refresh,
+            );
         }
 
         fn refresh(&mut self) {

@@ -97,6 +97,10 @@ impl QueueList {
         self.track_ids.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn get(&self, row: usize) -> Option<Queued<'_>> {
         let &id = self.track_ids.get(row)?;
         Some(

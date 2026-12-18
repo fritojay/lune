@@ -3,7 +3,7 @@
 use qtbridge::qobject;
 use serde_json::{Value, json};
 
-use crate::state::columns::{COLUMNS, Column, SPACING, named, shown};
+use lune_ui::state::columns::{COLUMNS, Column, SPACING, named, shown};
 
 pub struct Columns {
     all: Vec<Value>,

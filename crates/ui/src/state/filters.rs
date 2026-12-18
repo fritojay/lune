@@ -117,6 +117,10 @@ impl Browser {
         self.rows.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn get(&self, row: usize) -> Option<&Filter> {
         self.rows.get(row)
     }

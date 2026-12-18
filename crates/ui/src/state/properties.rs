@@ -105,7 +105,7 @@ pub struct Reader {
 
 impl Reader {
     /// A new generation, which makes the earlier ones stale.
-    pub fn next(&mut self) -> u64 {
+    pub fn next_generation(&mut self) -> u64 {
         self.generation += 1;
         self.generation
     }

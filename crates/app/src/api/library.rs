@@ -5,10 +5,11 @@ use cxx_qt_lib::QUrl;
 use qtbridge::{QmlObject, qobject};
 use serde_json::{Map, Value};
 
-use crate::services::format;
-use crate::services::library::{Folder, Update};
-use crate::services::property::set;
-use crate::state::library::{Library as State, scan_times, shown_path};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::format;
+use lune_ui::services::library::{Folder, Update};
+use lune_ui::state::library::{Library as State, scan_times, shown_path};
 
 #[derive(Default)]
 pub struct Library {
@@ -103,7 +104,7 @@ impl Library {
     /// Starts the library thread, which loads the library and scans it.
     #[qslot]
     fn init(&mut self) {
-        let handle = self.get_thread_handle();
+        let handle = QtThread(self.get_thread_handle());
         self.state.init(handle, Self::apply, |library, message| {
             library.state.set_error(message);
             library.sync();
@@ -112,7 +113,7 @@ impl Library {
         set!(
             self.native_folder_dialog,
             native_folder_dialog_changed,
-            !crate::config().in_flatpak
+            !lune_ui::config().in_flatpak
         );
     }
 

@@ -61,15 +61,15 @@ fn rows_of<'a, T>(list: &'a [T], rows: &'a [usize]) -> impl Iterator<Item = &'a 
     rows.iter().filter_map(|&row| list.get(row))
 }
 
-pub(crate) fn index(i: i32) -> Option<usize> {
+pub fn index(i: i32) -> Option<usize> {
     usize::try_from(i).ok()
 }
 
-pub(crate) fn selection(source: &str, rows: &[i32]) -> Option<Selection> {
+pub fn selection(source: &str, rows: &[i32]) -> Option<Selection> {
     Selection::new(source, rows.iter().copied())
 }
 
-pub(crate) fn queue_slots(queue: &Queue, rows: &[i32]) -> Vec<SlotId> {
+pub fn queue_slots(queue: &Queue, rows: &[i32]) -> Vec<SlotId> {
     let rows = rows.iter().filter_map(|&row| index(row));
     rows.filter_map(|row| queue.items().get(row))
         .map(|item| item.slot)
@@ -77,7 +77,7 @@ pub(crate) fn queue_slots(queue: &Queue, rows: &[i32]) -> Vec<SlotId> {
 }
 
 /// `None` until the library has loaded.
-pub(crate) fn selected_tracks(selection: &Selection) -> Option<Vec<TrackRef>> {
+pub fn selected_tracks(selection: &Selection) -> Option<Vec<TrackRef>> {
     let catalog = session::catalog()?;
     let queue = session::lock_queue();
     Some(selection.tracks(&catalog, &session::view(), queue.items()))

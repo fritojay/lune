@@ -5,8 +5,9 @@ use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::services::session::{self, Change};
-use crate::state::missing::{self, MissingRow};
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::missing::{self, MissingRow};
 
 const ROLES: &[Role<MissingRow>] = &[
     ("label", |r| text(&r.label)),
@@ -29,7 +30,11 @@ mod model {
         /// Follows the session's list from now on.
         #[qslot]
         fn watch(&mut self) {
-            session::on_change(self.get_thread_handle(), Change::Missing, Self::refresh);
+            session::on_change(
+                QtThread(self.get_thread_handle()),
+                Change::Missing,
+                Self::refresh,
+            );
         }
 
         fn refresh(&mut self) {

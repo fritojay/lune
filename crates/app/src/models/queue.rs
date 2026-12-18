@@ -5,9 +5,10 @@ use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, text};
-use crate::services::property::set;
-use crate::services::session::{self, Change};
-use crate::state::queue::{QueueList, Queued};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::queue::{QueueList, Queued};
 
 /// Not [`list_model::Role`], whose row type can't borrow for any lifetime.
 type Role = (&'static str, fn(&Queued<'_>) -> QVariant);
@@ -80,11 +81,11 @@ mod model {
         /// Follows the queue from now on.
         #[qslot]
         fn watch(&mut self) {
-            list_model::update_covers_on_ready(self.get_thread_handle(), |model| {
+            list_model::update_covers_on_ready(QtThread(self.get_thread_handle()), |model| {
                 model.list.cover_rows()
             });
             for change in [Change::Catalog, Change::Missing, Change::Queue] {
-                session::on_change(self.get_thread_handle(), change, Self::refresh);
+                session::on_change(QtThread(self.get_thread_handle()), change, Self::refresh);
             }
         }
 

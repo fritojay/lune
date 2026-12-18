@@ -10,9 +10,10 @@ use cxx_qt_lib::{
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, text};
-use crate::services::property::set;
-use crate::services::session::{self, Change};
-use crate::state::albums::{Album, AlbumList};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::albums::{Album, AlbumList};
 
 /// Not [`list_model::Role`], whose row type can't borrow for any lifetime.
 pub type Role = (&'static str, fn(&Album<'_>) -> QVariant);
@@ -104,24 +105,36 @@ impl AlbumListModel {
     /// Follows the view, the playing track, and the columns from now on.
     #[qslot]
     fn watch(&mut self) {
-        list_model::update_covers_on_ready(self.get_thread_handle(), |model| {
+        list_model::update_covers_on_ready(QtThread(self.get_thread_handle()), |model| {
             model.list.cover_rows()
         });
-        session::on_change(self.get_thread_handle(), Change::View, |model| {
+        session::on_change(QtThread(self.get_thread_handle()), Change::View, |model| {
             model.refresh(true)
         });
-        session::on_change(self.get_thread_handle(), Change::ViewRefreshed, |model| {
-            model.refresh(false);
-        });
-        session::on_change(self.get_thread_handle(), Change::NowPlaying, |model| {
-            let rows = model.list.now_playing();
-            list_model::rows_changed(model, &rows);
-        });
-        session::on_change(self.get_thread_handle(), Change::Columns, |model| {
-            model.list.columns_changed();
-            let rows = model.list.len();
-            list_model::all_rows_changed(model, rows);
-        });
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::ViewRefreshed,
+            |model| {
+                model.refresh(false);
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::NowPlaying,
+            |model| {
+                let rows = model.list.now_playing();
+                list_model::rows_changed(model, &rows);
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Columns,
+            |model| {
+                model.list.columns_changed();
+                let rows = model.list.len();
+                list_model::all_rows_changed(model, rows);
+            },
+        );
     }
 
     fn set_one_album(&mut self, one_album: bool) {

@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use lune_ui::services::selection::Selection;
 use std::path::PathBuf;
 
 /// The attached tool tip shows text that looks like markup as rich text, so
@@ -233,5 +236,27 @@ fn no_button_tints_an_svg_icon() {
             })
             .or_else(|| element_line(&source, "icon"));
         assert_eq!(tinted, None, "{}", path.display());
+    }
+}
+
+#[test]
+fn every_track_list_qml_names_is_a_selection_source() {
+    let names: BTreeSet<&str> = [
+        include_str!("../../qml/main.qml"),
+        include_str!("../../qml/TrackPane.qml"),
+        include_str!("../../qml/QueuePane.qml"),
+    ]
+    .into_iter()
+    .flat_map(|qml| {
+        let menus = qml
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("source: \""));
+        menus.chain(qml.split("Player.play(\"").skip(1))
+    })
+    .map(|rest| &rest[..rest.find('"').unwrap()])
+    .collect();
+    assert_eq!(names, BTreeSet::from(["queue", "view"]));
+    for name in names {
+        assert!(Selection::new(name, [0]).is_some(), "{name}");
     }
 }

@@ -1163,18 +1163,16 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
- "dbus",
  "embed-resource",
  "lune-core",
  "lune-engine",
  "lune-pulse-cookie",
+ "lune-ui",
  "proptest",
  "qtbridge",
  "serde_json",
- "souvlaki",
  "tracing",
  "tracing-subscriber",
- "windows",
 ]
 
 [[package]]
@@ -1227,6 +1225,23 @@ version = "2.0.0-rc.1"
 dependencies = [
  "pulseaudio",
  "tracing",
+]
+
+[[package]]
+name = "lune-ui"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dbus",
+ "lune-core",
+ "lune-engine",
+ "proptest",
+ "serde_json",
+ "souvlaki",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
 ]
 
 [[package]]

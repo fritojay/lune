@@ -3,8 +3,8 @@
 
 use qtbridge::qobject;
 
-use crate::services::property::set;
-use crate::state::track_selection::{self, DropLine, Rows, drop_line};
+use crate::property::set;
+use lune_ui::state::track_selection::{self, DropLine, Rows, drop_line};
 
 #[derive(Default)]
 pub struct TrackSelection {

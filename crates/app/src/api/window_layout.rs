@@ -3,11 +3,11 @@
 use lune_core::WindowState;
 use qtbridge::qobject;
 
-use crate::services::format::qml_int;
-use crate::services::property::set;
-use crate::services::session;
-use crate::state::columns;
-use crate::state::window_layout::{self, Window, column_widths, names};
+use crate::property::set;
+use lune_ui::services::format::qml_int;
+use lune_ui::services::session;
+use lune_ui::state::columns;
+use lune_ui::state::window_layout::{self, Window, column_widths, names};
 
 pub struct WindowLayout {
     width: i32,

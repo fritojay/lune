@@ -3,7 +3,6 @@
 pub mod covers;
 pub mod format;
 pub mod library;
-pub mod property;
 pub mod selection;
 pub mod session;
 pub mod settings;

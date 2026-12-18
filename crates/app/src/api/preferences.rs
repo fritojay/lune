@@ -7,9 +7,10 @@ use lune_core::{
 use qtbridge::{QmlObject, qobject};
 
 use crate::platform::{clipboard, color_scheme};
-use crate::services::format::qml_int;
-use crate::services::property::set;
-use crate::state::preferences::{self as state, Preferences as State, mode_label};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::format::qml_int;
+use lune_ui::state::preferences::{self as state, Preferences as State, mode_label};
 
 pub struct Preferences {
     scroll_speed: i32,
@@ -268,7 +269,7 @@ impl Preferences {
     /// systems).
     #[qslot]
     fn refresh_output_devices(&mut self) {
-        let handle = self.get_thread_handle();
+        let handle = QtThread(self.get_thread_handle());
         self.state
             .refresh_output_devices(handle, |preferences, devices| {
                 preferences.state.show_output_devices(devices.as_deref());

@@ -3,8 +3,9 @@ use lune_core::{Catalog, Grouping, SortColumn, TrackFilter};
 
 use super::*;
 
-use crate::state::albums::{Row, row_at};
-use crate::test_util::{entry_value, list_track as track};
+use crate::test_util::entry_value;
+use lune_ui::state::albums::{Row, row_at};
+use lune_ui::test_util::list_track as track;
 
 #[test]
 fn track_columns_map_each_shown_column_name_to_its_texts() {

@@ -7,9 +7,10 @@ use lune_core::Playlist;
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
-use crate::services::property::set;
-use crate::services::session::{self, Change};
-use crate::state::playlists::Playlists as State;
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::playlists::Playlists as State;
 
 /// `label`, `detail`, `count` and `all` are the filter pane's roles.
 const ROLES: &[Role<Playlist>] = &[
@@ -66,11 +67,19 @@ impl Playlists {
     #[qslot]
     fn init(&mut self) {
         self.refresh();
-        session::on_change(self.get_thread_handle(), Change::Playlists, Self::refresh);
-        session::on_change(self.get_thread_handle(), Change::Browse, |model| {
-            model.state.show_current();
-            model.sync();
-        });
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Playlists,
+            Self::refresh,
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Browse,
+            |model| {
+                model.state.show_current();
+                model.sync();
+            },
+        );
     }
 
     fn refresh(&mut self) {

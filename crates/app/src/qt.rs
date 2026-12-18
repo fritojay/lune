@@ -5,11 +5,14 @@ use std::path::Path;
 use cxx_qt_lib::{QString, QUrl};
 use qtbridge::{QObjectHolder, QThreadHandle};
 
-use crate::services::ui_thread::UiThread;
+use lune_ui::services::ui_thread::UiThread;
 
-impl<T: QObjectHolder + 'static> UiThread<T> for QThreadHandle<T> {
+/// A Qt object's thread, as the services call it.
+pub struct QtThread<T>(pub QThreadHandle<T>);
+
+impl<T: QObjectHolder + 'static> UiThread<T> for QtThread<T> {
     fn invoke(&self, call: impl FnOnce(&mut T) + Send + 'static) {
-        self.invoke_mut(call);
+        self.0.invoke_mut(call);
     }
 }
 

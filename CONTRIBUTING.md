@@ -10,25 +10,28 @@ Read `DEVELOPMENT.md` (setup, build, run) before making changes. The rules below
 - Audio callback: no allocation, locks, I/O, or logging. It only drains a lock-free ring buffer.
 - Startup loads from SQLite. Scanning runs in the background. Lists are virtualized. Art is decoded off the UI thread.
 - Gapless playback is required, and on by default. Preferences can turn it off: each track then plays out before the next one opens, as in players without gapless playback.
-- No Qt types or Qt crate dependencies outside `crates/app`, nor in its `state/` and `services/`.
+- No Qt types or Qt crate dependencies outside `crates/app`. `crates/ui` holds everything the UI does that needs no toolkit, so another UI can share it.
 - UI is QML. Rust exposes list models and controller objects (player, search/filter, library manager, window layout) that QML only binds to and calls. No business logic in QML.
 
 ## Layout
 
-Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-cli`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
+Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-cli`, `lune-ui`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
 - `crates/core`: scanner, lofty tags (read-only), SQLite, grouping, search, queue model
 - `crates/engine`: Symphonia, rubato, cpal, ring buffer, gapless, gain stage
 - `crates/pulse-cookie`: creates the PulseAudio cookie on Linux when there is none, for cpal's PulseAudio client
 - `crates/cli`: developer tools (`gen-library` for the track-list benchmark)
-- `crates/app`: Qt Bridge and QML. Its `src/` is in layers:
-  - `state/`: what each part of the UI shows and does, as plain Rust with no Qt types: the player, the filter pane, the album list and grid, the preferences, and so on. The objects in `api/` and `models/` hold one of these and only adapt it to QML.
-  - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`, each a Qt Bridge `#[qobject]` registered in `main.rs`. QML imports them with `import lune_app`. Each forwards QML's calls to its `state/` and then tells QML which properties changed (`sync`).
-  - `models/`: the list models behind QML's views, and `list_model.rs`, what they share: each maps its `state/` rows to QML roles, and swaps in a new list between the model's reset signals.
+- `crates/ui`: what the UI shows and does, with no UI toolkit, in layers:
+  - `state/`: each part of the window as plain Rust: the player, the filter pane, the album list and grid, the preferences, and so on. A UI crate's objects hold one of these and only adapt it to their toolkit.
+  - `services/`: under `state/`: the library thread, the state the parts share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which each UI crate implements for its toolkit's thread handle.
+  - `platform/`: media keys and Show in Folder, which need no toolkit.
+  - `config.rs` reads the command line and the environment once; `logging.rs` sets up the log.
+- `crates/app`: Qt Bridge and QML, over `crates/ui`. Its `src/` is in layers:
+  - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`, each a Qt Bridge `#[qobject]` registered in `main.rs`. QML imports them with `import lune_app`. Each forwards QML's calls to its `lune_ui::state` part and then tells QML which properties changed (`sync`).
+  - `models/`: the list models behind QML's views, and `list_model.rs`, what they share: each maps its `state` rows to QML roles, and swaps in a new list between the model's reset signals.
   - `qml/`: raw CXX-Qt bridges, one per file, to the C++ helpers Rust calls where Qt Bridge offers nothing. CXX-Qt needs all of a module's bridges in one folder, so the code behind them lives elsewhere.
-  - `qt.rs`: Qt's side of `services/ui_thread.rs` (a Qt Bridge thread handle is a `UiThread`) and file URLs.
-  - `services/`: plain Rust under all of these, with no Qt types: the library thread, the state the objects share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`.
-  - `platform/`: OS and desktop integration: media keys, the file manager, the clipboard, the desktop entry, and one app per library.
-  - `main.rs` starts the app; `config.rs` reads the command line and the environment once.
+  - `qt.rs`: `QtThread`, a Qt Bridge thread handle as a `UiThread`, and file URLs.
+  - `platform/`: desktop integration through Qt: the clipboard, the color scheme, the desktop entry, and one app per library.
+  - `main.rs` starts the app; `logging.rs` adds Qt's messages to the log; `property.rs` has `set!`, which notifies QML only of a change.
 
   A new QML object needs `.register::<T>()` in `main.rs`. Qt Bridge has no constructor hook, so an object that subscribes to changes does it in an `init()` or `watch()` slot that QML calls from `Component.onCompleted`. A new raw bridge file goes in `qml/` and in `build.rs`'s list.
 

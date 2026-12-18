@@ -9,11 +9,12 @@ use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 use serde_json::Value;
 
 use crate::models::list_model::{self, Role, text};
-use crate::services::format;
-use crate::services::property::set;
-use crate::services::session::{self, Change};
-use crate::services::sort_menu::{headings_json, menu_json};
-use crate::state::filters::{Browsed, Browser, EmptyPane, ShownSort};
+use crate::property::set;
+use crate::qt::QtThread;
+use lune_ui::services::format;
+use lune_ui::services::session::{self, Change};
+use lune_ui::services::sort_menu::{headings_json, menu_json};
+use lune_ui::state::filters::{Browsed, Browser, EmptyPane, ShownSort};
 
 const ROLES: &[Role<Filter>] = &[
     ("label", |f| text(&format::filter_label(f))),
@@ -200,31 +201,47 @@ impl Filters {
     /// Starts the search thread, and follows the library from now on.
     #[qslot]
     fn init(&mut self) {
-        let handle = self.get_thread_handle();
+        let handle = QtThread(self.get_thread_handle());
         self.browser
             .start_search(handle, |model, generation, matches| {
                 model.apply_search(generation, matches);
             });
-        session::on_change(self.get_thread_handle(), Change::Catalog, |model| {
-            let first = model.browser.loading();
-            model.rebuild(first);
-            model.browser.loaded();
-            model.sync();
-        });
-        session::on_change(self.get_thread_handle(), Change::Played, |model| {
-            if model.browser.played() {
-                model.rebuild(false);
-            }
-        });
-        session::on_change(self.get_thread_handle(), Change::Playlists, |model| {
-            if model.browser.playlists_changed() {
-                model.rebuild(false);
-            }
-        });
-        session::on_change(self.get_thread_handle(), Change::Folders, |model| {
-            model.browser.show_empty_pane();
-            model.sync();
-        });
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Catalog,
+            |model| {
+                let first = model.browser.loading();
+                model.rebuild(first);
+                model.browser.loaded();
+                model.sync();
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Played,
+            |model| {
+                if model.browser.played() {
+                    model.rebuild(false);
+                }
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Playlists,
+            |model| {
+                if model.browser.playlists_changed() {
+                    model.rebuild(false);
+                }
+            },
+        );
+        session::on_change(
+            QtThread(self.get_thread_handle()),
+            Change::Folders,
+            |model| {
+                model.browser.show_empty_pane();
+                model.sync();
+            },
+        );
     }
 
     fn apply_search(&mut self, generation: u64, matches: HashSet<i64>) {

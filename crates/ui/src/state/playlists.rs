@@ -23,6 +23,10 @@ impl Playlists {
         self.playlists.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn get(&self, row: usize) -> Option<&Playlist> {
         self.playlists.get(row)
     }

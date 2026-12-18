@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 lune-core.workspace = true
 lune-engine.workspace = true
+lune-ui.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tracing.workspace = true
@@ -23,23 +24,9 @@ cxx-qt.workspace = true
 cxx-qt-lib.workspace = true
 qtbridge.workspace = true
 serde_json.workspace = true
-# Media keys and Now Playing; the default libdbus backend on Linux.
-souvlaki = "0.9.3"
 
-# Show in Folder: the OpenURI portal and the file manager.
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus = { version = "0.9.12", features = ["stdfd"] }
 lune-pulse-cookie.workspace = true
-
-# The hidden window Windows' media controls attach to, and the bench's memory reading.
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
-    "Win32_Foundation",
-    "Win32_System_ProcessStatus",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_UI_WindowsAndMessaging",
-] }
 
 [build-dependencies]
 cxx-qt-build.workspace = true
@@ -47,6 +34,7 @@ cxx-qt-build.workspace = true
 embed-resource = "3.0.12"
 
 [dev-dependencies]
+lune-ui = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 
 [lints]

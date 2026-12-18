@@ -2,8 +2,9 @@
 
 use qtbridge::{QmlObject, qobject};
 
-use crate::services::session::{self, Change};
-use crate::state::bench::Bench;
+use crate::qt::QtThread;
+use lune_ui::services::session::{self, Change};
+use lune_ui::state::bench::Bench;
 
 #[derive(Default)]
 pub struct BenchProbe {
@@ -29,7 +30,7 @@ impl BenchProbe {
             return;
         }
         for change in [Change::View, Change::ViewRefreshed] {
-            session::on_change(self.get_thread_handle(), change, |probe| {
+            session::on_change(QtThread(self.get_thread_handle()), change, |probe| {
                 if probe.bench.view_shown() {
                     probe.list_filled();
                 }
