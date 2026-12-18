@@ -12,7 +12,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  QT_VERSION: "6.11.2"
 
 jobs:
   version:
@@ -38,13 +37,6 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
-        with:
-          version: ${{ env.QT_VERSION }}
-          aqtversion: "==3.3.0"
-          cache: true
-      - name: Point CXX-Qt at the pinned Qt
-        run: echo "QMAKE=$QT_ROOT_DIR/bin/qmake" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-rust
       - name: Build the app and the disk image
         run: packaging/macos/build-app.sh
@@ -58,20 +50,8 @@ jobs:
     name: Windows zip
     needs: version
     runs-on: windows-latest
-    env:
-      # aqtinstall 3.3.0 can't find Qt 6.11+ on Windows (its download layout changed), so Windows stays on 6.10 until a release fixes that.
-      QT_VERSION: "6.10.3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
-        with:
-          version: ${{ env.QT_VERSION }}
-          arch: win64_msvc2022_64
-          aqtversion: "==3.3.0"
-          cache: true
-      - name: Point CXX-Qt at the pinned Qt
-        shell: bash
-        run: echo "QMAKE=$QT_ROOT_DIR/bin/qmake.exe" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-rust
       - name: Build the app and the zip
         shell: pwsh
@@ -87,8 +67,8 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     container:
-      # Pinned by digest like the actions (tag: kde-6.11).
-      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:b0a8a2acb9e420dd0e3e083ff552bea5a817e17e41532f1d2287ff49ef9aae0e
+      # Pinned by digest like the actions (tag: freedesktop-25.08).
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:8847f8c477db83c5015a7e9215adcd130e269c2b8964683ffe1becd928ccff9f
       options: --privileged
       # The runner's preinstalled toolchains, mounted so the job can delete
       # them: the SDK and Rust extension don't fit in the runner's free space.
