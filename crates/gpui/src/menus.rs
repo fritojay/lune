@@ -1,0 +1,85 @@
+//! The menu bar's menus, as `main.qml`'s: native on macOS, drawn by
+//! `MenuBar` elsewhere. Items for dialogs the app doesn't have yet are left
+//! out until it does.
+
+use std::collections::BTreeSet;
+
+use gpui::{Action, App, KeyBinding, Menu, MenuItem};
+use lune_core::SortColumn;
+use lune_ui::services::sort_menu::{SortItem, SortMenu};
+use lune_ui::state::columns::COLUMNS;
+
+gpui::actions!(lune, [Quit, AlbumsAsList, AlbumsAsGrid]);
+
+/// A pick in the sort menu, as `Filters.setSort`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = lune, no_json)]
+pub struct SetSort {
+    /// A `SortColumn::name`, or "" for album order.
+    pub column: &'static str,
+    pub descending: bool,
+}
+
+/// A pick in the columns menu, as `WindowLayout.setColumnShown`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = lune, no_json)]
+pub struct ShowColumn {
+    pub column: &'static str,
+    pub shown: bool,
+}
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new("secondary-1", AlbumsAsList, None),
+    ]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+/// The menus for sort `sort` with the columns in `hidden` hidden.
+pub fn menus(sort: &SortMenu, hidden: &BTreeSet<SortColumn>) -> Vec<Menu> {
+    let quit = MenuItem::action("Quit", Quit);
+    let file = if cfg!(target_os = "macos") {
+        // macOS keeps Quit in the app's menu, named after the app.
+        Menu::new("Lune").items([quit])
+    } else {
+        Menu::new("File").items([quit])
+    };
+    let sort_item = |item: &SortItem| {
+        MenuItem::action(
+            item.text,
+            SetSort {
+                column: item.column,
+                descending: item.descending,
+            },
+        )
+        .checked(item.checked)
+        .disabled(!item.enabled)
+    };
+    let sort_menu = Menu::new("Sort").items(
+        std::iter::once(sort_item(&sort.album_order))
+            .chain([MenuItem::separator()])
+            .chain(sort.columns.iter().map(sort_item))
+            .chain([MenuItem::separator()])
+            .chain(sort.directions.iter().map(sort_item)),
+    );
+    let columns_menu = Menu::new("Columns").items(COLUMNS.iter().filter(|c| c.hideable).map(|c| {
+        let shown = !hidden.contains(&c.column);
+        MenuItem::action(
+            c.menu_title(),
+            ShowColumn {
+                column: c.column.name(),
+                shown: !shown,
+            },
+        )
+        .checked(shown)
+    }));
+    let view = Menu::new("View").items([
+        MenuItem::action("Albums as List", AlbumsAsList).checked(true),
+        MenuItem::action("Albums as Grid", AlbumsAsGrid).disabled(true),
+        MenuItem::separator(),
+        MenuItem::submenu(sort_menu),
+        MenuItem::submenu(columns_menu),
+    ]);
+    vec![file, view]
+}

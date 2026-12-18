@@ -4,6 +4,8 @@
 mod filter_pane;
 mod grouping_bar;
 mod icons;
+mod menu_bar;
+mod menus;
 mod now_playing_cover;
 mod player_bar;
 mod queue_pane;
@@ -66,6 +68,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
                     gpui_elements::editable_text::actions::DEFAULT_INPUT_CONTEXT,
                 )),
             );
+            menus::bind_keys(cx);
             cx.bind_keys([gpui::KeyBinding::new(
                 "secondary-f",
                 window::FocusSearch,
@@ -93,6 +96,7 @@ fn open_main_window(cx: &mut App) {
     };
     if let Err(err) = cx.open_window(options, |window, cx| {
         let main = cx.new(MainWindow::new);
+        main.update(cx, |main, cx| main.update_menus(cx));
         window.focus(&main.focus_handle(cx), cx);
         main
     }) {

@@ -7,10 +7,18 @@ use gpui::{
     prelude::*, px,
 };
 
+use std::collections::BTreeSet;
+
+use lune_core::SortColumn;
+use lune_ui::services::session;
+use lune_ui::services::sort_menu::SortMenu;
 use lune_ui::state::library::Library;
+use lune_ui::state::window_layout;
 
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
+use crate::menu_bar::{self, MenuBar};
+use crate::menus::{self, AlbumsAsList, SetSort, ShowColumn};
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::queue_pane::QueuePane;
@@ -33,6 +41,10 @@ pub struct MainWindow {
     player: Entity<PlayerBar>,
     queue: Entity<QueuePane>,
     queue_shown: bool,
+    /// Where gpui has no native menu bar.
+    menu_bar: Option<Entity<MenuBar>>,
+    /// What the menus were last built from, to build them only on a change.
+    menus_built: Option<(SortMenu, BTreeSet<SortColumn>)>,
 }
 
 impl MainWindow {
@@ -52,6 +64,8 @@ impl MainWindow {
         let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), cx));
         let tracks = cx.new(|cx| TrackList::new(filters.clone(), player.clone(), cx));
         let queue = cx.new(|cx| QueuePane::new(player.clone(), cx));
+        cx.observe(&filters, |window, _, cx| window.update_menus(cx))
+            .detach();
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
             window.queue_shown = *shown;
             cx.notify();
@@ -68,6 +82,26 @@ impl MainWindow {
             player,
             queue,
             queue_shown: true,
+            menu_bar: menu_bar::drawn(cx).then(|| cx.new(|_| MenuBar::default())),
+            menus_built: None,
+        }
+    }
+
+    /// Sets the menus again when the sort or the hidden columns changed, so
+    /// their checks follow.
+    pub fn update_menus(&mut self, cx: &mut Context<Self>) {
+        let sort = self.filters.read(cx).browser.shown_sort().0.clone();
+        let hidden = session::hidden_columns();
+        let built = Some((sort, hidden));
+        if built == self.menus_built {
+            return;
+        }
+        self.menus_built = built;
+        if let Some((sort, hidden)) = &self.menus_built {
+            cx.set_menus(menus::menus(sort, hidden));
+        }
+        if let Some(bar) = &self.menu_bar {
+            bar.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -157,12 +191,25 @@ impl Render for MainWindow {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, sort: &SetSort, _, cx| {
+                this.filters.update(cx, |filters, cx| {
+                    filters.set_sort(sort.column, sort.descending, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, column: &ShowColumn, _, cx| {
+                if window_layout::set_column_shown(column.column, column.shown) {
+                    this.tracks.update(cx, |_, cx| cx.notify());
+                    this.update_menus(cx);
+                }
+            }))
+            .on_action(|_: &AlbumsAsList, _, _| {})
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.search.focus_handle(cx).focus(window, cx);
             }))
             .bg(theme.window)
             .text_color(theme.text)
             .text_size(px(TEXT_SIZE))
+            .children(self.menu_bar.clone())
             .children(self.error_banner(&theme, cx))
             .child(self.grouping.clone())
             .child(

@@ -80,6 +80,14 @@ impl FilterPane {
         cx.notify();
     }
 
+    /// A pick in the sort menu, as `Filters.setSort`.
+    pub fn set_sort(&mut self, column: &str, descending: bool, cx: &mut Context<Self>) {
+        if self.browser.set_sort(column, descending) {
+            self.rebuild(true);
+        }
+        cx.notify();
+    }
+
     /// A click on a column heading, by `SortColumn::name`.
     pub fn sort_by(&mut self, column: &str, cx: &mut Context<Self>) {
         self.browser.sort_by(column);
