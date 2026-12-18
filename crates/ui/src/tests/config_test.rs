@@ -80,7 +80,6 @@ fn a_missing_path_an_unknown_option_or_a_stray_value_is_an_error() {
         &["--config"],
         &["--fullscreen"],
         &["song.flac"],
-        &["--bench=yes"],
     ] {
         assert!(args(words).is_err(), "{words:?}");
     }
@@ -88,12 +87,11 @@ fn a_missing_path_an_unknown_option_or_a_stray_value_is_an_error() {
 
 proptest! {
     #[test]
-    fn db_config_and_bench_are_read_in_any_order_and_either_form(
+    fn db_and_config_are_read_in_any_order_and_either_form(
         db in prop::option::of("/[a-z ]{1,8}\\.db"),
         config in prop::option::of("/[a-z ]{1,8}\\.toml"),
-        bench: bool,
         joined: [bool; 2],
-        order in Just(vec![0, 1, 2]).prop_shuffle(),
+        order in Just(vec![0, 1]).prop_shuffle(),
     ) {
         let option = |name: &str, value: &Option<String>, joined: bool| match value {
             None => vec![],
@@ -103,7 +101,6 @@ proptest! {
         let groups = [
             option("db", &db, joined[0]),
             option("config", &config, joined[1]),
-            if bench { vec!["--bench".to_owned()] } else { vec![] },
         ];
         let words: Vec<&str> = order.iter().flat_map(|&i| &groups[i]).map(String::as_str).collect();
         prop_assert_eq!(
@@ -111,7 +108,6 @@ proptest! {
             Args {
                 db_path: db.map(PathBuf::from),
                 config_path: config.map(PathBuf::from),
-                bench,
             }
         );
     }

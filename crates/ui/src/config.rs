@@ -14,7 +14,6 @@ pub struct Config {
     pub config_path: PathBuf,
     pub window_state_path: PathBuf,
     pub thumbnail_dir: PathBuf,
-    pub bench: bool,
     pub started: Instant,
     /// Where the app running on this library listens for later launches.
     pub instance_address: String,
@@ -39,7 +38,6 @@ pub fn config() -> &'static Config {
         config_path: PathBuf::new(),
         window_state_path: PathBuf::new(),
         thumbnail_dir: PathBuf::new(),
-        bench: false,
         started: Instant::now(),
         instance_address: String::new(),
         activation_token: String::new(),
@@ -57,9 +55,6 @@ struct Args {
     /// Settings file (defaults to the platform config directory)
     #[arg(long = "config", value_name = "PATH")]
     config_path: Option<PathBuf>,
-    /// Scroll the track list automatically, print timings and memory, and quit
-    #[arg(long)]
-    bench: bool,
 }
 
 struct Env {
@@ -84,7 +79,6 @@ fn config_from(args: Args, env: Env, started: Instant) -> anyhow::Result<Config>
     let Args {
         db_path,
         config_path,
-        bench,
     } = args;
     let db_path = match db_path {
         Some(path) => path,
@@ -100,7 +94,6 @@ fn config_from(args: Args, env: Env, started: Instant) -> anyhow::Result<Config>
         instance_address: instance_address(&db_path, &env),
         db_path,
         config_path,
-        bench,
         started,
         activation_token: env.activation_token,
         in_flatpak: env.in_flatpak,

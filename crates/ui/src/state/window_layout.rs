@@ -28,12 +28,8 @@ pub fn fitted(available_width: u32, available_height: u32, main_pane_width: f64)
     )
 }
 
-/// Saves the layout for the next run, unless benchmarking.
+/// Saves the layout for the next run.
 pub fn save(window: &Window, album_grid: bool) {
-    let config = crate::config();
-    if config.bench {
-        return;
-    }
     let (volume, muted) = session::volume();
     let state = WindowState {
         width: pixels(window.width),
@@ -48,7 +44,7 @@ pub fn save(window: &Window, album_grid: bool) {
         volume_percent: percent(volume),
         muted,
     };
-    if let Err(err) = state.save(&config.window_state_path) {
+    if let Err(err) = state.save(&crate::config().window_state_path) {
         tracing::warn!(%err, "the window layout was not saved");
     }
 }

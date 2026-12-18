@@ -129,16 +129,11 @@ pub fn set_view(view: View, reset: bool) {
     });
 }
 
-/// The window as the last run left it. `--bench` always starts from the
-/// defaults, so its timings are comparable.
+/// The window as the last run left it.
 pub fn saved_window() -> &'static WindowState {
     static SAVED: OnceLock<WindowState> = OnceLock::new();
     SAVED.get_or_init(|| {
-        let config = crate::config();
-        if config.bench {
-            return WindowState::default();
-        }
-        WindowState::load(&config.window_state_path).unwrap_or_else(|err| {
+        WindowState::load(&crate::config().window_state_path).unwrap_or_else(|err| {
             tracing::warn!(%err, "the window opens with its default layout");
             WindowState::default()
         })

@@ -3765,17 +3765,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lune-cli"
-version = "2.0.0-rc.1"
-dependencies = [
- "anyhow",
- "clap",
- "lune-core",
- "lune-test",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "lune-core"
 version = "2.0.0-rc.1"
 dependencies = [
