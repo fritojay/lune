@@ -29,11 +29,19 @@ impl NowPlayingCover {
 
 impl Render for NowPlayingCover {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().p(px(6.)).children(self.cover.clone().map(|path| {
-            img(path)
-                .w_full()
-                .h_auto()
-                .object_fit(gpui::ObjectFit::Contain)
-        }))
+        // Square and as wide as the pane, as `CoverArt` in `FilterPane.qml`:
+        // an automatic height would be the file's own, not the shown width's.
+        div()
+            .px(px(6.))
+            .pb(px(6.))
+            .children(self.cover.clone().map(|path| {
+                div().relative().w_full().aspect_square().child(
+                    img(path)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Contain),
+                )
+            }))
     }
 }
