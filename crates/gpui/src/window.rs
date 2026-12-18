@@ -92,7 +92,6 @@ pub struct MainWindow {
     tracks: Entity<TrackList>,
     player: Entity<PlayerBar>,
     queue: Entity<QueuePane>,
-    queue_shown: bool,
     /// The side panes' widths, as Qt's `SplitView` keeps them: the track
     /// pane takes the rest.
     filter_width: f32,
@@ -137,11 +136,8 @@ impl MainWindow {
         for change in [Change::Playlists, Change::Columns] {
             on_change(change, cx, |window: &mut Self, cx| window.update_menus(cx)).detach();
         }
-        cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
-            window.queue_shown = *shown;
-            cx.notify();
-        })
-        .detach();
+        cx.subscribe(&player, |_, _, _: &QueueToggled, cx| cx.notify())
+            .detach();
         cx.on_app_quit(|window, cx| {
             window.save_layout(cx);
             async {}
@@ -158,7 +154,6 @@ impl MainWindow {
             tracks,
             player,
             queue,
-            queue_shown: layout.queue_shown,
             filter_width: layout.filter_pane_width as f32,
             queue_width: layout.queue_pane_width as f32,
             resizing: None,
@@ -194,15 +189,19 @@ impl MainWindow {
             maximized,
             filter_pane_width: f64::from(self.filter_width),
             queue_pane_width: f64::from(self.queue_width),
-            queue_shown: self.queue_shown,
+            queue_shown: self.queue_shown(cx),
         };
         window_layout::save(&layout, self.tracks.read(cx).album_grid);
     }
 
     /// Sizes the pane `divider` drags to the pointer at `x`, keeping each
     /// pane at its least width, as `main.qml`'s `SplitView` does.
-    fn drag_divider(&mut self, divider: Divider, x: Pixels) {
-        let queue = self.queue_shown.then_some(self.queue_width);
+    fn queue_shown(&self, cx: &App) -> bool {
+        self.player.read(cx).queue_shown
+    }
+
+    fn drag_divider(&mut self, divider: Divider, x: Pixels, cx: &App) {
+        let queue = self.queue_shown(cx).then_some(self.queue_width);
         let width = pane_width(divider, x, self.panes.get(), self.filter_width, queue);
         match divider {
             Divider::Filter => self.filter_width = width,
@@ -269,7 +268,7 @@ impl MainWindow {
                         if phase == DispatchPhase::Bubble {
                             moved
                                 .update(cx, |this, cx| {
-                                    this.drag_divider(divider, event.position.x);
+                                    this.drag_divider(divider, event.position.x, cx);
                                     cx.notify();
                                 })
                                 .ok();
@@ -370,7 +369,9 @@ impl MainWindow {
         .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
         .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
             let view = this.tracks.read(cx).selected(cx);
-            let queue = this.queue_shown.then(|| this.queue.read(cx).selected(cx));
+            let queue = this
+                .queue_shown(cx)
+                .then(|| this.queue.read(cx).selected(cx));
             properties::show_selected(std::iter::once(view).chain(queue), window, cx);
         }))
         .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
@@ -520,7 +521,7 @@ impl Render for MainWindow {
                     .child(left)
                     .child(self.divider(Divider::Filter, &theme, cx))
                     .child(center)
-                    .when(self.queue_shown, |row| {
+                    .when(self.queue_shown(cx), |row| {
                         row.child(self.divider(Divider::Queue, &theme, cx)).child(
                             div()
                                 .w(px(self.queue_width))

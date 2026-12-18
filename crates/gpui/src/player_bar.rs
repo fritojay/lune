@@ -19,8 +19,8 @@ use crate::ticker::ticker;
 use crate::tooltip;
 use crate::ui_thread::GpuiThread;
 
-/// The queue button was toggled: whether the queue should show.
-pub struct QueueToggled(pub bool);
+/// The queue button was toggled: see `queue_shown`.
+pub struct QueueToggled;
 
 pub struct PlayerBar {
     pub player: Player,
@@ -387,7 +387,7 @@ impl Render for PlayerBar {
             }))
             .on_click(cx.listener(|bar, _, _, cx| {
                 bar.queue_shown = !bar.queue_shown;
-                cx.emit(QueueToggled(bar.queue_shown));
+                cx.emit(QueueToggled);
                 cx.notify();
             }));
         div()
