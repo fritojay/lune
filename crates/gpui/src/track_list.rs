@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ListAlignment,
-    ListState, Render, Window, canvas, div, img, list, prelude::*, px,
+    ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, canvas, div, img, list,
+    prelude::*, px,
 };
 
 use lune_core::SortColumn;
@@ -15,12 +16,16 @@ use lune_ui::services::covers;
 use lune_ui::services::session::{self, Change};
 use lune_ui::state::albums::{Album, AlbumList};
 use lune_ui::state::columns::{COLUMNS, SPACING};
+use lune_ui::state::playlists::Playlists;
+use lune_ui::state::track_selection::{Rows, TrackSelection};
 use lune_ui::state::window_layout::column_widths;
 
 use crate::filter_pane::FilterPane;
 use crate::icons::icon;
+use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::{PlayerBar, tool_button};
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
+use crate::track_menu;
 use crate::ui_thread::GpuiThread;
 
 pub struct TrackList {
@@ -31,6 +36,9 @@ pub struct TrackList {
     rows: ListState,
     filters: Entity<FilterPane>,
     player: Entity<PlayerBar>,
+    /// By the view's track index.
+    pub selection: TrackSelection,
+    menu: ContextMenu,
 }
 
 impl TrackList {
@@ -89,6 +97,8 @@ impl TrackList {
             rows,
             filters,
             player,
+            selection: TrackSelection::default(),
+            menu: ContextMenu::default(),
         }
     }
 
@@ -96,6 +106,7 @@ impl TrackList {
     fn refresh(&mut self, reset: bool) {
         let old = self.albums.len();
         self.albums = self.albums.reloaded();
+        self.selection.edit(Rows::clear);
         if reset {
             self.rows.reset(self.albums.len());
         } else {
@@ -109,6 +120,39 @@ impl TrackList {
             bar.player.play("view".to_owned(), row);
             cx.notify();
         });
+    }
+
+    /// Opens the track menu for the selected rows at `at`, with the
+    /// playlist's own items when a playlist shows.
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let rows: Vec<usize> = self.selection.rows().rows().collect();
+        let mut entries = track_menu::entries("view", &rows, &self.player, &self.filters, cx);
+        let browser = &self.filters.read(cx).browser;
+        if browser.source_kind() == "playlists" {
+            let reorderable = browser.reorderable();
+            let last = i32::try_from(browser.track_count()).unwrap_or(i32::MAX);
+            let rows: Vec<i32> = rows
+                .iter()
+                .map(|&row| i32::try_from(row).unwrap_or(i32::MAX))
+                .collect();
+            let (top, bottom) = (rows.clone(), rows.clone());
+            entries.extend([
+                Entry::Separator,
+                Entry::item("Remove from Playlist", move |_, _| {
+                    Playlists::default().remove_tracks(rows.clone());
+                }),
+                Entry::item("Move to Top", move |_, _| {
+                    Playlists::default().move_tracks(top.clone(), 0);
+                })
+                .disabled(!reorderable),
+                Entry::item("Move to Bottom", move |_, _| {
+                    Playlists::default().move_tracks(bottom.clone(), last);
+                })
+                .disabled(!reorderable),
+            ]);
+        }
+        self.menu = ContextMenu::open(entries, at, |list: &mut Self| &mut list.menu, window, cx);
+        cx.notify();
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -222,6 +266,7 @@ impl TrackList {
         let tracks = (0..count).map(|i| {
             let index = first + i;
             let now = playing == Some(i);
+            let selected = self.selection.rows().contains(index);
             let hover = theme.hover();
             let line = div()
                 .id(index)
@@ -232,13 +277,28 @@ impl TrackList {
                 .gap(px(SPACING as f32))
                 .px(px(CELL_INSET))
                 .when(i % 2 == 1, |line| line.bg(theme.stripe()))
-                .hover(move |s| s.bg(hover))
+                .when(!selected, |line| line.hover(move |s| s.bg(hover)))
                 .when(now, |line| line.text_color(theme.accent()))
+                .when(selected, |line| {
+                    line.bg(theme.highlight).text_color(theme.highlighted_text)
+                })
                 .on_click(cx.listener(move |list, event: &ClickEvent, _, cx| {
                     if event.click_count() == 2 {
                         list.play(index, cx);
+                    } else {
+                        let keys = event.modifiers();
+                        list.selection
+                            .edit(|rows| rows.click(index, keys.shift, keys.secondary()));
+                        cx.notify();
                     }
-                }));
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |list, event: &MouseDownEvent, window, cx| {
+                        list.selection.edit(|rows| rows.keep(index));
+                        list.open_menu(event.position, window, cx);
+                    }),
+                );
             line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
@@ -249,7 +309,7 @@ impl TrackList {
                 let cell = cell(column, width);
                 if now && def.is_some_and(|d| d.marks_playing) {
                     cell.child(icon("now-playing", px(14.), theme.accent()))
-                } else if def.is_some_and(|d| d.primary) || now {
+                } else if def.is_some_and(|d| d.primary) || now || selected {
                     cell.child(text)
                 } else {
                     cell.text_color(theme.muted()).child(text)
@@ -261,6 +321,31 @@ impl TrackList {
             return div().w_full().child(tracks).into_any_element();
         }
         let header = album.is_header().then(|| album_header(&album, &theme));
+        let album_tracks = album.album_track_count();
+        // The cover and header stand for the whole album, as in
+        // `AlbumDelegate.qml`. Only an album's first row has them, so its
+        // tracks start at `first`.
+        let whole_album = |id: &'static str, element: Div| {
+            element
+                .id((id, row))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |list, event: &MouseDownEvent, window, cx| {
+                        list.selection
+                            .edit(|rows| rows.select_range(first, album_tracks));
+                        list.open_menu(event.position, window, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |list, event: &ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        list.play(first, cx);
+                    }
+                }))
+        };
+        let header = header.map(|header| whole_album("album-header", div().child(header)));
+        let cover = album
+            .is_header()
+            .then(|| whole_album("album-cover", div().child(cover(&album, &theme))));
         div()
             .w_full()
             .flex()
@@ -268,12 +353,7 @@ impl TrackList {
             .px(px(ALBUM_PADDING))
             .when(album.is_header(), |row| row.pt(px(ALBUM_PADDING)))
             .when(album.is_footer(), |row| row.pb(px(ALBUM_PADDING)))
-            .child(
-                div()
-                    .w(px(COVER_SIZE))
-                    .flex_none()
-                    .children(album.is_header().then(|| cover(&album, &theme))),
-            )
+            .child(div().w(px(COVER_SIZE)).flex_none().children(cover))
             .child(
                 div()
                     .flex_1()
@@ -388,5 +468,6 @@ impl Render for TrackList {
             .child(self.header(&theme, cx))
             .child(self.headings(&theme, cx))
             .child(rows)
+            .children(self.menu.render())
     }
 }

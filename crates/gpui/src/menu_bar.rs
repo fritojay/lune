@@ -1,145 +1,87 @@
 //! The menu bar drawn in the window, where gpui has no native one (Linux
 //! and Windows): the menus `cx.set_menus` was given, as Qt Quick's MenuBar.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
-    App, Context, IntoElement, KeyBinding, OwnedMenu, OwnedMenuItem, Render, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    App, Context, DismissEvent, Entity, Focusable, IntoElement, KeyBinding, OwnedMenuItem, Render,
+    Subscription, Window, anchored, deferred, div, prelude::*, px,
 };
 
+use crate::menu::{Entry, PopupMenu};
 use crate::theme::Theme;
 
 #[derive(Default)]
 pub struct MenuBar {
     /// The open menu, by position.
-    open: Option<usize>,
-    /// Its open submenu, by item position.
-    submenu: Option<usize>,
+    open: Option<(usize, Entity<PopupMenu>, Subscription)>,
+    /// When a menu last closed, so the click on its title that closed it
+    /// doesn't open it again.
+    closed: Option<(usize, Instant)>,
 }
 
 impl MenuBar {
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = None;
-        self.submenu = None;
+    fn open(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = cx.get_menus().and_then(|menus| menus.into_iter().nth(i)) else {
+            return;
+        };
+        let entries = entries(menu.items, window);
+        let menu = cx.new(|cx| PopupMenu::new(entries, cx));
+        let previous = window.focused(cx);
+        let closed = cx.subscribe_in(
+            &menu,
+            window,
+            move |bar, _, _: &DismissEvent, window, cx| {
+                if let Some((i, ..)) = bar.open.take() {
+                    bar.closed = Some((i, Instant::now()));
+                }
+                if let Some(previous) = &previous {
+                    window.focus(previous, cx);
+                }
+                cx.notify();
+            },
+        );
+        window.focus(&menu.focus_handle(cx), cx);
+        self.open = Some((i, menu, closed));
         cx.notify();
-    }
-
-    fn panel(
-        &self,
-        items: &[OwnedMenuItem],
-        top_level: bool,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let mut panel = div()
-            .min_w(px(180.))
-            .py(px(4.))
-            .bg(theme.base)
-            // Not the highlighted text of the item a submenu opens from.
-            .text_color(theme.text)
-            .border_1()
-            .border_color(theme.border)
-            .rounded_sm()
-            .shadow_md()
-            // Nothing under a menu takes the pointer.
-            .occlude()
-            .flex()
-            .flex_col();
-        for (i, item) in items.iter().enumerate() {
-            panel = match item {
-                OwnedMenuItem::Separator => {
-                    panel.child(div().my(px(4.)).h(px(1.)).bg(theme.border))
-                }
-                OwnedMenuItem::Action {
-                    name,
-                    action,
-                    checked,
-                    disabled,
-                    ..
-                } => {
-                    let shortcut = window
-                        .highest_precedence_binding_for_action(action.as_ref())
-                        .map(|binding| shortcut_text(&binding));
-                    let row = row(i, name.clone().into(), *checked, shortcut, *disabled, theme);
-                    let row = if *disabled {
-                        row
-                    } else {
-                        let action = action.boxed_clone();
-                        row.on_click(cx.listener(move |bar, _, window, cx| {
-                            bar.close(cx);
-                            window.dispatch_action(action.boxed_clone(), cx);
-                        }))
-                    };
-                    panel.child(row.when(top_level, |row| {
-                        row.on_hover(cx.listener(|bar, hovered, _, cx| {
-                            if *hovered {
-                                bar.submenu = None;
-                                cx.notify();
-                            }
-                        }))
-                    }))
-                }
-                OwnedMenuItem::Submenu(menu) => {
-                    let open = top_level && self.submenu == Some(i);
-                    let row = row(i, menu.name.clone(), false, None, menu.disabled, theme)
-                        .relative()
-                        .when(open, |row| row.bg(theme.hover()))
-                        .child(div().absolute().right(px(8.)).child("›"))
-                        .on_hover(cx.listener(move |bar, hovered, _, cx| {
-                            if *hovered {
-                                bar.submenu = Some(i);
-                                cx.notify();
-                            }
-                        }))
-                        .when(open, |row| {
-                            row.child(div().absolute().left_full().top(px(-5.)).child(self.panel(
-                                &menu.items,
-                                false,
-                                theme,
-                                window,
-                                cx,
-                            )))
-                        });
-                    panel.child(row)
-                }
-                OwnedMenuItem::SystemMenu(_) => panel,
-            };
-        }
-        panel
     }
 }
 
-/// A menu item: a check column, its name, and its shortcut.
-fn row(
-    i: usize,
-    name: SharedString,
-    checked: bool,
-    shortcut: Option<String>,
-    disabled: bool,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let hover = theme.highlight;
-    let hover_text = theme.highlighted_text;
-    div()
-        .id(("menu-item", i))
-        .h(px(26.))
-        .pl(px(6.))
-        .pr(px(24.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .whitespace_nowrap()
-        .when(disabled, |row| row.text_color(theme.tint(0.4)))
-        .when(!disabled, |row| {
-            row.hover(move |s| s.bg(hover).text_color(hover_text))
+/// The menu's items, which dispatch their actions to the focused element.
+fn entries(items: Vec<OwnedMenuItem>, window: &Window) -> Vec<Entry> {
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            OwnedMenuItem::Separator => Some(Entry::Separator),
+            OwnedMenuItem::Submenu(menu) => {
+                Some(Entry::submenu(menu.name, entries(menu.items, window)).disabled(menu.disabled))
+            }
+            OwnedMenuItem::Action {
+                name,
+                action,
+                checked,
+                disabled,
+                ..
+            } => {
+                let shortcut = window
+                    .highest_precedence_binding_for_action(action.as_ref())
+                    .map(|binding| shortcut_text(&binding));
+                Some(
+                    Entry::item(name, move |window, cx| {
+                        window.dispatch_action(action.boxed_clone(), cx);
+                    })
+                    .checked(checked)
+                    .disabled(disabled)
+                    .shortcut(shortcut),
+                )
+            }
+            OwnedMenuItem::SystemMenu(_) => None,
         })
-        .child(div().w(px(18.)).child(if checked { "✓" } else { "" }))
-        .child(div().flex_1().child(name))
-        .children(shortcut.map(|text| div().pl(px(24.)).text_color(theme.muted()).child(text)))
+        .collect()
 }
 
 /// A binding as menus show it on Linux and Windows, such as "Ctrl+Q".
-fn shortcut_text(binding: &KeyBinding) -> String {
+pub fn shortcut_text(binding: &KeyBinding) -> String {
     binding
         .keystrokes()
         .iter()
@@ -167,46 +109,55 @@ fn shortcut_text(binding: &KeyBinding) -> String {
 impl Render for MenuBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let menus: Vec<OwnedMenu> = cx.get_menus().unwrap_or_default();
+        let names: Vec<_> = cx
+            .get_menus()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|menu| menu.name)
+            .collect();
         let hover = theme.hover();
-        let mut bar = div().flex().items_center().px(px(2.)).bg(theme.window);
-        for (i, menu) in menus.iter().enumerate() {
-            let open = self.open == Some(i);
-            let title = div()
-                .id(("menu", i))
-                .relative()
-                .px(px(8.))
-                .py(px(4.))
-                .cursor_default()
-                .when(open, |t| t.bg(hover))
-                .hover(move |s| s.bg(hover))
-                .child(menu.name.clone())
-                .on_click(cx.listener(move |bar, _, _, cx| {
-                    bar.open = if bar.open == Some(i) { None } else { Some(i) };
-                    bar.submenu = None;
-                    cx.notify();
-                }))
-                // Once one menu is open, pointing at another opens that one.
-                .on_hover(cx.listener(move |bar, hovered, _, cx| {
-                    if *hovered && bar.open.is_some_and(|open| open != i) {
-                        bar.open = Some(i);
-                        bar.submenu = None;
-                        cx.notify();
-                    }
-                }));
-            let title = if open {
-                let panel = self
-                    .panel(&menu.items, true, &theme, window, cx)
-                    .on_mouse_down_out(cx.listener(|bar, _, _, cx| bar.close(cx)));
-                title.child(div().absolute().left_0().top_full().child(
-                    deferred(anchored().offset(point(px(0.), px(0.))).child(panel)).priority(2),
-                ))
-            } else {
-                title
-            };
-            bar = bar.child(title);
-        }
-        bar
+        let open = self.open.as_ref().map(|(i, menu, _)| (*i, menu.clone()));
+        div()
+            .flex()
+            .items_center()
+            .px(px(2.))
+            .bg(theme.window)
+            .children(names.into_iter().enumerate().map(|(i, name)| {
+                let menu = open
+                    .as_ref()
+                    .filter(|(open, _)| *open == i)
+                    .map(|(_, menu)| menu.clone());
+                div()
+                    .id(("menu", i))
+                    .relative()
+                    .px(px(8.))
+                    .py(px(4.))
+                    .cursor_default()
+                    .when(menu.is_some(), |t| t.bg(hover))
+                    .hover(move |s| s.bg(hover))
+                    .child(name)
+                    .on_click(cx.listener(move |bar, _, window, cx| {
+                        let just_closed = bar.closed.take().is_some_and(|(closed, at)| {
+                            closed == i && at.elapsed() < Duration::from_millis(300)
+                        });
+                        if !just_closed {
+                            bar.open(i, window, cx);
+                        }
+                    }))
+                    // Once one menu is open, pointing at another opens that one.
+                    .on_hover(cx.listener(move |bar, hovered, window, cx| {
+                        if *hovered && bar.open.as_ref().is_some_and(|(open, ..)| *open != i) {
+                            bar.open(i, window, cx);
+                        }
+                    }))
+                    .children(menu.map(|menu| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_full()
+                            .child(deferred(anchored().child(menu)).priority(2))
+                    }))
+            }))
     }
 }
 

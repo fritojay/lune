@@ -4,6 +4,7 @@
 mod filter_pane;
 mod grouping_bar;
 mod icons;
+mod menu;
 mod menu_bar;
 mod menus;
 mod now_playing_cover;
@@ -13,6 +14,7 @@ mod search_field;
 mod slider;
 mod theme;
 mod track_list;
+mod track_menu;
 mod ui_thread;
 mod window;
 

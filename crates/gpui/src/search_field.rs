@@ -8,7 +8,7 @@ use gpui::{
 use gpui_elements::editable_text::actions::Escape;
 use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
 
-use crate::filter_pane::FilterPane;
+use crate::filter_pane::{FilterPane, SearchCleared};
 use crate::icons::icon;
 use crate::theme::Theme;
 
@@ -19,12 +19,15 @@ pub struct SearchField {
 impl SearchField {
     pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+        let searched = filters.clone();
         cx.subscribe(&text, move |_, text, _: &TextChanged, cx| {
             let search = text.read(cx).as_str().to_owned();
-            filters.update(cx, |filters, cx| filters.set_search(search, cx));
+            searched.update(cx, |filters, cx| filters.set_search(search, cx));
             cx.notify();
         })
         .detach();
+        cx.subscribe(&filters, |field, _, _: &SearchCleared, cx| field.clear(cx))
+            .detach();
         Self { text }
     }
 

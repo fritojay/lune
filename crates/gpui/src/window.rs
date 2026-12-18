@@ -63,7 +63,7 @@ impl MainWindow {
         let search = cx.new(|cx| SearchField::new(filters.clone(), cx));
         let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), cx));
         let tracks = cx.new(|cx| TrackList::new(filters.clone(), player.clone(), cx));
-        let queue = cx.new(|cx| QueuePane::new(player.clone(), cx));
+        let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
         cx.observe(&filters, |window, _, cx| window.update_menus(cx))
             .detach();
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {

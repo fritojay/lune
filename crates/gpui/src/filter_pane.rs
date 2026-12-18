@@ -21,6 +21,11 @@ use crate::ui_thread::GpuiThread;
 /// Every row the same, as `uniform_list` needs.
 const ROW_HEIGHT: f32 = 28.;
 
+/// The search was cleared other than from the field, which empties it.
+pub struct SearchCleared;
+
+impl gpui::EventEmitter<SearchCleared> for FilterPane {}
+
 pub struct FilterPane {
     pub browser: Browser,
     scroll: UniformListScrollHandle,
@@ -76,6 +81,16 @@ impl FilterPane {
     pub fn set_search(&mut self, text: String, cx: &mut Context<Self>) {
         if self.browser.set_search(text) {
             self.rebuild(true);
+        }
+        cx.notify();
+    }
+
+    /// Shows the album of track `track_id`, clearing the search, as
+    /// `Filters.showAlbum`.
+    pub fn show_album(&mut self, track_id: i64, cx: &mut Context<Self>) {
+        if self.browser.show_album(track_id) {
+            self.rebuild(true);
+            cx.emit(SearchCleared);
         }
         cx.notify();
     }
