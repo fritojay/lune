@@ -2,9 +2,9 @@
 //! transport, the volume and the queue button, and the seek bar.
 
 use gpui::{
-    Anchor, App, Context, Div, EventEmitter, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    MouseButton, Render, Rgba, SharedString, Stateful, WeakEntity, Window, anchored, deferred, div,
-    point, prelude::*, px,
+    Anchor, App, Context, Div, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    Render, Rgba, SharedString, Stateful, WeakEntity, Window, anchored, deferred, div, point,
+    prelude::*, px,
 };
 
 use lune_core::Repeat;
@@ -15,6 +15,7 @@ use lune_ui::state::player::Player;
 use crate::icons::icon;
 use crate::slider::slider;
 use crate::theme::Theme;
+use crate::ticker::ticker;
 use crate::tooltip;
 use crate::ui_thread::GpuiThread;
 
@@ -395,15 +396,15 @@ impl Render for PlayerBar {
             .bg(theme.window)
             // Stops a click in the bar from reaching the list behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(div().font_weight(FontWeight::BOLD).child(heading))
-                    .children(detail.map(|d| div().text_color(theme.muted()).child(d))),
-            )
+            .child(ticker(
+                "now-playing",
+                heading,
+                detail,
+                self.player.playing(),
+                &theme,
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .relative()

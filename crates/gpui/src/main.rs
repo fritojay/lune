@@ -26,6 +26,7 @@ mod shortcuts;
 mod single_instance;
 mod slider;
 mod theme;
+mod ticker;
 mod tooltip;
 mod track_list;
 mod track_menu;
