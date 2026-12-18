@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use lune_core::{Catalog, FolderScan, MissingTrack};
 
+use crate::platform::document_portal::{self, Resolved};
 use crate::services::covers;
 use crate::services::format;
 use crate::services::library::connections;
@@ -169,7 +170,21 @@ impl Library {
         self.folders.iter().map(|f| f.path.clone()).collect()
     }
 
+    /// Adds `folder`, by its real path if the Flatpak's folder picker gave
+    /// a document portal path for it.
     pub fn add_folder(&self, folder: PathBuf) {
+        let folder = match document_portal::resolve(folder) {
+            Resolved::Real(folder) => folder,
+            Resolved::Unwatched(folder) => {
+                session::report_error(&format!(
+                    "Lune can read {} only through the Flatpak's document portal, so changes \
+                     to it show only after the next scan. To have them show as they happen, \
+                     give Lune access to the folder with `flatpak override` and add it again.",
+                    folder.display()
+                ));
+                folder
+            }
+        };
         self.send(Job::AddFolder(folder));
     }
 
