@@ -379,6 +379,7 @@ pub fn frame(
         .child(body)
         .child(
             div()
+                .flex_none()
                 .flex()
                 .justify_end()
                 .gap_2()

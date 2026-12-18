@@ -7,8 +7,8 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, IntoElement, Pixels, Render, SharedString,
-    WeakEntity, Window, canvas, div, point, prelude::*, px,
+    App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, ScrollHandle,
+    SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 use lune_core::{ColorScheme, PREAMP_DB, ReplayGainMode, SortOrder, UNTAGGED_DB};
 use lune_ui::state::library::{scan_times, shown_path};
@@ -20,6 +20,7 @@ use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::error_lists;
 use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
+use crate::scroll_bar::with_bar;
 use crate::slider::slider;
 use crate::theme::{self, Theme, scaled};
 use crate::tooltip;
@@ -91,6 +92,8 @@ pub struct PreferencesDialog {
     /// The gain slider being dragged and its value: saved once, on release,
     /// as each change decodes the playing track again.
     dragging: Option<(Gain, f32)>,
+    body_scroll: ScrollHandle,
+    folders_scroll: ScrollHandle,
 }
 
 /// Shows Preferences, with the audio outputs listed again.
@@ -112,6 +115,8 @@ pub fn open(
             output_bounds: Rc::default(),
             gain_mode_bounds: Rc::default(),
             dragging: None,
+            body_scroll: ScrollHandle::new(),
+            folders_scroll: ScrollHandle::new(),
         }
     });
     let focus = view.read(cx).focus.clone();
@@ -144,7 +149,7 @@ impl PreferencesDialog {
         );
     }
 
-    fn folders(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn folders(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let library = &self.library.read(cx).library;
         let rows: Vec<_> = library
             .folders()
@@ -188,10 +193,9 @@ impl PreferencesDialog {
             })
             .collect();
         let empty = rows.is_empty();
-        div()
+        let list = div()
             .id("folders")
             .max_h(px(200.))
-            .overflow_y_scroll()
             .border_1()
             .border_color(theme.border)
             .bg(theme.base)
@@ -203,10 +207,16 @@ impl PreferencesDialog {
                     .text_color(theme.tint(0.6))
                     .child("No folders yet")
             })
-            .children(rows)
+            .children(rows);
+        with_bar("folders-bar", list, &self.folders_scroll, theme, window, cx)
     }
 
-    fn library_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    fn library_section(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let library = &self.library.read(cx).library;
         let left_out = library.left_out().to_owned();
         let has_folders = !library.folders().is_empty();
@@ -218,17 +228,18 @@ impl PreferencesDialog {
                 theme,
             )
             .into_any_element(),
-            self.folders(theme, cx).into_any_element(),
+            self.folders(theme, window, cx).into_any_element(),
             div()
-                .when(left_out.is_empty(), |row| row.hidden())
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().flex_1().text_color(theme.muted()).child(left_out))
-                .child(
-                    flat_button("show-left-out", "Show Files…", theme)
-                        .on_click(|_, window, cx| error_lists::show_left_out(window, cx)),
-                )
+                .when(!left_out.is_empty(), |row| {
+                    row.flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().text_color(theme.muted()).child(left_out))
+                        .child(
+                            flat_button("show-left-out", "Show Files…", theme)
+                                .on_click(|_, window, cx| error_lists::show_left_out(window, cx)),
+                        )
+                })
                 .into_any_element(),
             div()
                 .flex()
@@ -579,7 +590,7 @@ impl Render for PreferencesDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
         let sections = [
-            self.library_section(&theme, cx),
+            self.library_section(&theme, window, cx),
             self.scan_section(&theme, cx),
             self.output_section(&theme, cx),
             self.gain_section(&theme, cx),
@@ -596,8 +607,8 @@ impl Render for PreferencesDialog {
             .id("preferences-body")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .px(px(16.))
+            .pb(px(16.))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -607,6 +618,12 @@ impl Render for PreferencesDialog {
                     .into_iter()
                     .map(|item| div().flex_none().child(item)),
             );
+        // A column, so the body can take the height the frame leaves it.
+        let body = with_bar("body-bar", body, &self.body_scroll, &theme, window, cx)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col();
         let close = button("close-preferences", "Close", true, true, &theme)
             .on_click(|_, window, cx| dialog::close(window, cx))
             .into_any_element();

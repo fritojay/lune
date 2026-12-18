@@ -47,6 +47,12 @@ impl TrackList {
         } else {
             self.grid_rows.splice(0..old, self.grid.row_count());
         }
+        // So the scroll bar fits all the rows before they are drawn. A clone
+        // shares the list's state.
+        let _ = self
+            .grid_rows
+            .clone()
+            .with_uniform_item_height(px(TILE_HEIGHT));
     }
 
     /// Loads the open album's tracks for its panel.

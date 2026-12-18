@@ -30,6 +30,7 @@ use crate::menu::{ContextMenu, Entry};
 use crate::menus::SetSort;
 use crate::player_bar::{PlayerBar, tool_button};
 use crate::reorder::{self, DraggedRows};
+use crate::scroll_bar::scroll_bar;
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::tooltip;
 use crate::track_menu;
@@ -55,6 +56,9 @@ pub struct TrackList {
     pub album_grid: bool,
     /// Whether the grid shows: it does for albums, not a flat list.
     grid_shown: bool,
+    /// Whether the rows have had their height estimate since they were
+    /// reloaded, which needs to know if the view is flat.
+    estimated: bool,
     grid: AlbumGrid,
     grid_rows: ListState,
     /// The grid's width at the last frame, which decides its columns.
@@ -62,6 +66,9 @@ pub struct TrackList {
     /// The album open in the grid, for its panel.
     open_album: AlbumList,
 }
+
+/// An album header's height, as drawn: its title and details lines.
+const HEADER_HEIGHT: f32 = 52.;
 
 impl TrackList {
     /// Each shown column's width, as `WindowLayout.columnWidths`: hideable
@@ -141,6 +148,7 @@ impl TrackList {
             drop_row: None,
             album_grid: session::saved_window().album_grid,
             grid_shown: false,
+            estimated: false,
             grid: AlbumGrid::default(),
             grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_width: Rc::new(Cell::new(0.)),
@@ -168,6 +176,7 @@ impl TrackList {
         } else {
             self.rows.splice(0..old, self.albums.len());
         }
+        self.estimated = false;
     }
 
     fn play(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -371,6 +380,36 @@ impl TrackList {
 
     /// Row `row` of the list, or with `panel` of the album open in the
     /// grid, which is never flat and can't be reordered.
+    /// The average height of the rows, as [`Self::album_row`] lays them
+    /// out: a header and padding where an album starts, the cover's height at
+    /// least, padding where it ends.
+    fn row_estimate(&self, flat: bool) -> f32 {
+        let count = self.albums.len();
+        if count == 0 {
+            return ROW_HEIGHT;
+        }
+        let total: f32 = (0..count)
+            .filter_map(|row| self.albums.get(row))
+            .map(|album| {
+                let tracks = album.track_count() as f32 * ROW_HEIGHT;
+                if flat {
+                    return tracks;
+                }
+                let (top, bottom) = (album.is_header(), album.is_footer());
+                let mut height = if top {
+                    (HEADER_HEIGHT + tracks).max(COVER_SIZE) + ALBUM_PADDING
+                } else {
+                    tracks
+                };
+                if bottom {
+                    height += ALBUM_PADDING;
+                }
+                height
+            })
+            .sum();
+        total / count as f32
+    }
+
     fn album_row(
         &self,
         row: usize,
@@ -643,7 +682,17 @@ fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let grid_shown = self.album_grid && !self.filters.read(cx).browser.flat();
+        let flat = self.filters.read(cx).browser.flat();
+        if !self.estimated {
+            self.estimated = true;
+            // So the scroll bar fits all the rows before they are drawn. A
+            // clone shares the list's state.
+            let _ = self
+                .rows
+                .clone()
+                .with_uniform_item_height(px(self.row_estimate(flat)));
+        }
+        let grid_shown = self.album_grid && !flat;
         if grid_shown != self.grid_shown {
             self.grid_shown = grid_shown;
             self.reload_grid(true);
@@ -665,10 +714,13 @@ impl Render for TrackList {
                     .size_full(),
                 )
                 .child(measure(self.grid_width.clone()))
+                .child(scroll_bar("grid-bar", &self.grid_rows, &theme, window, cx))
         } else {
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
+                .child(scroll_bar("rows-bar", &self.rows, &theme, window, cx))
                 .child(
                     list(
                         self.rows.clone(),

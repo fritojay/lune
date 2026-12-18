@@ -19,6 +19,7 @@ use crate::icons::icon;
 use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::PlayerBar;
 use crate::reorder::{self, DraggedRows};
+use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
 use crate::tooltip;
 use crate::track_list::empty_hint;
@@ -305,6 +306,14 @@ impl Render for QueuePane {
                 ))
             })
             .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    // Empty, it leaves the pane to the hint.
+                    .when(count == 0, |list| list.flex_none().h_0())
+                    .child(scroll_bar("queue-bar", &self.scroll, &theme, window, cx))
+                    .child(
                 uniform_list(
                     "queue",
                     count,
@@ -313,10 +322,7 @@ impl Render for QueuePane {
                     }),
                 )
                 .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0()
-                // Empty, it leaves the pane to the hint.
-                .when(count == 0, |list| list.flex_none().h_0())
+                .size_full()
                 .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
                     if let Some(to) = pane.drop_row.take() {
                         let rows = dragged.0.iter().map(|&row| row_number(row)).collect();
@@ -326,6 +332,7 @@ impl Render for QueuePane {
                         });
                     }
                 })),
+                    ),
             )
             .children(self.menu.render())
     }

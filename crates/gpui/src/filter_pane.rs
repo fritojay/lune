@@ -18,6 +18,7 @@ use lune_ui::state::playlists::Playlists;
 
 use crate::menu::ContextMenu;
 use crate::playlists;
+use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
 use crate::ui_thread::GpuiThread;
 
@@ -316,16 +317,22 @@ impl Render for FilterPane {
             .on_action(cx.listener(|pane, _: &SelectNext, _, cx| pane.step(true, cx)))
             .children(new_playlist)
             .child(
-                uniform_list(
-                    "filters",
-                    self.len(),
-                    cx.processor(move |pane, range: Range<usize>, _window, cx| {
-                        pane.rows(range, &theme, cx)
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0(),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list(
+                            "filters",
+                            self.len(),
+                            cx.processor(move |pane, range: Range<usize>, _window, cx| {
+                                pane.rows(range, &theme, cx)
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    )
+                    .child(scroll_bar("filters-bar", &self.scroll, &theme, window, cx)),
             )
             .children(self.menu.render())
     }

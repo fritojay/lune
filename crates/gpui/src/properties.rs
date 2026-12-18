@@ -3,12 +3,13 @@
 
 use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, FocusHandle, FontWeight, Global, IntoElement,
-    Render, Window, div, prelude::*, px, relative,
+    Render, ScrollHandle, Window, div, prelude::*, px, relative,
 };
 use lune_ui::state::properties::{GONE, Reader, Shown, UNREADABLE, selected_track};
 
 use crate::dates;
 use crate::dialog::{self, button, frame, overlay};
+use crate::scroll_bar::with_bar;
 use crate::theme::Theme;
 use crate::ui_thread::GpuiThread;
 
@@ -21,6 +22,7 @@ pub struct Properties {
     reader: Reader,
     shown: Shown,
     loading: bool,
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
@@ -66,6 +68,7 @@ fn dialog_view(cx: &mut App) -> Entity<Properties> {
         reader: Reader::default(),
         shown: Shown::default(),
         loading: false,
+        scroll: ScrollHandle::new(),
         focus: cx.focus_handle(),
     });
     cx.set_global(Open(view.clone()));
@@ -90,6 +93,7 @@ impl Properties {
     /// before it are dropped.
     fn open(&mut self, shown: Shown, loading: bool) -> u64 {
         let generation = self.reader.next_generation();
+        self.scroll.set_offset(gpui::Point::default());
         self.shown = shown;
         self.loading = loading;
         generation
@@ -189,17 +193,24 @@ impl Render for Properties {
                     .child(heading),
             )
             .child(
-                div()
-                    .id("properties-rows")
-                    .h(px(420.))
-                    .flex_shrink(1.)
-                    .min_h(px(120.))
-                    .overflow_y_scroll()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.base)
-                    .pb(px(8.))
-                    .children(rows),
+                with_bar(
+                    "rows-bar",
+                    div()
+                        .id("properties-rows")
+                        .size_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.base)
+                        .pb(px(8.))
+                        .children(rows),
+                    &self.scroll,
+                    &theme,
+                    window,
+                    cx,
+                )
+                .h(px(420.))
+                .flex_shrink(1.)
+                .min_h(px(120.)),
             )
             .child(
                 div()

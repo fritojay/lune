@@ -20,6 +20,7 @@ mod preferences;
 mod properties;
 mod queue_pane;
 mod reorder;
+mod scroll_bar;
 mod search_field;
 mod shortcuts;
 mod slider;

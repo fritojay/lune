@@ -17,6 +17,7 @@ use crate::controls::{explanation, flat_button, heading};
 use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::library::LibraryState;
+use crate::scroll_bar::with_bar;
 use crate::theme::{Theme, scaled};
 use crate::ui_thread::GpuiThread;
 
@@ -25,15 +26,15 @@ fn list(
     id: &'static str,
     rows: Vec<AnyElement>,
     empty: &'static str,
+    scroll: &ScrollHandle,
     theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
     let none = rows.is_empty();
-    div()
+    let list = div()
         .id(id)
-        .h(px(360.))
-        .flex_shrink(1.)
-        .min_h(px(120.))
-        .overflow_y_scroll()
+        .size_full()
         .border_1()
         .border_color(theme.border)
         .bg(theme.base)
@@ -44,7 +45,11 @@ fn list(
                 .text_color(theme.tint(0.6))
                 .child(empty)
         })
-        .children(rows)
+        .children(rows);
+    with_bar("list-bar", list, scroll, theme, window, cx)
+        .h(px(360.))
+        .flex_shrink(1.)
+        .min_h(px(120.))
 }
 
 /// The dialog's frame with only Close, `width` wide.
@@ -74,6 +79,7 @@ fn body() -> gpui::Div {
 pub struct Unavailable {
     library: Entity<LibraryState>,
     rows: Vec<missing::MissingRow>,
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
@@ -90,6 +96,7 @@ pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: 
         Unavailable {
             library,
             rows: missing::rows(),
+            scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
         }
     });
@@ -212,7 +219,15 @@ impl Render for Unavailable {
                 "These files were in your library but can no longer be found, for example because a drive is disconnected or the files were moved or deleted. They are hidden from the library and come back if the files reappear. Removing one forgets it and its play history, and takes it out of the queue and your playlists; your files are not touched.",
                 &theme,
             ))
-            .child(list("unavailable", rows, "No unavailable tracks", &theme))
+            .child(list(
+                "unavailable",
+                rows,
+                "No unavailable tracks",
+                &self.scroll,
+                &theme,
+                window,
+                cx,
+            ))
             .child(
                 div().flex_none().flex().child(
                     button("remove-all", "Remove All…", false, any, &theme).on_click(
@@ -229,6 +244,7 @@ impl Render for Unavailable {
 }
 
 pub struct LeftOut {
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
@@ -237,6 +253,7 @@ pub fn show_left_out(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         session::on_change(GpuiThread::new(cx), Change::LeftOut, |_: &mut LeftOut| {});
         LeftOut {
+            scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
         }
     });
@@ -245,7 +262,7 @@ pub fn show_left_out(window: &mut Window, cx: &mut App) {
 }
 
 impl Render for LeftOut {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
         let rows = session::left_out()
             .iter()
@@ -267,7 +284,15 @@ impl Render for LeftOut {
                 "These are in your library folders but not in your library. Files that couldn't be opened or whose tags couldn't be read are tried again at every scan. Your files are not touched.",
                 &theme,
             ))
-            .child(list("left-out", rows, "All files were added", &theme));
+            .child(list(
+                "left-out",
+                rows,
+                "All files were added",
+                &self.scroll,
+                &theme,
+                window,
+                cx,
+            ));
         framed("Files Not Added", 720., &self.focus, body, &theme)
     }
 }
@@ -361,20 +386,26 @@ impl Render for Log {
                 )
             })
             .child(
-                div()
-                    .id("log")
-                    .track_scroll(&self.scroll)
-                    .h(px(360.))
-                    .flex_shrink(1.)
-                    .min_h(px(120.))
-                    .overflow_y_scroll()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.base)
-                    .p(px(6.))
-                    .font_family(monospace)
-                    .text_size(scaled(0.85))
-                    .child(self.text.clone()),
+                with_bar(
+                    "log-bar",
+                    div()
+                        .id("log")
+                        .size_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.base)
+                        .p(px(6.))
+                        .font_family(monospace)
+                        .text_size(scaled(0.85))
+                        .child(self.text.clone()),
+                    &self.scroll,
+                    &theme,
+                    window,
+                    cx,
+                )
+                .h(px(360.))
+                .flex_shrink(1.)
+                .min_h(px(120.)),
             )
             .child(
                 div()
