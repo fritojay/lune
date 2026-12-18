@@ -1,0 +1,149 @@
+//! The main window, as `main.qml`: the error banner and the grouping bar
+//! over the filter pane, the track pane with the now-playing bar, and the
+//! queue.
+
+use gpui::{Context, Entity, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+
+use lune_ui::state::library::Library;
+
+use crate::filter_pane::FilterPane;
+use crate::grouping_bar::GroupingBar;
+use crate::now_playing_cover::NowPlayingCover;
+use crate::player_bar::{PlayerBar, QueueToggled};
+use crate::queue_pane::QueuePane;
+use crate::theme::{TEXT_SIZE, Theme};
+use crate::track_list::TrackList;
+use crate::ui_thread::GpuiThread;
+
+pub struct MainWindow {
+    library: Library,
+    grouping: Entity<GroupingBar>,
+    filters: Entity<FilterPane>,
+    cover: Entity<NowPlayingCover>,
+    tracks: Entity<TrackList>,
+    player: Entity<PlayerBar>,
+    queue: Entity<QueuePane>,
+    queue_shown: bool,
+}
+
+impl MainWindow {
+    /// Loads the library, opens the audio output, and follows changes, in
+    /// the order the Qt window starts them.
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut library = Library::default();
+        library.init(
+            GpuiThread::new(cx),
+            |window: &mut Self, update| window.library.apply(update),
+            |window: &mut Self, message| window.library.set_error(message),
+        );
+        let player = cx.new(PlayerBar::new);
+        let filters = cx.new(FilterPane::new);
+        let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
+        let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), cx));
+        let tracks = cx.new(|cx| TrackList::new(filters.clone(), player.clone(), cx));
+        let queue = cx.new(|cx| QueuePane::new(player.clone(), cx));
+        cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
+            window.queue_shown = *shown;
+            cx.notify();
+        })
+        .detach();
+        Self {
+            library,
+            grouping,
+            filters,
+            cover,
+            tracks,
+            player,
+            queue,
+            queue_shown: true,
+        }
+    }
+
+    fn error_banner(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let error = self.library.error();
+        if error.is_empty() {
+            return None;
+        }
+        let hover = theme.hover();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(8.))
+                .bg(theme.warning_tint())
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme.warning)
+                        .text_color(gpui::white())
+                        .text_size(px(11.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child("!"),
+                )
+                .child(div().flex_1().child(SharedString::from(error.to_owned())))
+                .child(
+                    div()
+                        .id("dismiss")
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child("Dismiss")
+                        .on_click(cx.listener(|window, _, _, cx| {
+                            window.library.clear_error();
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(window);
+        let left = div()
+            .w(px(250.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(div().flex_1().min_h_0().child(self.filters.clone()))
+            .child(self.cover.clone());
+        let center = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(self.tracks.clone()))
+            .child(self.player.clone());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.window)
+            .text_color(theme.text)
+            .text_size(px(TEXT_SIZE))
+            .children(self.error_banner(&theme, cx))
+            .child(self.grouping.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(left)
+                    .child(center)
+                    .when(self.queue_shown, |row| row.child(self.queue.clone())),
+            )
+    }
+}

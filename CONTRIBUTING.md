@@ -32,6 +32,7 @@ Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cook
   - `qt.rs`: `QtThread`, a Qt Bridge thread handle as a `UiThread`, and file URLs.
   - `platform/`: desktop integration through Qt: the clipboard, the color scheme, the desktop entry, and one app per library.
   - `main.rs` starts the app; `logging.rs` adds Qt's messages to the log; `property.rs` has `set!`, which notifies QML only of a change.
+- `crates/gpui`: a second UI, on gpui-ce, over `crates/ui`, being evaluated as the Qt UI's replacement. It is its own Cargo workspace (see DEVELOPMENT.md). Each view is a gpui entity holding a `lune_ui::state` part; `ui_thread.rs` makes an entity a `UiThread`.
 
   A new QML object needs `.register::<T>()` in `main.rs`. Qt Bridge has no constructor hook, so an object that subscribes to changes does it in an `init()` or `watch()` slot that QML calls from `Component.onCompleted`. A new raw bridge file goes in `qml/` and in `build.rs`'s list.
 

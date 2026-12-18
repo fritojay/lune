@@ -198,6 +198,11 @@ impl AlbumList {
         self.rows.len()
     }
 
+    /// The columns each track row shows, in order.
+    pub fn shown_columns(&self) -> &[SortColumn] {
+        &self.shown_columns
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

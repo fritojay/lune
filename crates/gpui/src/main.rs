@@ -1,0 +1,95 @@
+//! Lune on gpui-ce: the same library, playback, and state as the Qt app
+//! (`lune-app`), through `lune-ui`.
+
+mod filter_pane;
+mod grouping_bar;
+mod icons;
+mod now_playing_cover;
+mod player_bar;
+mod queue_pane;
+mod slider;
+mod theme;
+mod track_list;
+mod ui_thread;
+mod window;
+
+use std::time::Instant;
+
+use anyhow::bail;
+use gpui::{
+    App, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
+
+use lune_ui::services::session;
+use lune_ui::{config, logging};
+
+use crate::window::MainWindow;
+
+fn main() -> anyhow::Result<()> {
+    let started = Instant::now();
+    logging::init();
+    run(started).inspect_err(|err| {
+        if !logging::HAS_CONSOLE {
+            tracing::error!("{err:#}");
+        }
+    })
+}
+
+fn run(started: Instant) -> anyhow::Result<()> {
+    let config = config::from_command_line(started)?;
+    // Held until the app quits.
+    let _lock = match lune_core::lock_library(&config.db_path) {
+        Ok(lock) => lock,
+        Err(lune_core::CoreError::LibraryInUse(_)) => {
+            tracing::warn!("another Lune has the library open; quitting");
+            return Ok(());
+        }
+        Err(err) => bail!("couldn't lock the library: {err}"),
+    };
+    config::set(config)?;
+    #[cfg(target_os = "linux")]
+    lune_pulse_cookie::ensure();
+
+    gpui_platform::application()
+        .with_assets(icons::Icons)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(|cx: &mut App| {
+            cx.on_app_quit(|_| {
+                save_on_quit();
+                async {}
+            })
+            .detach();
+            // Not from this callback: gpui-ce 0.3.0 on macOS calls it while
+            // holding its platform lock, which opening a window takes too, so
+            // it would wait forever (gpui-ce/gpui-ce#432). This runs just
+            // after the callback returns.
+            cx.spawn(async |cx| cx.update(open_main_window)).detach();
+        });
+    Ok(())
+}
+
+fn open_main_window(cx: &mut App) {
+    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Lune".into()),
+            ..Default::default()
+        }),
+        app_id: Some("lune-gpui".into()),
+        ..Default::default()
+    };
+    if let Err(err) = cx.open_window(options, |_, cx| cx.new(MainWindow::new)) {
+        tracing::error!(%err, "couldn't open the window");
+        cx.quit();
+    }
+    cx.activate(true);
+}
+
+fn save_on_quit() {
+    // Before the library loads, the queue in memory is empty, not the saved one.
+    if session::catalog().is_some() {
+        session::save(session::Save::Cursor);
+    }
+    session::finish_saving();
+}

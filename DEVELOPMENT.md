@@ -161,6 +161,24 @@ A second Lune on the same library asks the running one, over a local socket, to 
 - Windows: from the Start menu or Explorer.
 - macOS: `Lune.app` from the Dock or Finder (macOS itself brings the running app forward), and the binary run directly.
 
+### The gpui-ce app (in evaluation)
+
+`crates/gpui` is a second front end, on [gpui-ce](https://github.com/gpui-ce/gpui-ce), over the same `lune-ui` crate as the Qt app. So far it has the window's layout as in the Qt app: the error banner, the grouping bar, the filter pane, the album list with its column headings (click to sort), the queue, and the now-playing bar with seeking and volume. It is its own Cargo workspace with its own `Cargo.lock`, so its crates stay out of the release build, the Flatpak sources, and the third-party notices, and `just`, CI, and the packages don't build it. It needs Rust 1.95 or later, and on Linux the X11 and Wayland headers (on Fedora, `libxkbcommon-x11-devel`, `libxkbcommon-devel`, and `wayland-devel`). It takes the same `--db` and `--config` options:
+
+```sh
+cd crates/gpui
+cargo run -- --db /tmp/test.db --config /tmp/test.toml
+```
+
+To see its window in the dev container, run it on a virtual display (`sudo dnf install xorg-x11-server-Xvfb xwd ImageMagick`), with Mesa's software Vulkan driver:
+
+```sh
+Xvfb :91 -screen 0 1280x800x24 &
+mkdir -p -m 700 /tmp/xdg
+DISPLAY=:91 XDG_RUNTIME_DIR=/tmp/xdg VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.$(uname -m).json cargo run
+DISPLAY=:91 xwd -root -silent | magick xwd:- shot.png   # in another shell
+```
+
 ## Benchmark the track list
 
 Generate a fake 100k-track library (no media files; the DB must be new or empty, and not open in the app), then run the app's bench mode against it on a real display:

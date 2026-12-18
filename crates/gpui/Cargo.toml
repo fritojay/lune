@@ -1,0 +1,42 @@
+# The gpui-ce UI, a second front end over lune-ui while it is evaluated
+# against the Qt one (lune-app). It is its own workspace, with its own
+# Cargo.lock, so gpui's crates don't enter the release build's lock file
+# (and the Flatpak sources and third-party notices made from it) until it
+# replaces lune-app.
+[workspace]
+
+[package]
+name = "lune-gpui"
+description = "Desktop UI on gpui-ce, over lune-ui."
+version = "0.0.0"
+edition = "2024"
+# gpui-ce's.
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "lune-gpui"
+path = "src/main.rs"
+
+[dependencies]
+lune-core = { path = "../core" }
+lune-ui = { path = "../ui" }
+anyhow = "1.0.104"
+futures = "0.3.34"
+tracing = "0.1.44"
+gpui = { package = "gpui-ce", version = "=0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "=0.3.0", features = ["wayland", "x11"] }
+
+[dev-dependencies]
+gpui = { package = "gpui-ce", version = "=0.3.0", features = ["test-support"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lune-pulse-cookie = { path = "../pulse-cookie" }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
