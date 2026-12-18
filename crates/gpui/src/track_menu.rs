@@ -4,12 +4,14 @@
 
 use gpui::{App, Entity, Window};
 
+use lune_ui::services::session;
 use lune_ui::state::player::Player;
 use lune_ui::state::playlists::Playlists;
 
 use crate::filter_pane::FilterPane;
 use crate::menu::Entry;
 use crate::player_bar::PlayerBar;
+use crate::playlists;
 
 /// The menu for `rows` (ascending) of list `source`, "view" or "queue".
 pub fn entries(
@@ -39,7 +41,21 @@ pub fn entries(
             )
         })
         .collect();
-    let no_playlists = playlists.is_empty();
+    let track_ids = player
+        .read(cx)
+        .player
+        .track_ids(source.to_owned(), rows.clone());
+    let mut add_to_playlist = vec![
+        Entry::item("New Playlist…", move |window, cx| {
+            // The tracks the menu was for, as they were when it opened.
+            playlists::create(track_ids.clone(), None, window, cx);
+        })
+        .disabled(!session::playlists_loaded()),
+    ];
+    if !playlists.is_empty() {
+        add_to_playlist.push(Entry::Separator);
+        add_to_playlist.extend(playlists);
+    }
     let filters = filters.clone();
     let (next, queued) = (rows.clone(), rows);
     vec![
@@ -59,7 +75,7 @@ pub fn entries(
                 player.add_to_queue(source.to_owned(), queued.clone());
             }),
         ),
-        Entry::submenu("Add to Playlist", playlists).disabled(no_playlists),
+        Entry::submenu("Add to Playlist", add_to_playlist),
         Entry::Separator,
         Entry::item("Go to Album", move |_, cx| {
             if let Some(id) = track_id {

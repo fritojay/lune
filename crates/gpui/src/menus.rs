@@ -9,7 +9,7 @@ use lune_core::SortColumn;
 use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::columns::COLUMNS;
 
-gpui::actions!(lune, [Quit, AlbumsAsList, AlbumsAsGrid]);
+gpui::actions!(lune, [Quit, ImportPlaylist, AlbumsAsList, AlbumsAsGrid]);
 
 /// A pick in the sort menu, as `Filters.setSort`.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -36,14 +36,30 @@ pub fn bind_keys(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
-/// The menus for sort `sort` with the columns in `hidden` hidden.
-pub fn menus(sort: &SortMenu, hidden: &BTreeSet<SortColumn>) -> Vec<Menu> {
+/// What the menus show that changes.
+#[derive(Clone, PartialEq)]
+pub struct Shown {
+    pub sort: SortMenu,
+    pub hidden: BTreeSet<SortColumn>,
+    pub playlists_loaded: bool,
+}
+
+pub fn menus(shown: &Shown) -> Vec<Menu> {
+    let Shown {
+        sort,
+        hidden,
+        playlists_loaded,
+    } = shown;
+    let import = MenuItem::action("Import Playlist…", ImportPlaylist).disabled(!playlists_loaded);
     let quit = MenuItem::action("Quit", Quit);
     let file = if cfg!(target_os = "macos") {
         // macOS keeps Quit in the app's menu, named after the app.
-        Menu::new("Lune").items([quit])
+        vec![
+            Menu::new("Lune").items([quit]),
+            Menu::new("File").items([import]),
+        ]
     } else {
-        Menu::new("File").items([quit])
+        vec![Menu::new("File").items([import, MenuItem::separator(), quit])]
     };
     let sort_item = |item: &SortItem| {
         MenuItem::action(
@@ -81,5 +97,5 @@ pub fn menus(sort: &SortMenu, hidden: &BTreeSet<SortColumn>) -> Vec<Menu> {
         MenuItem::submenu(sort_menu),
         MenuItem::submenu(columns_menu),
     ]);
-    vec![file, view]
+    file.into_iter().chain([view]).collect()
 }

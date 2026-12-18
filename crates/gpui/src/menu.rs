@@ -1,12 +1,13 @@
 //! A popup menu, as Qt Quick's Menu: the menu bar's menus and the right-click
 //! menus. Items run a closure; one submenu can be open at a time.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, anchored,
-    deferred, div, prelude::*, px,
+    App, Bounds, Context, DismissEvent, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point, Render, SharedString,
+    Stateful, Subscription, Window, anchored, canvas, deferred, div, prelude::*, px,
 };
 
 use crate::theme::Theme;
@@ -76,6 +77,9 @@ impl Entry {
 
 pub struct PopupMenu {
     entries: Vec<Entry>,
+    /// Where its panels were drawn, the open submenu's too, so a press
+    /// outside them all closes it.
+    drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The open submenu, by position.
     submenu: Option<usize>,
     focus: FocusHandle,
@@ -93,6 +97,7 @@ impl PopupMenu {
     pub fn new(entries: Vec<Entry>, cx: &mut Context<Self>) -> Self {
         Self {
             entries,
+            drawn: Rc::default(),
             submenu: None,
             focus: cx.focus_handle(),
         }
@@ -117,8 +122,10 @@ impl PopupMenu {
             .shadow_md()
             // Nothing under a menu takes the pointer.
             .occlude()
+            .relative()
             .flex()
-            .flex_col();
+            .flex_col()
+            .child(record_bounds(self.drawn.clone()));
         for (i, entry) in entries.iter().enumerate() {
             panel = match entry {
                 Entry::Separator => panel.child(div().my(px(4.)).h(px(1.)).bg(theme.border)),
@@ -190,6 +197,16 @@ impl PopupMenu {
     }
 }
 
+/// Adds its parent's bounds to `drawn` as it is laid out.
+fn record_bounds(drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| drawn.borrow_mut().push(bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// A menu item: a check column, its name, and its shortcut.
 fn row(
     i: usize,
@@ -223,16 +240,34 @@ impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
         let entries = std::mem::take(&mut self.entries);
+        self.drawn.borrow_mut().clear();
         let panel = self.panel(&entries, true, &theme, cx);
         self.entries = entries;
+        let (drawn, menu) = (self.drawn.clone(), cx.entity().downgrade());
+        // A submenu lies outside its parent panel, so "outside" is outside
+        // every panel, not the element's own `on_mouse_down_out`.
+        let outside = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (drawn, menu) = (drawn.clone(), menu.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    let inside = drawn.borrow().iter().any(|b| b.contains(&event.position));
+                    if phase == DispatchPhase::Capture && !inside {
+                        menu.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0();
         panel
+            .child(outside)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.emit(DismissEvent);
                 }
             }))
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
     }
 }
 
@@ -256,11 +291,9 @@ impl ContextMenu {
         let closed = cx.subscribe_in(
             &menu,
             window,
-            move |owner, _, _: &DismissEvent, window, cx| {
+            move |owner, menu, _: &DismissEvent, window, cx| {
                 *slot(owner) = ContextMenu::default();
-                if let Some(previous) = &previous {
-                    window.focus(previous, cx);
-                }
+                restore_focus(menu, previous.as_ref(), window, cx);
                 cx.notify();
             },
         );
@@ -278,5 +311,20 @@ impl ContextMenu {
             )
             .priority(3)
         })
+    }
+}
+
+/// Gives the focus back to `previous` as `menu` closes, unless what the menu
+/// ran took it, such as a dialog the item opened.
+pub fn restore_focus(
+    menu: &Entity<PopupMenu>,
+    previous: Option<&FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(previous) = previous
+        && menu.focus_handle(cx).is_focused(window)
+    {
+        window.focus(previous, cx);
     }
 }

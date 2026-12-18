@@ -7,20 +7,18 @@ use gpui::{
     prelude::*, px,
 };
 
-use std::collections::BTreeSet;
-
-use lune_core::SortColumn;
-use lune_ui::services::session;
-use lune_ui::services::sort_menu::SortMenu;
+use lune_ui::services::session::{self, Change};
 use lune_ui::state::library::Library;
 use lune_ui::state::window_layout;
 
+use crate::dialog;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
 use crate::menu_bar::{self, MenuBar};
-use crate::menus::{self, AlbumsAsList, SetSort, ShowColumn};
+use crate::menus::{self, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn};
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
+use crate::playlists;
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
 use crate::theme::{TEXT_SIZE, Theme};
@@ -44,7 +42,7 @@ pub struct MainWindow {
     /// Where gpui has no native menu bar.
     menu_bar: Option<Entity<MenuBar>>,
     /// What the menus were last built from, to build them only on a change.
-    menus_built: Option<(SortMenu, BTreeSet<SortColumn>)>,
+    menus_built: Option<menus::Shown>,
 }
 
 impl MainWindow {
@@ -66,6 +64,8 @@ impl MainWindow {
         let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
         cx.observe(&filters, |window, _, cx| window.update_menus(cx))
             .detach();
+        // Import Playlist waits for them; the menus are checked as it redraws.
+        session::on_change(GpuiThread::new(cx), Change::Playlists, |_: &mut Self| {});
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
             window.queue_shown = *shown;
             cx.notify();
@@ -90,16 +90,16 @@ impl MainWindow {
     /// Sets the menus again when the sort or the hidden columns changed, so
     /// their checks follow.
     pub fn update_menus(&mut self, cx: &mut Context<Self>) {
-        let sort = self.filters.read(cx).browser.shown_sort().0.clone();
-        let hidden = session::hidden_columns();
-        let built = Some((sort, hidden));
-        if built == self.menus_built {
+        let shown = menus::Shown {
+            sort: self.filters.read(cx).browser.shown_sort().0.clone(),
+            hidden: session::hidden_columns(),
+            playlists_loaded: session::playlists_loaded(),
+        };
+        if self.menus_built.as_ref() == Some(&shown) {
             return;
         }
-        self.menus_built = built;
-        if let Some((sort, hidden)) = &self.menus_built {
-            cx.set_menus(menus::menus(sort, hidden));
-        }
+        cx.set_menus(menus::menus(&shown));
+        self.menus_built = Some(shown);
         if let Some(bar) = &self.menu_bar {
             bar.update(cx, |_, cx| cx.notify());
         }
@@ -160,6 +160,7 @@ impl Focusable for MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_menus(cx);
         let theme = Theme::of(window);
         let left = div()
             .w(px(250.))
@@ -187,6 +188,7 @@ impl Render for MainWindow {
             .child(div().flex_1().min_h_0().child(self.tracks.clone()))
             .child(self.player.clone());
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -203,6 +205,9 @@ impl Render for MainWindow {
                 }
             }))
             .on_action(|_: &AlbumsAsList, _, _| {})
+            .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
+                playlists::import(this.filters.clone(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.search.focus_handle(cx).focus(window, cx);
             }))
@@ -221,5 +226,6 @@ impl Render for MainWindow {
                     .child(center)
                     .when(self.queue_shown, |row| row.child(self.queue.clone())),
             )
+            .children(dialog::shown(cx))
     }
 }

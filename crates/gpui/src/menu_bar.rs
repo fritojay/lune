@@ -8,7 +8,7 @@ use gpui::{
     Subscription, Window, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::menu::{Entry, PopupMenu};
+use crate::menu::{Entry, PopupMenu, restore_focus};
 use crate::theme::Theme;
 
 #[derive(Default)]
@@ -31,13 +31,11 @@ impl MenuBar {
         let closed = cx.subscribe_in(
             &menu,
             window,
-            move |bar, _, _: &DismissEvent, window, cx| {
+            move |bar, menu, _: &DismissEvent, window, cx| {
                 if let Some((i, ..)) = bar.open.take() {
                     bar.closed = Some((i, Instant::now()));
                 }
-                if let Some(previous) = &previous {
-                    window.focus(previous, cx);
-                }
+                restore_focus(menu, previous.as_ref(), window, cx);
                 cx.notify();
             },
         );
