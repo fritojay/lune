@@ -323,8 +323,6 @@ impl TrackList {
         self.album_row(row, false, &Theme::of(window), cx)
     }
 
-    /// Row `row` of the list, or with `panel` of the album open in the
-    /// grid, which is never flat and can't be reordered.
     /// The average height of the rows, as [`Self::album_row`] lays them
     /// out: a header and padding where an album starts, the cover's height at
     /// least, padding where it ends.
@@ -355,6 +353,8 @@ impl TrackList {
         total / count as f32
     }
 
+    /// Row `row` of the list, or with `panel` of the album open in the
+    /// grid, which is never flat and can't be reordered.
     fn album_row(
         &self,
         row: usize,
