@@ -1,7 +1,7 @@
 //! Making and changing playlists, as `NewPlaylistDialog.qml`,
 //! `PlaylistMenu.qml`, and Import Playlist in `main.qml`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, PathPromptOptions, Window};
 
@@ -77,18 +77,49 @@ fn export(id: ListId, name: &str, window: &mut Window, cx: &mut App) {
             let Ok(Ok(Some(path))) = chosen.await else {
                 return;
             };
-            // The dialog may leave off the type, which the file needs.
-            let path = if path.extension().is_none() {
-                path.with_extension("m3u8")
-            } else {
-                path
-            };
-            if let Some(message) = playlists::export(id, &path) {
-                cx.update(|window, cx| Dialog::notice("Export Playlist", message, window, cx))
-                    .ok();
-            }
+            cx.update(|window, cx| export_to(id, path, window, cx)).ok();
         })
         .detach();
+}
+
+/// Writes playlist `id` to `chosen`, or with the type added if the dialog
+/// left it off. The dialog only asked about replacing a file under the
+/// name without the type, so a file under the name with it is replaced
+/// only once confirmed, as Qt's dialog does with `defaultSuffix`.
+fn export_to(id: ListId, chosen: PathBuf, window: &mut Window, cx: &mut App) {
+    let Some(typed) = with_type(&chosen) else {
+        return write(id, &chosen, window, cx);
+    };
+    if !typed.exists() {
+        return write(id, &typed, window, cx);
+    }
+    let name = typed
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Dialog::confirm(
+        "Replace File?",
+        format!("“{name}” already exists. Replace it?"),
+        "Replace",
+        move |window, cx| write(id, &typed, window, cx),
+        window,
+        cx,
+    );
+}
+
+/// `path` with the type a playlist file needs, if it has none.
+fn with_type(path: &Path) -> Option<PathBuf> {
+    path.extension()
+        .is_none()
+        .then(|| path.with_extension("m3u8"))
+}
+
+/// Writes playlist `id` to `path`, saying how that went unless it all
+/// went well.
+fn write(id: ListId, path: &Path, window: &mut Window, cx: &mut App) {
+    if let Some(message) = playlists::export(id, path) {
+        Dialog::notice("Export Playlist", message, window, cx);
+    }
 }
 
 /// Asks for a playlist file, then makes a playlist of the library's tracks
@@ -129,3 +160,7 @@ fn music_folder() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "tests/playlists_test.rs"]
+mod tests;
