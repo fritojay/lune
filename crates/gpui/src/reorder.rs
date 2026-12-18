@@ -3,18 +3,32 @@
 //! there moves them, keeping their order.
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, FontWeight, IntoElement, Pixels, Point, Render, Window, div,
-    prelude::*, px,
+    App, Bounds, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement, Pixels, Point,
+    Render, Window, div, prelude::*, px,
 };
 
+use lune_ui::services::selection::TrackSource;
 use lune_ui::state::track_selection::{DropLine, drop_line};
 
 use crate::theme::Theme;
 
 /// The rows a drag carries: the selection if it started on a selected row,
-/// otherwise that row alone.
+/// otherwise that row alone. Only their own list takes them.
 #[derive(Clone)]
-pub struct DraggedRows(pub Vec<usize>);
+pub struct DraggedRows {
+    pub source: TrackSource,
+    pub rows: Vec<usize>,
+}
+
+impl DraggedRows {
+    /// The drag under way, if it carries rows of `source`.
+    pub fn active(source: TrackSource, cx: &App) -> Option<&Self> {
+        cx.active_drag()?
+            .value
+            .downcast_ref::<Self>()
+            .filter(|dragged| dragged.source == source)
+    }
+}
 
 /// What follows the pointer: how many tracks are moving.
 pub struct Preview(usize);
@@ -44,12 +58,26 @@ pub fn preview(
     _: &mut Window,
     cx: &mut App,
 ) -> Entity<Preview> {
-    cx.new(|_| Preview(rows.0.len()))
+    cx.new(|_| Preview(rows.rows.len()))
+}
+
+/// The row of `source` a drag over its `row` lands before, unless it
+/// carries another list's rows.
+pub fn target(
+    source: TrackSource,
+    row: usize,
+    event: &DragMoveEvent<DraggedRows>,
+    cx: &App,
+) -> Option<usize> {
+    if event.drag(cx).source != source {
+        return None;
+    }
+    landing(row, event.bounds, event.event.position)
 }
 
 /// The row a drag at `position` over `row`, drawn at `bounds`, lands
 /// before: that row, or the next one from its lower half on.
-pub fn target(row: usize, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
+fn landing(row: usize, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
     if !bounds.contains(&position) {
         return None;
     }

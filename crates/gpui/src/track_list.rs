@@ -416,7 +416,9 @@ impl TrackList {
         let browser = &self.filters.read(cx).browser;
         let reorderable = !panel && browser.reorderable();
         let last_row = browser.track_count().checked_sub(1);
-        let drop_row = self.drop_row.filter(|_| cx.has_active_drag());
+        let drop_row = self
+            .drop_row
+            .filter(|_| DraggedRows::active(TrackSource::View, cx).is_some());
         let tracks = (0..count).map(|i| {
             let index = first + i;
             let now = playing == Some(i);
@@ -456,13 +458,15 @@ impl TrackList {
                 )
                 .when(reorderable, |line| {
                     line.on_drag(
-                        DraggedRows(self.selection.rows().dragged(index)),
+                        DraggedRows {
+                            source: TrackSource::View,
+                            rows: self.selection.rows().dragged(index),
+                        },
                         reorder::preview,
                     )
                     .on_drag_move(cx.listener(
                         move |list, event: &DragMoveEvent<DraggedRows>, _, cx| {
-                            if let Some(to) =
-                                reorder::target(index, event.bounds, event.event.position)
+                            if let Some(to) = reorder::target(TrackSource::View, index, event, cx)
                                 && list.drop_row != Some(to)
                             {
                                 list.drop_row = Some(to);
@@ -729,8 +733,10 @@ impl Render for TrackList {
                     .size_full(),
                 )
                 .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
-                    if let Some(to) = list.drop_row.take() {
-                        playlists::move_tracks(&dragged.0, to);
+                    if dragged.source == TrackSource::View
+                        && let Some(to) = list.drop_row.take()
+                    {
+                        playlists::move_tracks(&dragged.rows, to);
                         cx.notify();
                     }
                 }))

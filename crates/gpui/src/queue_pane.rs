@@ -87,7 +87,9 @@ impl QueuePane {
                 let queued = self.list.get(row)?;
                 let playing = self.playing == Some(row);
                 let selected = self.selection.rows().contains(row);
-                let drop_row = self.drop_row.filter(|_| cx.has_active_drag());
+                let drop_row = self
+                    .drop_row
+                    .filter(|_| DraggedRows::active(TrackSource::Queue, cx).is_some());
                 let last_row = self.list.len().checked_sub(1);
                 let hover = theme.hover();
                 let muted = if selected {
@@ -146,13 +148,16 @@ impl QueuePane {
                             }),
                         )
                         .on_drag(
-                            DraggedRows(self.selection.rows().dragged(row)),
+                            DraggedRows {
+                                source: TrackSource::Queue,
+                                rows: self.selection.rows().dragged(row),
+                            },
                             reorder::preview,
                         )
                         .on_drag_move(cx.listener(
                             move |pane, event: &DragMoveEvent<DraggedRows>, _, cx| {
                                 if let Some(to) =
-                                    reorder::target(row, event.bounds, event.event.position)
+                                    reorder::target(TrackSource::Queue, row, event, cx)
                                     && pane.drop_row != Some(to)
                                 {
                                     pane.drop_row = Some(to);
@@ -306,9 +311,11 @@ impl Render for QueuePane {
                 .track_scroll(&self.scroll)
                 .size_full()
                 .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
-                    if let Some(to) = pane.drop_row.take() {
+                    if dragged.source == TrackSource::Queue
+                        && let Some(to) = pane.drop_row.take()
+                    {
                         pane.player.update(cx, |bar, cx| {
-                            bar.player.move_queue_rows(&dragged.0, to);
+                            bar.player.move_queue_rows(&dragged.rows, to);
                             cx.notify();
                         });
                     }
@@ -318,3 +325,7 @@ impl Render for QueuePane {
             .children(self.menu.render())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/queue_pane_test.rs"]
+mod tests;
