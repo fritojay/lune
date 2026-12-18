@@ -179,6 +179,14 @@ DISPLAY=:91 XDG_RUNTIME_DIR=/tmp/xdg VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lv
 DISPLAY=:91 xwd -root -silent | magick xwd:- shot.png   # in another shell
 ```
 
+Its tests include a headless benchmark of the track pane (`src/tests/track_list_test.rs`): it loads a synthetic 100k-track library (`lune-test`), then draws 300 frames of steady scrolling, 100 jumps across the list, and 300 frames of the album grid. It lays out and shapes text with the platform's text system but doesn't draw on the GPU, and needs no display. It prints the frame times per phase (mean, median, 95th percentile, max) without failing on them; a debug build takes about 40 seconds. To see them, or for times closer to the app's, in a release build:
+
+```sh
+cd crates/gpui
+cargo test the_track_pane -- --nocapture
+cargo test --release the_track_pane -- --nocapture
+```
+
 ## Benchmark the track list
 
 Generate a fake 100k-track library (no media files; the DB must be new or empty, and not open in the app), then run the app's bench mode against it on a real display:

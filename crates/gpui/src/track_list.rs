@@ -786,3 +786,7 @@ impl Render for TrackList {
             .children(self.menu.render())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/track_list_test.rs"]
+mod tests;

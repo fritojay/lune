@@ -35,6 +35,7 @@ interprocess = "2.4.11"
 
 [dev-dependencies]
 gpui = { package = "gpui-ce", version = "=0.3.0", features = ["test-support"] }
+lune-test = { path = "../test" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 lune-pulse-cookie = { path = "../pulse-cookie" }

@@ -44,16 +44,7 @@ impl EventEmitter<QueueToggled> for PlayerBar {}
 impl PlayerBar {
     /// Opens the audio output and follows playback.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut bar = Self {
-            player: Player::default(),
-            seeking: None,
-            volume_open: false,
-            volume_focus: cx.focus_handle(),
-            focus_before_volume: None,
-            adjusting_volume: false,
-            speaker_hovered: false,
-            queue_shown: session::saved_window().queue_shown,
-        };
+        let mut bar = Self::unopened(cx);
         // Each call redraws the bar (`GpuiThread`), so there is nothing to sync.
         let ui = Part::new(
             GpuiThread::new(cx),
@@ -62,6 +53,21 @@ impl PlayerBar {
         );
         bar.player.init(ui);
         bar
+    }
+
+    /// The bar before `new` opens the output and follows playback, as tests
+    /// use it.
+    pub fn unopened(cx: &mut Context<Self>) -> Self {
+        Self {
+            player: Player::default(),
+            seeking: None,
+            volume_open: false,
+            volume_focus: cx.focus_handle(),
+            focus_before_volume: None,
+            adjusting_volume: false,
+            speaker_hovered: false,
+            queue_shown: session::saved_window().queue_shown,
+        }
     }
 
     fn heading(&self) -> (SharedString, Option<SharedString>) {
