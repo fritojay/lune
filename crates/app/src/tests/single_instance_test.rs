@@ -29,3 +29,14 @@ fn nothing_listening_is_not_heard() {
         .to_owned();
     assert!(!bring_running_forward(&address, ""));
 }
+
+#[test]
+fn an_app_that_never_answers_is_not_heard() {
+    let address = format!("lune-app-silent-{}", std::process::id());
+    let listener = ListenerOptions::new()
+        .name(name(&address).unwrap())
+        .create_sync()
+        .unwrap();
+    assert!(!bring_running_forward(&address, ""));
+    drop(listener);
+}

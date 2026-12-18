@@ -80,11 +80,23 @@ pub fn listen(address: &str, cx: &mut App) {
     .detach();
 }
 
+/// Waits for the answer on another thread: named pipes have no timeouts. A
+/// hung app leaves that thread blocked until this launch quits.
 fn send(address: &str, token: &str) -> io::Result<bool> {
-    let mut stream = Stream::connect(name(address)?)?;
-    stream.set_recv_timeout(Some(REPLY_TIMEOUT))?;
-    stream.set_send_timeout(Some(REPLY_TIMEOUT))?;
-    stream.write_all(message(token).as_bytes())?;
+    let name = name(address)?;
+    let message = message(token);
+    let (answered, answer) = std::sync::mpsc::channel();
+    thread::Builder::new()
+        .name("single-instance".into())
+        .spawn(move || answered.send(exchange(name, &message)).ok())?;
+    answer
+        .recv_timeout(REPLY_TIMEOUT)
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+}
+
+fn exchange(name: Name<'static>, message: &str) -> io::Result<bool> {
+    let mut stream = Stream::connect(name)?;
+    stream.write_all(message.as_bytes())?;
     let mut reply = [0; REPLY.len()];
     stream.read_exact(&mut reply)?;
     Ok(reply == REPLY)
@@ -93,8 +105,15 @@ fn send(address: &str, token: &str) -> io::Result<bool> {
 /// Reads a request and answers it, returning its activation token, which
 /// may be empty.
 fn read_request(mut stream: Stream) -> io::Result<String> {
-    stream.set_recv_timeout(Some(REPLY_TIMEOUT))?;
-    stream.set_send_timeout(Some(REPLY_TIMEOUT))?;
+    // Named pipes have no timeouts; a stalled launch frees the pipe when it
+    // gives up and quits.
+    if let Err(err) = stream
+        .set_recv_timeout(Some(REPLY_TIMEOUT))
+        .and_then(|()| stream.set_send_timeout(Some(REPLY_TIMEOUT)))
+        && err.kind() != io::ErrorKind::Unsupported
+    {
+        return Err(err);
+    }
     let mut lines = BufReader::new((&mut stream).take(MAX_MESSAGE_BYTES)).lines();
     let mut token = String::new();
     loop {
