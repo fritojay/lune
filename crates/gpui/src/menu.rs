@@ -298,6 +298,9 @@ impl ContextMenu {
             },
         );
         window.focus(&menu.focus_handle(cx), cx);
+        // A right-click opens it on mouse down, after which the window would
+        // take the focus back, as a click on it does.
+        window.prevent_default();
         Self(Some((menu, at, closed)))
     }
 
