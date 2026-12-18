@@ -18,12 +18,12 @@ pub struct About {
     focus: FocusHandle,
 }
 
+/// The app icon, which the bundles take from `packaging/` too.
+pub const ICON_PNG: &[u8] = include_bytes!("../../../packaging/icon/lune-1024.png");
+
 pub fn show(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| About {
-        icon: Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../../packaging/icon/lune-1024.png").to_vec(),
-        )),
+        icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
         focus: cx.focus_handle(),
     });
     let focus = view.read(cx).focus.clone();

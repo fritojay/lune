@@ -3780,10 +3780,12 @@ version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "embed-resource",
  "futures",
  "gpui-ce",
  "gpui_ce_elements",
  "gpui_ce_platform",
+ "image",
  "interprocess",
  "lune-core",
  "lune-pulse-cookie",

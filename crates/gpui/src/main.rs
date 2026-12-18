@@ -136,7 +136,11 @@ fn open_main_window(cx: &mut App) {
             title: Some("Lune".into()),
             ..Default::default()
         }),
-        app_id: Some("lune-gpui".into()),
+        // Linux shells match the window to its installed `.desktop` file
+        // (name and icon) by this, as `crates/app`'s `desktop_entry` sets.
+        app_id: Some(APP_ID.into()),
+        #[cfg(target_os = "linux")]
+        icon: window_icon(),
         ..Default::default()
     };
     if let Err(err) = cx.open_window(options, |window, cx| {
@@ -152,6 +156,22 @@ fn open_main_window(cx: &mut App) {
         cx.quit();
     }
     cx.activate(true);
+}
+
+/// The app's desktop entry name.
+const APP_ID: &str = "io.github.fritojay.Lune";
+
+/// The window's icon where gpui takes it as pixels: elsewhere it's the
+/// exe's (`lune.rc`) or the bundle's.
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    match image::load_from_memory_with_format(about::ICON_PNG, image::ImageFormat::Png) {
+        Ok(icon) => Some(std::sync::Arc::new(icon.thumbnail(256, 256).into_rgba8())),
+        Err(err) => {
+            tracing::warn!(%err, "the window icon couldn't be read");
+            None
+        }
+    }
 }
 
 fn save_on_quit() {

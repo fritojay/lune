@@ -1,0 +1,2 @@
+// The exe's icon. gpui loads resource 1 for its windows' icon.
+1 ICON "../../packaging/windows/lune.ico"
