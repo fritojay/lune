@@ -4,19 +4,6 @@ Third-party software in Lune
 Lune (https://github.com/fritojay/lune) is licensed under MIT OR Apache-2.0.
 It includes the software below, under the licenses that follow.
 
-Qt 6 (https://www.qt.io), LGPL-3.0-only
-    The macOS and Windows packages include Qt's libraries; the Flatpak uses
-    the Qt of the KDE runtime. You may replace them with your own build of
-    the same Qt version. Qt's source: https://download.qt.io/archive/qt/
-
-Qt Bridge (the qtbridge crates below), LGPL-3.0-only
-    It is compiled into the lune executable. To use a modified version,
-    build Lune from the source of this release (its tag in the repository
-    above, following DEVELOPMENT.md) with a [patch.crates-io] entry in
-    Cargo.toml that points at your copy. Its source: https://crates.io/crates/qtbridge
-
-The LGPL-3.0 adds permissions to the GPL-3.0, whose text is at the end.
-
 Every crate below is listed with its version; its source is at
 https://crates.io/crates/<name>/<version>.
 {{#each licenses}}
@@ -31,7 +18,4 @@ Used by:
 
 {{{text}}}
 {{/each}}
-
---------------------------------------------------------------------------------
-GNU General Public License v3.0 only (the LGPL-3.0's base license)
 
