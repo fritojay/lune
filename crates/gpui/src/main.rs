@@ -15,6 +15,7 @@ mod playlists;
 mod queue_pane;
 mod reorder;
 mod search_field;
+mod shortcuts;
 mod slider;
 mod theme;
 mod tooltip;
@@ -76,6 +77,8 @@ fn run(started: Instant) -> anyhow::Result<()> {
                 )),
             );
             menus::bind_keys(cx);
+            shortcuts::bind_keys(cx);
+            filter_pane::bind_keys(cx);
             cx.bind_keys([gpui::KeyBinding::new(
                 "secondary-f",
                 window::FocusSearch,

@@ -2,8 +2,9 @@
 //! transport, the volume and the queue button, and the seek bar.
 
 use gpui::{
-    Anchor, App, Context, Div, EventEmitter, FontWeight, IntoElement, MouseButton, Render, Rgba,
-    SharedString, Stateful, WeakEntity, Window, anchored, deferred, div, point, prelude::*, px,
+    Anchor, App, Context, Div, EventEmitter, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    MouseButton, Render, Rgba, SharedString, Stateful, WeakEntity, Window, anchored, deferred, div,
+    point, prelude::*, px,
 };
 
 use lune_core::Repeat;
@@ -24,6 +25,10 @@ pub struct PlayerBar {
     /// Where the seek bar is being dragged to, in seconds.
     seeking: Option<f64>,
     volume_open: bool,
+    /// The volume popup's, which takes Up, Down and Escape while it shows,
+    /// and what had the focus before.
+    volume_focus: FocusHandle,
+    focus_before_volume: Option<FocusHandle>,
     /// Whether the volume slider is being dragged.
     adjusting_volume: bool,
     /// So pressing the speaker while the volume shows doesn't close it
@@ -41,6 +46,8 @@ impl PlayerBar {
             player: Player::default(),
             seeking: None,
             volume_open: false,
+            volume_focus: cx.focus_handle(),
+            focus_before_volume: None,
             adjusting_volume: false,
             speaker_hovered: false,
             queue_shown: true,
@@ -190,6 +197,25 @@ impl PlayerBar {
                     .child(
                         div()
                             .id("volume-popup")
+                            .track_focus(&self.volume_focus)
+                            .key_context("VolumePopup")
+                            // As a focused Qt slider: a tenth a press.
+                            .on_key_down(cx.listener(|bar, event: &KeyDownEvent, window, cx| {
+                                let volume = bar.player.volume();
+                                match event.keystroke.key.as_str() {
+                                    "up" => bar.player.set_volume((volume + 0.1).min(1.)),
+                                    "down" => bar.player.set_volume((volume - 0.1).max(0.)),
+                                    "escape" => {
+                                        bar.volume_open = false;
+                                        if let Some(before) = bar.focus_before_volume.take() {
+                                            window.focus(&before, cx);
+                                        }
+                                    }
+                                    _ => return,
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
                             .p_2()
                             .h(px(136.))
                             .rounded_md()
@@ -238,11 +264,13 @@ impl PlayerBar {
                             .on_hover(cx.listener(|bar, hovered: &bool, _, _| {
                                 bar.speaker_hovered = *hovered;
                             }))
-                            .on_click(cx.listener(|bar, _, _, cx| {
+                            .on_click(cx.listener(|bar, _, window, cx| {
                                 if bar.volume_open {
                                     bar.player.toggle_mute();
                                 } else {
                                     bar.volume_open = true;
+                                    bar.focus_before_volume = window.focused(cx);
+                                    window.focus(&bar.volume_focus, cx);
                                 }
                                 cx.notify();
                             })),

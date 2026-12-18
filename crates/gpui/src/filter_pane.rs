@@ -29,8 +29,19 @@ pub struct SearchCleared;
 
 impl gpui::EventEmitter<SearchCleared> for FilterPane {}
 
+gpui::actions!(lune, [SelectPrevious, SelectNext]);
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("up", SelectPrevious, Some("FilterList")),
+        gpui::KeyBinding::new("down", SelectNext, Some("FilterList")),
+    ]);
+}
+
 pub struct FilterPane {
     pub browser: Browser,
+    /// The list's, which a click on a row or Escape in the search gives it.
+    pub focus: gpui::FocusHandle,
     /// Listed in place of the browser's rows on the Playlists tab.
     playlists: Playlists,
     menu: ContextMenu,
@@ -42,6 +53,7 @@ impl FilterPane {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut pane = Self {
             browser: Browser::default(),
+            focus: cx.focus_handle(),
             playlists: playlists::current(),
             menu: ContextMenu::default(),
             scroll: UniformListScrollHandle::new(),
@@ -172,6 +184,25 @@ impl FilterPane {
         self.browser.show_view(view, reset);
     }
 
+    /// Up or Down: the entry before or after the current one.
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let current = if self.lists_playlists() {
+            self.playlists.current_row()
+        } else {
+            Some(self.browser.current_row())
+        };
+        let row = match (current, forward) {
+            (None, _) => 0,
+            (Some(row), true) => (row + 1).min(self.len().saturating_sub(1)),
+            (Some(row), false) => row.saturating_sub(1),
+        };
+        if self.len() > 0 && Some(row) != current {
+            self.select(row, cx);
+            self.scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Center);
+        }
+    }
+
     fn select(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.lists_playlists() {
             if let Some(id) = self.playlists.select(row) {
@@ -279,6 +310,10 @@ impl Render for FilterPane {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .key_context("FilterList")
+            .on_action(cx.listener(|pane, _: &SelectPrevious, _, cx| pane.step(false, cx)))
+            .on_action(cx.listener(|pane, _: &SelectNext, _, cx| pane.step(true, cx)))
             .children(new_playlist)
             .child(
                 uniform_list(

@@ -35,6 +35,8 @@ pub fn shown(cx: &App) -> Option<AnyView> {
 pub struct Dialog {
     title: SharedString,
     text: Option<SharedString>,
+    /// Pairs shown as a table, keys in bold, as `ShortcutsDialog.qml`.
+    rows: Vec<(SharedString, SharedString)>,
     field: Option<Entity<EditableTextState>>,
     /// The accept button's text and what it does, given the field's text;
     /// `None` for a notice, which only has OK.
@@ -108,6 +110,27 @@ impl Dialog {
         );
     }
 
+    /// Shows `rows` as a table, with only Close.
+    pub fn table(
+        title: impl Into<SharedString>,
+        rows: Vec<(SharedString, SharedString)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let title = title.into();
+        open(
+            move |_| {
+                let make = Self::new(title, None, None, None, 480.);
+                move |focus| Self {
+                    rows,
+                    ..make(focus)
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     fn new(
         title: SharedString,
         text: Option<SharedString>,
@@ -118,6 +141,7 @@ impl Dialog {
         move |focus| Self {
             title,
             text,
+            rows: Vec::new(),
             field,
             accept,
             width,
@@ -218,9 +242,14 @@ impl Render for Dialog {
                     .into_any_element(),
             ],
             None => vec![
-                button("accept", "OK".into(), true, true)
-                    .on_click(cx.listener(|_, _, window, cx| close(window, cx)))
-                    .into_any_element(),
+                button(
+                    "accept",
+                    if self.rows.is_empty() { "OK" } else { "Close" }.into(),
+                    true,
+                    true,
+                )
+                .on_click(cx.listener(|_, _, window, cx| close(window, cx)))
+                .into_any_element(),
             ],
         };
         let field = self.field.as_ref().map(|field| {
@@ -286,6 +315,23 @@ impl Render for Dialog {
                     .px(px(16.))
                     .pb(px(16.))
                     .children(self.text.clone())
+                    .when(!self.rows.is_empty(), |body| {
+                        body.child(div().flex().flex_col().gap(px(6.)).children(
+                            self.rows.iter().map(|(keys, what)| {
+                                div()
+                                    .flex()
+                                    .gap(px(24.))
+                                    .child(
+                                        div()
+                                            .w(px(120.))
+                                            .flex_none()
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(keys.clone()),
+                                    )
+                                    .child(div().flex_1().child(what.clone()))
+                            }),
+                        ))
+                    })
                     .children(field),
             )
             .child(
@@ -309,6 +355,7 @@ impl Render for Dialog {
             .bg(gpui::black().opacity(0.25))
             .occlude()
             .track_focus(&self.focus)
+            .key_context("Dialog")
             .on_action(cx.listener(|dialog, _: &Enter, window, cx| dialog.accept(window, cx)))
             .capture_action(cx.listener(|_, _: &Escape, window, cx| {
                 close(window, cx);

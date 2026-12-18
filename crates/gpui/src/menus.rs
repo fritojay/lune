@@ -11,6 +11,8 @@ use lune_ui::state::columns::COLUMNS;
 
 gpui::actions!(lune, [Quit, ImportPlaylist, AlbumsAsList, AlbumsAsGrid]);
 
+use crate::shortcuts::ShowShortcuts;
+
 /// A pick in the sort menu, as `Filters.setSort`.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = lune, no_json)]
@@ -100,5 +102,6 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         MenuItem::submenu(sort_menu),
         MenuItem::submenu(columns_menu),
     ]);
-    file.into_iter().chain([view]).collect()
+    let help = Menu::new("Help").items([MenuItem::action("Keyboard Shortcuts", ShowShortcuts)]);
+    file.into_iter().chain([view, help]).collect()
 }

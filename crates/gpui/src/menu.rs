@@ -263,6 +263,7 @@ impl Render for PopupMenu {
         panel
             .child(outside)
             .track_focus(&self.focus)
+            .key_context("PopupMenu")
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.emit(DismissEvent);

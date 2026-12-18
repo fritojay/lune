@@ -14,6 +14,7 @@ use crate::theme::Theme;
 
 pub struct SearchField {
     text: Entity<EditableTextState>,
+    filters: Entity<FilterPane>,
 }
 
 impl SearchField {
@@ -28,7 +29,7 @@ impl SearchField {
         .detach();
         cx.subscribe(&filters, |field, _, _: &SearchCleared, cx| field.clear(cx))
             .detach();
-        Self { text }
+        Self { text, filters }
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -68,7 +69,13 @@ impl Render for SearchField {
             .p(px(6.))
             .pb_0()
             // Before the field's own Escape, which only blurs it.
-            .capture_action(cx.listener(|field, _: &Escape, _, cx| field.clear(cx)))
+            // As `FilterPane.qml`: Escape empties it and moves on to the list.
+            .capture_action(cx.listener(|field, _: &Escape, window, cx| {
+                field.clear(cx);
+                let list = field.filters.read(cx).focus.clone();
+                window.focus(&list, cx);
+                cx.stop_propagation();
+            }))
             .child(
                 div()
                     .relative()

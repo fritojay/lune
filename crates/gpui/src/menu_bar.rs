@@ -4,11 +4,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, DismissEvent, Entity, Focusable, IntoElement, KeyBinding, OwnedMenuItem, Render,
+    App, Context, DismissEvent, Entity, Focusable, IntoElement, OwnedMenuItem, Render,
     Subscription, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::menu::{Entry, PopupMenu, restore_focus};
+use crate::shortcuts::key_text;
 use crate::theme::Theme;
 
 #[derive(Default)]
@@ -63,7 +64,7 @@ fn entries(items: Vec<OwnedMenuItem>, window: &Window) -> Vec<Entry> {
             } => {
                 let shortcut = window
                     .highest_precedence_binding_for_action(action.as_ref())
-                    .map(|binding| shortcut_text(&binding));
+                    .map(|binding| key_text(&binding));
                 Some(
                     Entry::item(name, move |window, cx| {
                         window.dispatch_action(action.boxed_clone(), cx);
@@ -76,32 +77,6 @@ fn entries(items: Vec<OwnedMenuItem>, window: &Window) -> Vec<Entry> {
             OwnedMenuItem::SystemMenu(_) => None,
         })
         .collect()
-}
-
-/// A binding as menus show it on Linux and Windows, such as "Ctrl+Q".
-pub fn shortcut_text(binding: &KeyBinding) -> String {
-    binding
-        .keystrokes()
-        .iter()
-        .map(|keystroke| {
-            let m = keystroke.modifiers();
-            let mut parts = Vec::new();
-            for (on, name) in [
-                (m.control, "Ctrl"),
-                (m.alt, "Alt"),
-                (m.shift, "Shift"),
-                (m.platform, "Super"),
-            ] {
-                if on {
-                    parts.push(name.to_owned());
-                }
-            }
-            let key = keystroke.key();
-            parts.push(key[..1].to_uppercase() + &key[1..]);
-            parts.join("+")
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 impl Render for MenuBar {

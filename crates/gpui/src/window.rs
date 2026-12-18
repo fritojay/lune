@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use lune_ui::services::session::{self, Change};
+use lune_ui::state::player::Player;
 use lune_ui::state::window_layout;
 
 use crate::dialog;
@@ -21,6 +22,9 @@ use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
+use crate::shortcuts::{
+    self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, ShowShortcuts,
+};
 use crate::theme::{TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
 use crate::ui_thread::GpuiThread;
@@ -84,6 +88,13 @@ impl MainWindow {
             menu_bar: menu_bar::drawn(cx).then(|| cx.new(|_| MenuBar::default())),
             menus_built: None,
         }
+    }
+
+    fn on_player(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut Player)) {
+        self.player.update(cx, |bar, cx| {
+            act(&mut bar.player);
+            cx.notify();
+        });
     }
 
     /// Sets the menus again when the sort or the hidden columns changed, so
@@ -214,6 +225,22 @@ impl Render for MainWindow {
                 this.tracks
                     .update(cx, |list, cx| list.set_album_grid(true, cx));
             }))
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+                this.on_player(cx, |player| player.toggle_pause());
+            }))
+            .on_action(cx.listener(|this, _: &SeekBack, _, cx| {
+                this.on_player(cx, |player| player.seek_by(-5.));
+            }))
+            .on_action(cx.listener(|this, _: &SeekForward, _, cx| {
+                this.on_player(cx, |player| player.seek_by(5.));
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTrack, _, cx| {
+                this.on_player(cx, |player| player.previous());
+            }))
+            .on_action(cx.listener(|this, _: &NextTrack, _, cx| {
+                this.on_player(cx, |player| player.next());
+            }))
+            .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
             .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
                 playlists::import(this.filters.clone(), window, cx);
             }))
