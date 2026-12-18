@@ -4,8 +4,9 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, IntoElement, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, DragMoveEvent, Entity, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, UniformListScrollHandle, Window, div, img, prelude::*,
+    px, uniform_list,
 };
 
 use lune_ui::services::covers;
@@ -17,6 +18,7 @@ use crate::filter_pane::FilterPane;
 use crate::icons::icon;
 use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::PlayerBar;
+use crate::reorder::{self, DraggedRows};
 use crate::theme::Theme;
 use crate::track_menu::{self, on_player};
 use crate::ui_thread::GpuiThread;
@@ -30,6 +32,8 @@ pub struct QueuePane {
     filters: Entity<FilterPane>,
     selection: TrackSelection,
     menu: ContextMenu,
+    /// The row a dragged row would land before.
+    drop_row: Option<usize>,
     /// The row playing, as last drawn.
     playing: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -66,6 +70,7 @@ impl QueuePane {
             filters,
             selection: TrackSelection::default(),
             menu: ContextMenu::default(),
+            drop_row: None,
             playing,
             scroll: UniformListScrollHandle::new(),
         }
@@ -77,6 +82,8 @@ impl QueuePane {
                 let queued = self.list.get(row)?;
                 let playing = self.playing == Some(row);
                 let selected = self.selection.rows().contains(row);
+                let drop_row = self.drop_row.filter(|_| cx.has_active_drag());
+                let last_row = self.list.len().checked_sub(1);
                 let hover = theme.hover();
                 let muted = if selected {
                     theme.highlighted_text
@@ -101,6 +108,7 @@ impl QueuePane {
                 Some(
                     div()
                         .id(row)
+                        .relative()
                         .w_full()
                         .h(px(ROW_HEIGHT))
                         .flex()
@@ -129,6 +137,22 @@ impl QueuePane {
                                 pane.open_menu(event.position, window, cx);
                             }),
                         )
+                        .on_drag(
+                            DraggedRows(self.selection.rows().dragged(row)),
+                            reorder::preview,
+                        )
+                        .on_drag_move(cx.listener(
+                            move |pane, event: &DragMoveEvent<DraggedRows>, _, cx| {
+                                if let Some(to) =
+                                    reorder::target(row, event.bounds, event.event.position)
+                                    && pane.drop_row != Some(to)
+                                {
+                                    pane.drop_row = Some(to);
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                        .children(reorder::line(row, last_row, drop_row, theme))
                         .child(div().w(px(24.)).flex().justify_center().children(
                             playing.then(|| icon("now-playing", px(14.), theme.accent())),
                         ))
@@ -259,8 +283,21 @@ impl Render for QueuePane {
                 )
                 .track_scroll(&self.scroll)
                 .flex_1()
-                .min_h_0(),
+                .min_h_0()
+                .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
+                    if let Some(to) = pane.drop_row.take() {
+                        let rows = dragged.0.iter().map(|&row| row_number(row)).collect();
+                        pane.player.update(cx, |bar, cx| {
+                            bar.player.move_queue_rows(rows, row_number(to));
+                            cx.notify();
+                        });
+                    }
+                })),
             )
             .children(self.menu.render())
     }
+}
+
+fn row_number(row: usize) -> i32 {
+    i32::try_from(row).unwrap_or(i32::MAX)
 }

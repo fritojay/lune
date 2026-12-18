@@ -6,9 +6,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ListAlignment,
-    ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, canvas, div, img, list,
-    prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
+    ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, canvas,
+    div, img, list, prelude::*, px,
 };
 
 use lune_core::SortColumn;
@@ -24,6 +24,7 @@ use crate::filter_pane::FilterPane;
 use crate::icons::icon;
 use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::{PlayerBar, tool_button};
+use crate::reorder::{self, DraggedRows};
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::track_menu;
 use crate::ui_thread::GpuiThread;
@@ -39,6 +40,8 @@ pub struct TrackList {
     /// By the view's track index.
     pub selection: TrackSelection,
     menu: ContextMenu,
+    /// The track a dragged track would land before, in a playlist.
+    drop_row: Option<usize>,
 }
 
 impl TrackList {
@@ -99,6 +102,7 @@ impl TrackList {
             player,
             selection: TrackSelection::default(),
             menu: ContextMenu::default(),
+            drop_row: None,
         }
     }
 
@@ -263,6 +267,10 @@ impl TrackList {
         let columns = album.track_columns();
         let widths = self.widths();
         let count = album.track_count();
+        let browser = &self.filters.read(cx).browser;
+        let reorderable = browser.reorderable();
+        let last_row = browser.track_count().checked_sub(1);
+        let drop_row = self.drop_row.filter(|_| cx.has_active_drag());
         let tracks = (0..count).map(|i| {
             let index = first + i;
             let now = playing == Some(i);
@@ -270,6 +278,7 @@ impl TrackList {
             let hover = theme.hover();
             let line = div()
                 .id(index)
+                .relative()
                 .w_full()
                 .h(px(ROW_HEIGHT))
                 .flex()
@@ -298,7 +307,25 @@ impl TrackList {
                         list.selection.edit(|rows| rows.keep(index));
                         list.open_menu(event.position, window, cx);
                     }),
-                );
+                )
+                .when(reorderable, |line| {
+                    line.on_drag(
+                        DraggedRows(self.selection.rows().dragged(index)),
+                        reorder::preview,
+                    )
+                    .on_drag_move(cx.listener(
+                        move |list, event: &DragMoveEvent<DraggedRows>, _, cx| {
+                            if let Some(to) =
+                                reorder::target(index, event.bounds, event.event.position)
+                                && list.drop_row != Some(to)
+                            {
+                                list.drop_row = Some(to);
+                                cx.notify();
+                            }
+                        },
+                    ))
+                })
+                .children(reorder::line(index, last_row, drop_row, &theme));
             line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
@@ -455,12 +482,24 @@ fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let rows = list(
-            self.rows.clone(),
-            cx.processor(|list, row: usize, window, cx| list.render_row(row, window, cx)),
-        )
-        .flex_1()
-        .min_h_0();
+        let rows = div()
+            .flex_1()
+            .min_h_0()
+            .child(
+                list(
+                    self.rows.clone(),
+                    cx.processor(|list, row: usize, window, cx| list.render_row(row, window, cx)),
+                )
+                .size_full(),
+            )
+            .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
+                if let Some(to) = list.drop_row.take() {
+                    let number = |row: usize| i32::try_from(row).unwrap_or(i32::MAX);
+                    let rows = dragged.0.iter().map(|&row| number(row)).collect();
+                    Playlists::default().move_tracks(rows, number(to));
+                    cx.notify();
+                }
+            }));
         div()
             .size_full()
             .flex()

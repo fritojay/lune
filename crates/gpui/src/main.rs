@@ -12,6 +12,7 @@ mod now_playing_cover;
 mod player_bar;
 mod playlists;
 mod queue_pane;
+mod reorder;
 mod search_field;
 mod slider;
 mod theme;
