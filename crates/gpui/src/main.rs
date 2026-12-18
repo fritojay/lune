@@ -1,6 +1,10 @@
 //! Lune on gpui-ce: the same library, playback, and state as the Qt app
 //! (`lune-app`), through `lune-ui`.
 
+// No console window behind the app in release builds on Windows; they log to
+// a file instead (`logging::HAS_CONSOLE`). Debug builds keep the console for the log.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod about;
 mod controls;
 mod dates;
