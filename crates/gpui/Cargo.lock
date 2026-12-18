@@ -3780,6 +3780,7 @@ version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "directories",
  "embed-resource",
  "futures",
  "gpui-ce",

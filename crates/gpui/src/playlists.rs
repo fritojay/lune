@@ -122,7 +122,10 @@ pub fn import(filters: Entity<FilterPane>, window: &mut Window, cx: &mut App) {
 
 /// Where Export starts, as Qt's `StandardPaths.MusicLocation`.
 fn music_folder() -> PathBuf {
-    let home = std::env::home_dir().unwrap_or_default();
-    let music = home.join("Music");
-    if music.is_dir() { music } else { home }
+    let dirs = directories::UserDirs::new();
+    dirs.as_ref()
+        .and_then(|dirs| dirs.audio_dir())
+        .or(dirs.as_ref().map(|dirs| dirs.home_dir()))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
