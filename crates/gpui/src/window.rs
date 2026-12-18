@@ -21,6 +21,7 @@ use crate::dialog;
 use crate::error_lists;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
+use crate::layout::record_bounds;
 use crate::library::LibraryState;
 use crate::menu_bar::{self, MenuBar};
 use crate::menus::{
@@ -55,13 +56,6 @@ enum Divider {
     Filter,
     /// Between the track pane and the queue.
     Queue,
-}
-
-/// Records where its parent was drawn in `bounds`.
-fn record_bounds(bounds: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    canvas(move |drawn, _, _| bounds.set(drawn), |_, _, _, _| {})
-        .absolute()
-        .size_full()
 }
 
 pub struct MainWindow {

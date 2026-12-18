@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    SharedString, WeakEntity, Window, div, point, prelude::*, px,
 };
 use lune_core::{ColorScheme, PREAMP_DB, ReplayGainMode, SortOrder, UNTAGGED_DB};
 use lune_ui::state::library::{scan_times, shown_path};
@@ -19,6 +19,7 @@ use crate::controls::{checkbox, divider, dropdown, explanation, flat_button, hea
 use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::error_lists;
+use crate::layout::record_bounds;
 use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
 use crate::scroll_bar::with_bar;
@@ -584,13 +585,6 @@ fn confirm_remove(
         window,
         cx,
     );
-}
-
-/// Records where its parent was drawn in `bounds`.
-fn record_bounds(bounds: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    canvas(move |drawn, _, _| bounds.set(drawn), |_, _, _, _| {})
-        .absolute()
-        .size_full()
 }
 
 impl Render for PreferencesDialog {

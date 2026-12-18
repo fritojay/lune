@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
     ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    Window, canvas, div, img, list, prelude::*, px,
+    Window, div, img, list, prelude::*, px,
 };
 
 use lune_core::SortColumn;
@@ -27,6 +27,7 @@ use lune_ui::state::window_layout::column_widths;
 
 use crate::filter_pane::FilterPane;
 use crate::icons::icon;
+use crate::layout::record_width;
 use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
 use crate::menus::SetSort;
@@ -44,7 +45,7 @@ pub struct TrackList {
     albums: AlbumList,
     /// The width the headings' cells had at the last frame, which the
     /// columns are fitted to, as `rowWidth` in `TrackPane.qml`.
-    cells_width: Rc<Cell<f32>>,
+    cells_width: Rc<Cell<Pixels>>,
     rows: ListState,
     filters: Entity<FilterPane>,
     player: Entity<PlayerBar>,
@@ -64,7 +65,7 @@ pub struct TrackList {
     grid: AlbumGrid,
     grid_rows: ListState,
     /// The grid's width at the last frame, which decides its columns.
-    grid_width: Rc<Cell<f32>>,
+    grid_width: Rc<Cell<Pixels>>,
     /// The album open in the grid, for its panel.
     open_album: AlbumList,
 }
@@ -79,7 +80,7 @@ impl TrackList {
         let available = if self.grid_shown {
             self.panel_cells_width()
         } else {
-            self.cells_width.get()
+            f32::from(self.cells_width.get())
         };
         let widths = column_widths(f64::from(available), &session::hidden_columns());
         self.albums
@@ -136,7 +137,7 @@ impl TrackList {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             albums,
-            cells_width: Rc::new(Cell::new(0.)),
+            cells_width: Rc::default(),
             rows,
             filters,
             player,
@@ -149,7 +150,7 @@ impl TrackList {
             estimated: false,
             grid: AlbumGrid::default(),
             grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
-            grid_width: Rc::new(Cell::new(0.)),
+            grid_width: Rc::default(),
             open_album: {
                 let mut open = AlbumList::default();
                 open.set_shown(true, None);
@@ -343,7 +344,7 @@ impl TrackList {
                     .items_center()
                     .gap(px(SPACING as f32))
                     .children(cells)
-                    .child(measure(self.cells_width.clone())),
+                    .child(record_width(self.cells_width.clone())),
             )
     }
 
@@ -591,22 +592,6 @@ fn replace_rows(rows: &ListState, count: usize, height: Option<Pixels>, top: Opt
     }
 }
 
-/// Records its parent's width in `width`, drawing again when it changed.
-fn measure(width: Rc<Cell<f32>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _| {
-            let measured = f32::from(bounds.size.width);
-            if (measured - width.get()).abs() > 0.5 {
-                width.set(measured);
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
-
 /// Where the tracks start in a row, as `tracksLeft` in `TrackPane.qml`.
 fn tracks_left(flat: bool) -> f32 {
     if flat {
@@ -711,7 +696,7 @@ impl Render for TrackList {
                     )
                     .size_full(),
                 )
-                .child(measure(self.grid_width.clone()))
+                .child(record_width(self.grid_width.clone()))
                 .child(scroll_bar("grid-bar", &self.grid_rows, &theme, window, cx))
         } else {
             div()

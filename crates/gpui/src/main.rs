@@ -9,6 +9,7 @@ mod error_lists;
 mod filter_pane;
 mod grouping_bar;
 mod icons;
+mod layout;
 mod library;
 mod menu;
 mod menu_bar;

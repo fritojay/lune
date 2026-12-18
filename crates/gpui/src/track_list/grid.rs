@@ -21,13 +21,13 @@ const TILE_HEIGHT: f32 = COVER_SIZE + 2. * ALBUM_PADDING + 2. * ROW_HEIGHT;
 impl TrackList {
     /// How many tiles fit across the pane.
     pub(super) fn grid_columns(&self) -> usize {
-        ((self.grid_width.get() / TILE_WIDTH).floor() as usize).max(1)
+        ((f32::from(self.grid_width.get()) / TILE_WIDTH).floor() as usize).max(1)
     }
 
     /// The width the open album's track cells have, as `rowWidth` in
     /// `TrackPane.qml` for the grid.
     pub(super) fn panel_cells_width(&self) -> f32 {
-        let panel = self.grid_width.get() - 2. * ALBUM_PADDING;
+        let panel = f32::from(self.grid_width.get()) - 2. * ALBUM_PADDING;
         panel
             - super::tracks_left(false)
             - super::tracks_right(false)
@@ -99,7 +99,7 @@ impl TrackList {
         let Some(tiles) = self.grid.row(row) else {
             return div().into_any_element();
         };
-        let cell_width = (self.grid_width.get() / self.grid.columns() as f32).floor();
+        let cell_width = (f32::from(self.grid_width.get()) / self.grid.columns() as f32).floor();
         let cells = tiles
             .albums
             .iter()

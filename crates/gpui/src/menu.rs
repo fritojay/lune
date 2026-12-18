@@ -10,6 +10,7 @@ use gpui::{
     Stateful, Subscription, Window, anchored, canvas, deferred, div, prelude::*, px,
 };
 
+use crate::layout::on_layout;
 use crate::theme::Theme;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -125,7 +126,10 @@ impl PopupMenu {
             .relative()
             .flex()
             .flex_col()
-            .child(record_bounds(self.drawn.clone()));
+            .child({
+                let drawn = self.drawn.clone();
+                on_layout(move |bounds, _| drawn.borrow_mut().push(bounds))
+            });
         for (i, entry) in entries.iter().enumerate() {
             panel = match entry {
                 Entry::Separator => panel.child(div().my(px(4.)).h(px(1.)).bg(theme.border)),
@@ -195,16 +199,6 @@ impl PopupMenu {
         }
         panel
     }
-}
-
-/// Adds its parent's bounds to `drawn` as it is laid out.
-fn record_bounds(drawn: Rc<RefCell<Vec<Bounds<Pixels>>>>) -> impl IntoElement {
-    canvas(
-        move |bounds, _, _| drawn.borrow_mut().push(bounds),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
 }
 
 /// A menu item: a check column, its name, and its shortcut.

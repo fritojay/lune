@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, Pixels, SharedString, Window, canvas, div,
+    AnyElement, App, ElementId, FontWeight, IntoElement, Pixels, SharedString, Window, div,
     prelude::*, px,
 };
 
+use crate::layout::record_width;
 use crate::theme::Theme;
 
 /// Between the line and its copy.
@@ -100,23 +101,6 @@ fn shift(elapsed: Duration, line_width: f32) -> f32 {
     let pause = PAUSE.as_secs_f32();
     let phase = elapsed.as_secs_f32() % (pause + distance / SPEED);
     ((phase - pause) * SPEED).clamp(0., distance)
-}
-
-/// Records its parent's drawn width in `width`, redrawing when it changes
-/// so the next frame knows whether the line fits.
-fn record_width(width: Rc<Cell<Pixels>>) -> impl IntoElement {
-    canvas(
-        move |bounds, window, _| {
-            if width.replace(bounds.size.width) != bounds.size.width {
-                window.on_next_frame(|window, _| window.refresh());
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }
 
 #[cfg(test)]
