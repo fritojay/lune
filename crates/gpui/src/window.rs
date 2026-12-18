@@ -23,10 +23,11 @@ use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
 use crate::preferences::{self, PreferencesState};
+use crate::properties;
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
 use crate::shortcuts::{
-    self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, ShowShortcuts,
+    self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, ShowProperties, ShowShortcuts,
 };
 use crate::theme::{TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
@@ -249,6 +250,15 @@ impl Render for MainWindow {
                 this.on_player(cx, |player| player.next());
             }))
             .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
+            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
+                let view = this.tracks.read(cx).selected_track(cx);
+                let queue = if this.queue_shown {
+                    this.queue.read(cx).selected_track(cx)
+                } else {
+                    (-1, 0)
+                };
+                properties::show_selected(view, queue, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
                 preferences::open(this.preferences.clone(), this.library.clone(), window, cx);
             }))

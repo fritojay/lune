@@ -15,6 +15,7 @@ use lune_ui::state::library::{scan_times, shown_path};
 use lune_ui::state::preferences::{Preferences, mode_label};
 
 use crate::controls::{checkbox, divider, dropdown, explanation, heading, radio};
+use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
@@ -151,7 +152,7 @@ impl PreferencesDialog {
             .map(|(i, folder)| {
                 let path = shown_path(&folder.path);
                 let scanned = match &folder.scan {
-                    Some(scan) => format!("Scanned {}", scanned_at(scan.scanned_ns)),
+                    Some(scan) => format!("Scanned {}", dates::local(scan.scanned_ns)),
                     None => "Not scanned yet".to_owned(),
                 };
                 let times = folder.scan.as_ref().and_then(scan_times);
@@ -560,16 +561,8 @@ fn confirm_remove(library: &Entity<LibraryState>, path: String, window: &mut Win
     );
 }
 
-/// When a folder was scanned, in the local time zone.
-fn scanned_at(ns: i64) -> String {
-    chrono::DateTime::from_timestamp_nanos(ns)
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M")
-        .to_string()
-}
-
 /// A borderless button, as Qt's `flat` ones.
-fn flat_button(
+pub fn flat_button(
     id: impl Into<gpui::ElementId>,
     text: impl Into<SharedString>,
     theme: &Theme,

@@ -2,6 +2,7 @@
 //! (`lune-app`), through `lune-ui`.
 
 mod controls;
+mod dates;
 mod dialog;
 mod filter_pane;
 mod grouping_bar;
@@ -14,6 +15,7 @@ mod now_playing_cover;
 mod player_bar;
 mod playlists;
 mod preferences;
+mod properties;
 mod queue_pane;
 mod reorder;
 mod search_field;

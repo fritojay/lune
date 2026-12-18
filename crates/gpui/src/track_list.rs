@@ -180,6 +180,19 @@ impl TrackList {
 
     /// Opens the track menu for the selected rows at `at`, with the
     /// playlist's own items when a playlist shows.
+    /// The first selected track, or -1 if there is none or it left the
+    /// library, and when it was selected, for Ctrl+I.
+    pub fn selected_track(&self, cx: &gpui::App) -> (i64, i64) {
+        let first = self.selection.rows().rows().next();
+        let id = first
+            .and_then(|row| {
+                let row = i32::try_from(row).ok()?;
+                self.player.read(cx).player.track_id("view".to_owned(), row)
+            })
+            .unwrap_or(-1);
+        (id, self.selection.selected_at())
+    }
+
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<usize> = self.selection.rows().rows().collect();
         let mut entries = track_menu::entries("view", &rows, &self.player, &self.filters, cx);

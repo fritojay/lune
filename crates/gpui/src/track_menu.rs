@@ -1,6 +1,6 @@
 //! What can be done with some rows of a track list, as `TrackMenu.qml`:
-//! Play, Play Next, Add to Queue, Add to Playlist, and Go to Album. Play
-//! and Go to Album use the first row.
+//! Play, Play Next, Add to Queue, Add to Playlist, Go to Album, and
+//! Properties. Play, Go to Album, and Properties use the first row.
 
 use gpui::{App, Entity, Window};
 
@@ -12,6 +12,7 @@ use crate::filter_pane::FilterPane;
 use crate::menu::Entry;
 use crate::player_bar::PlayerBar;
 use crate::playlists;
+use crate::properties;
 
 /// The menu for `rows` (ascending) of list `source`, "view" or "queue".
 pub fn entries(
@@ -80,6 +81,12 @@ pub fn entries(
         Entry::item("Go to Album", move |_, cx| {
             if let Some(id) = track_id {
                 filters.update(cx, |filters, cx| filters.show_album(id, cx));
+            }
+        })
+        .disabled(track_id.is_none()),
+        Entry::item("Properties…", move |window, cx| {
+            if let Some(id) = track_id {
+                properties::show(id, window, cx);
             }
         })
         .disabled(track_id.is_none()),
