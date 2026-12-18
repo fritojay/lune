@@ -156,7 +156,7 @@ impl TrackList {
             grid_width: Rc::new(Cell::new(0.)),
             open_album: {
                 let mut open = AlbumList::default();
-                open.set_shown(true, -1);
+                open.set_shown(true, None);
                 open
             },
         }
@@ -195,7 +195,7 @@ impl TrackList {
         let mut entries =
             track_menu::entries(TrackSource::View, &rows, &self.player, &self.filters, cx);
         let browser = &self.filters.read(cx).browser;
-        if browser.source_kind() == "playlists" {
+        if browser.shows_playlists() {
             let reorderable = browser.reorderable();
             let last = browser.track_count();
             let (top, bottom) = (rows.clone(), rows.clone());
@@ -236,14 +236,12 @@ impl TrackList {
             counts
         };
         // As `TrackPane.qml`: a sorted or searched playlist can't be dragged.
-        let counts = if browser.source_kind() == "playlists"
-            && !browser.reorderable()
-            && browser.track_count() > 1
-        {
-            format!("{counts} · Clear the sort and search to reorder")
-        } else {
-            counts
-        };
+        let counts =
+            if browser.shows_playlists() && !browser.reorderable() && browser.track_count() > 1 {
+                format!("{counts} · Clear the sort and search to reorder")
+            } else {
+                counts
+            };
         div()
             .flex()
             .items_start()
@@ -292,13 +290,12 @@ impl TrackList {
 
     fn headings(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let flat = self.filters.read(cx).browser.flat();
-        let headings = self.filters.read(cx).browser.shown_sort().1.clone();
+        let headings = self.filters.read(cx).browser.shown_sort().headings.clone();
         let cells = self.widths().into_iter().map(|(column, width)| {
-            let name = column.name();
             let (text, active) = headings
                 .iter()
-                .find(|(n, _, _)| *n == name)
-                .map(|(_, text, active)| (text.clone(), *active))
+                .find(|heading| heading.column == column)
+                .map(|heading| (heading.text.clone(), heading.active))
                 .unwrap_or_default();
             let text = if column == SortColumn::TrackNumber && !active {
                 "#".to_owned()
@@ -306,13 +303,13 @@ impl TrackList {
                 text
             };
             cell(column, width)
-                .id(name)
+                .id(column.name())
                 .cursor_pointer()
                 .text_color(if active { theme.text } else { theme.muted() })
                 .child(text)
                 .on_click(cx.listener(move |list, _, _, cx| {
                     list.filters
-                        .update(cx, |filters, cx| filters.sort_by(name, cx));
+                        .update(cx, |filters, cx| filters.sort_by(column, cx));
                 }))
         });
         div()
@@ -329,7 +326,7 @@ impl TrackList {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|list, event: &MouseDownEvent, window, cx| {
-                    let sort = list.filters.read(cx).browser.shown_sort().0.clone();
+                    let sort = list.filters.read(cx).browser.shown_sort().menu.clone();
                     list.menu = ContextMenu::open(
                         sort_entries(&sort),
                         event.position,

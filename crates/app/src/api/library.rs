@@ -128,7 +128,7 @@ impl Library {
         let folders: Vec<Value> = state.folders().iter().map(folder_entry).collect();
         let busy = state.busy();
         let status = state.status().to_owned();
-        let error = state.error().to_owned();
+        let error = state.error().unwrap_or_default().to_owned();
         let missing = i32::try_from(state.missing_count()).unwrap_or(i32::MAX);
         let left_out_count = i32::try_from(state.left_out_count()).unwrap_or(i32::MAX);
         let left_out = state.left_out().to_owned();
@@ -153,14 +153,19 @@ impl Library {
     /// `path` is a folder's `path` as `folders` shows it.
     #[qslot]
     fn remove_folder(&mut self, path: String) {
-        self.state.remove_folder(&path);
+        if let Some(folder) = self.state.folder_shown_as(&path) {
+            self.state.remove_folder(&folder);
+        }
     }
 
     /// What removing the folder `path` takes out of the queue and the
     /// playlists, as a sentence, or empty if nothing.
     #[qslot]
     fn listed_in_folder(&self, path: String) -> String {
-        self.state.listed_in_folder(&path)
+        self.state
+            .folder_shown_as(&path)
+            .map(|folder| self.state.listed_in_folder(&folder))
+            .unwrap_or_default()
     }
 
     #[qslot]

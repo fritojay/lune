@@ -10,11 +10,12 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use lune_core::{FilterValue, ListId};
+use lune_core::{FilterValue, ListId, SortColumn};
 use lune_ui::services::format;
 use lune_ui::services::session::{self, Change};
 use lune_ui::state::filters::{Browsed, Browser};
 use lune_ui::state::playlists::Playlists;
+use lune_ui::state::sources::Tab;
 
 use crate::menu::ContextMenu;
 use crate::playlists;
@@ -93,12 +94,10 @@ impl FilterPane {
         }
     }
 
-    /// Shows a grouping bar tab, by its `Tab::id`.
-    pub fn show_source(&mut self, source_id: &str, cx: &mut Context<Self>) {
-        if self.browser.show_source(source_id) {
-            self.rebuild(true);
-            self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
-        }
+    pub fn show_source(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.browser.show_source(tab);
+        self.rebuild(true);
+        self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -118,12 +117,8 @@ impl FilterPane {
         cx.notify();
     }
 
-    fn lists_playlists(&self) -> bool {
-        self.browser.source_kind() == "playlists"
-    }
-
     fn len(&self) -> usize {
-        if self.lists_playlists() {
+        if self.browser.shows_playlists() {
             self.playlists.len()
         } else {
             self.browser.len()
@@ -155,16 +150,20 @@ impl FilterPane {
         cx.notify();
     }
 
-    /// A pick in the sort menu, as `Filters.setSort`.
-    pub fn set_sort(&mut self, column: &str, descending: bool, cx: &mut Context<Self>) {
+    /// A pick in the sort menu: `column` is `None` for album order.
+    pub fn set_sort(
+        &mut self,
+        column: Option<SortColumn>,
+        descending: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.browser.set_sort(column, descending) {
             self.rebuild(true);
         }
         cx.notify();
     }
 
-    /// A click on a column heading, by `SortColumn::name`.
-    pub fn sort_by(&mut self, column: &str, cx: &mut Context<Self>) {
+    pub fn sort_by(&mut self, column: SortColumn, cx: &mut Context<Self>) {
         self.browser.sort_by(column);
         cx.notify();
     }
@@ -186,7 +185,7 @@ impl FilterPane {
 
     /// Up or Down: the entry before or after the current one.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let current = if self.lists_playlists() {
+        let current = if self.browser.shows_playlists() {
             self.playlists.current_row()
         } else {
             Some(self.browser.current_row())
@@ -204,7 +203,7 @@ impl FilterPane {
     }
 
     fn select(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.lists_playlists() {
+        if self.browser.shows_playlists() {
             if let Some(id) = self.playlists.select(row) {
                 self.show_playlist(id, cx);
             }
@@ -220,7 +219,7 @@ impl FilterPane {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let playlists = self.lists_playlists();
+        let playlists = self.browser.shows_playlists();
         let current = if playlists {
             self.playlists.current_row()
         } else {
@@ -283,7 +282,7 @@ impl FilterPane {
 impl Render for FilterPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let new_playlist = self.lists_playlists().then(|| {
+        let new_playlist = self.browser.shows_playlists().then(|| {
             let loaded = self.playlists.loaded();
             let hover = theme.hover();
             div().px(px(6.)).pb(px(6.)).child(

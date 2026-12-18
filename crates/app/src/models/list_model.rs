@@ -30,8 +30,8 @@ pub fn column_count(parent: &QModelIndex) -> i32 {
 
 /// Each of `rows` changed. qtbridge's `dataChanged` names no roles, so the
 /// views read every role of those rows again.
-pub fn rows_changed<M: QAbstractItemModel>(model: &mut M, rows: &[i32]) {
-    for &row in rows {
+pub fn rows_changed<M: QAbstractItemModel>(model: &mut M, rows: &[usize]) {
+    for row in rows.iter().filter_map(|&row| i32::try_from(row).ok()) {
         let index = model.index(row, 0, &QModelIndex::default());
         model.data_changed(&index, &index);
     }

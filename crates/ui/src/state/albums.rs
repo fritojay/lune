@@ -131,7 +131,7 @@ impl Album<'_> {
 
 pub struct AlbumList {
     one_album: bool,
-    album_id: i64,
+    album_id: Option<i64>,
     catalog: Option<Rc<Catalog>>,
     view: Rc<View>,
     rows: Vec<Row>,
@@ -147,7 +147,7 @@ impl Default for AlbumList {
             playing: session::now_playing(),
             shown_columns: shown_columns(),
             one_album: false,
-            album_id: -1,
+            album_id: None,
             catalog: None,
             view: Rc::default(),
             rows: Vec::new(),
@@ -161,13 +161,13 @@ impl AlbumList {
         self.one_album
     }
 
-    /// With [`Self::one_album`], the album shown; -1 shows none.
-    pub fn album_id(&self) -> i64 {
+    /// With [`Self::one_album`], the album shown; `None` shows none.
+    pub fn album_id(&self) -> Option<i64> {
         self.album_id
     }
 
     /// Takes effect at the next [`Self::reloaded`].
-    pub fn set_shown(&mut self, one_album: bool, album_id: i64) {
+    pub fn set_shown(&mut self, one_album: bool, album_id: Option<i64>) {
         self.one_album = one_album;
         self.album_id = album_id;
     }
@@ -230,7 +230,7 @@ impl AlbumList {
 
     /// Follows the track playing. Returns the rows that show the new one or
     /// the old.
-    pub fn now_playing(&mut self) -> Vec<i32> {
+    pub fn now_playing(&mut self) -> Vec<usize> {
         let playing = session::now_playing();
         let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
         let rows = rows_showing(self.catalog.as_deref(), &self.view, &self.rows, &ids);
@@ -283,11 +283,14 @@ pub fn row_at<'a>(
     })
 }
 
-pub fn rows_showing(catalog: Option<&Catalog>, view: &View, rows: &[Row], ids: &[i64]) -> Vec<i32> {
-    (0..)
-        .zip(rows)
-        .filter(|(_, row)| shows(catalog, view, &row.tracks, ids))
-        .map(|(index, _)| index)
+pub fn rows_showing(
+    catalog: Option<&Catalog>,
+    view: &View,
+    rows: &[Row],
+    ids: &[i64],
+) -> Vec<usize> {
+    (0..rows.len())
+        .filter(|&row| shows(catalog, view, &rows[row].tracks, ids))
         .collect()
 }
 
@@ -371,9 +374,15 @@ fn shown_cover(view: &View, first: &ListTrack) -> Option<i64> {
 /// [`MAX_ROW_TRACKS`]. One album is shown in a column that makes all of its
 /// rows at once, so splitting it gains nothing, and closing it mid-build made
 /// Qt warn about the parts it had yet to make.
-fn shown_rows(catalog: Option<&Catalog>, view: &View, one_album: bool, album_id: i64) -> Vec<Row> {
+fn shown_rows(
+    catalog: Option<&Catalog>,
+    view: &View,
+    one_album: bool,
+    album_id: Option<i64>,
+) -> Vec<Row> {
     let shown = |album: usize| {
-        !one_album || first_track(catalog, view, album).is_some_and(|t| t.album_id == album_id)
+        !one_album
+            || first_track(catalog, view, album).is_some_and(|t| Some(t.album_id) == album_id)
     };
     let part = if one_album {
         usize::MAX

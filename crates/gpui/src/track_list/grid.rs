@@ -56,17 +56,14 @@ impl TrackList {
 
     /// Loads the open album's tracks for its panel.
     fn follow_open_album(&mut self) {
-        let id = self.grid.open_album_id().unwrap_or(-1);
-        self.open_album.set_shown(true, id);
+        self.open_album.set_shown(true, self.grid.open_album_id());
         self.open_album = self.open_album.reloaded();
     }
 
     /// Redraws grid rows `rows` at their new heights.
-    pub(super) fn grid_rows_changed(&mut self, rows: &[i32]) {
+    pub(super) fn grid_rows_changed(&mut self, rows: &[usize]) {
         for &row in rows {
-            if let Ok(row) = usize::try_from(row) {
-                self.grid_rows.splice(row..row + 1, 1);
-            }
+            self.grid_rows.splice(row..row + 1, 1);
         }
     }
 

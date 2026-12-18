@@ -53,9 +53,8 @@ pub fn save(window: &Window, album_grid: bool) {
     }
 }
 
-/// Shows or hides column `column` (a `SortColumn::name`). Returns whether
-/// that changed the hidden columns.
-pub fn set_column_shown(column: &str, shown: bool) -> bool {
+/// Shows or hides `column`. Returns whether that changed the hidden columns.
+pub fn set_column_shown(column: SortColumn, shown: bool) -> bool {
     match with_column_shown(session::hidden_columns(), column, shown) {
         Some(hidden) => {
             session::set_hidden_columns(hidden);
@@ -76,10 +75,9 @@ pub fn names(columns: &BTreeSet<SortColumn>) -> Vec<String> {
 /// doesn't exist or no change.
 fn with_column_shown(
     mut hidden: BTreeSet<SortColumn>,
-    column: &str,
+    column: SortColumn,
     shown: bool,
 ) -> Option<BTreeSet<SortColumn>> {
-    let column = SortColumn::from_name(column)?;
     let changed = if shown {
         hidden.remove(&column)
     } else {

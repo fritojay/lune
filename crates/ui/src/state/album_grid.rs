@@ -113,7 +113,7 @@ impl AlbumGrid {
 
     /// Follows the track playing. Returns the rows that hold the new one's
     /// tile or the old one's.
-    pub fn now_playing(&mut self) -> Vec<i32> {
+    pub fn now_playing(&mut self) -> Vec<usize> {
         let playing = session::now_playing();
         let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
         let rows = self.rows_of(albums::albums_showing(
@@ -127,7 +127,7 @@ impl AlbumGrid {
 
     /// Opens album `album_id`, or closes it if it is open. Returns the rows
     /// that changed, or `None` if nothing did.
-    pub fn toggle_album(&mut self, album_id: i64) -> Option<Vec<i32>> {
+    pub fn toggle_album(&mut self, album_id: i64) -> Option<Vec<usize>> {
         let open = if self.open_album_id == Some(album_id) {
             None
         } else {
@@ -137,11 +137,11 @@ impl AlbumGrid {
     }
 
     /// Returns the rows that changed, or `None` if nothing did.
-    pub fn close_album(&mut self) -> Option<Vec<i32>> {
+    pub fn close_album(&mut self) -> Option<Vec<usize>> {
         self.set_open(None)
     }
 
-    fn set_open(&mut self, open: Option<usize>) -> Option<Vec<i32>> {
+    fn set_open(&mut self, open: Option<usize>) -> Option<Vec<usize>> {
         if open == self.open {
             return None;
         }
@@ -153,10 +153,10 @@ impl AlbumGrid {
     }
 
     /// The rows holding `albums`, which are in order.
-    fn rows_of(&self, albums: impl IntoIterator<Item = usize>) -> Vec<i32> {
-        let mut rows: Vec<i32> = albums
+    fn rows_of(&self, albums: impl IntoIterator<Item = usize>) -> Vec<usize> {
+        let mut rows: Vec<usize> = albums
             .into_iter()
-            .filter_map(|album| i32::try_from(album / self.columns).ok())
+            .map(|album| album / self.columns)
             .collect();
         rows.dedup();
         rows
@@ -214,7 +214,7 @@ fn grid_cover_rows(catalog: &Catalog, view: &View, columns: usize) -> CoverRows 
     );
     for grid_rows in rows.values_mut() {
         for row in grid_rows.iter_mut() {
-            *row /= i32::try_from(columns).unwrap_or(i32::MAX);
+            *row /= columns;
         }
         grid_rows.dedup();
     }

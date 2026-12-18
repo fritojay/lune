@@ -25,7 +25,7 @@ pub struct Library {
     folders: Vec<Folder>,
     busy: bool,
     status: String,
-    error: String,
+    error: Option<String>,
     missing_count: usize,
     left_out_count: usize,
     left_out: String,
@@ -48,9 +48,9 @@ impl Library {
         &self.status
     }
 
-    /// The last error, or empty.
-    pub fn error(&self) -> &str {
-        &self.error
+    /// The last error, until it is dismissed.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     pub fn missing_count(&self) -> usize {
@@ -112,7 +112,7 @@ impl Library {
             ui.invoke(move |object| error(object, message));
         });
         self.busy = true;
-        self.error = load_error.unwrap_or_default();
+        self.error = load_error;
     }
 
     pub fn apply(&mut self, update: Update) {
@@ -144,19 +144,19 @@ impl Library {
                 let saved = with_store(|store| store.update(|s| s.set_library_folders(&paths)));
                 self.folders = folders;
                 if let Err(message) = saved {
-                    self.error = message;
+                    self.error = Some(message);
                 }
             }
             Update::Status(status) => {
                 self.busy = status.is_some();
                 self.status = status.unwrap_or_default();
             }
-            Update::Error(message) => self.error = message,
+            Update::Error(message) => self.error = Some(message),
         }
     }
 
     pub fn set_error(&mut self, message: String) {
-        self.error = message;
+        self.error = Some(message);
     }
 
     fn send(&self, job: Job) {
@@ -173,20 +173,21 @@ impl Library {
         self.send(Job::AddFolder(folder));
     }
 
-    /// `path` is a folder's path as [`shown_path`] shows it.
-    pub fn remove_folder(&self, path: &str) {
-        if let Some(folder) = shown_folder(&self.folder_paths(), path).cloned() {
-            self.send(Job::RemoveFolder(folder));
-        }
+    pub fn remove_folder(&self, folder: &Path) {
+        self.send(Job::RemoveFolder(folder.to_owned()));
     }
 
-    /// What removing the folder `path` takes out of the queue and the
-    /// playlists, as a sentence, or empty if nothing.
-    pub fn listed_in_folder(&self, path: &str) -> String {
+    /// The library folder [`shown_path`] shows as `shown`. A path, not a row,
+    /// because the list can change while a confirmation is open. `None` if
+    /// the lossy display of non-UTF-8 names makes two folders look the same.
+    pub fn folder_shown_as(&self, shown: &str) -> Option<PathBuf> {
+        shown_folder(&self.folder_paths(), shown).cloned()
+    }
+
+    /// What removing `folder` takes out of the queue and the playlists, as a
+    /// sentence, or empty if nothing.
+    pub fn listed_in_folder(&self, folder: &Path) -> String {
         let folders = self.folder_paths();
-        let Some(folder) = shown_folder(&folders, path) else {
-            return String::new();
-        };
         listed_text(&removed_with_folder(
             folder,
             &folders,
@@ -232,7 +233,7 @@ impl Library {
     }
 
     pub fn clear_error(&mut self) {
-        self.error.clear();
+        self.error = None;
     }
 }
 
@@ -262,9 +263,6 @@ pub fn shown_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// The folder shown as `shown`. A path, not a row, because the list can
-/// change while a confirmation is open. None if the lossy display of
-/// non-UTF-8 names makes two folders look the same.
 fn shown_folder<'a>(folders: &'a [PathBuf], shown: &str) -> Option<&'a PathBuf> {
     let mut matches = folders.iter().filter(|path| shown_path(path) == shown);
     let found = matches.next();

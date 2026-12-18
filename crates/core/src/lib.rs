@@ -29,7 +29,7 @@ mod window_state;
 
 pub use browse::{
     Browsed, Catalog, Field, Filter, FilterValue, Grouping, MenuChoice, Sort, SortColumn, Source,
-    TrackFilter, View, after_heading_click, file_type, menu_choice, sort_state,
+    TrackFilter, View, file_type, menu_choice, sort_state,
 };
 pub use error::{CoreError, Result};
 pub use folders::{FolderScan, tracks_outside};

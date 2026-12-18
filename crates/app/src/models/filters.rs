@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QVariant};
-use lune_core::{Filter, FilterValue};
+use lune_core::{Filter, FilterValue, SortColumn};
 use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 use serde_json::Value;
 
@@ -15,6 +15,7 @@ use lune_ui::services::format;
 use lune_ui::services::session::{self, Change};
 use lune_ui::services::sort_menu::{headings_json, menu_json};
 use lune_ui::state::filters::{Browsed, Browser, EmptyPane, ShownSort};
+use lune_ui::state::sources::{self, Tab};
 
 const ROLES: &[Role<Filter>] = &[
     ("label", |f| text(&format::filter_label(f))),
@@ -54,10 +55,10 @@ impl Default for Filters {
             current_row: 0,
             title: String::new(),
             track_count: 0,
-            sort_menu: menu_json(&shown_sort.0),
-            sort_headings: headings_json(&shown_sort.1),
+            sort_menu: menu_json(&shown_sort.menu),
+            sort_headings: headings_json(&shown_sort.headings),
             shown_sort,
-            source_kind: browser.source_kind().to_owned(),
+            source_kind: sources::kind(browser.source()).to_owned(),
             flat: false,
             reorderable: false,
             empty_hint: String::new(),
@@ -253,7 +254,8 @@ impl Filters {
     /// Shows a grouping bar tab, going by its `SourcesModel` `sourceId`.
     #[qslot]
     fn show_source(&mut self, source_id: String) {
-        if self.browser.show_source(&source_id) {
+        if let Some(tab) = Tab::from_id(&source_id) {
+            self.browser.show_source(tab);
             self.rebuild(true);
         }
     }
@@ -285,16 +287,26 @@ impl Filters {
         }
     }
 
-    /// A click on column `column`'s heading. Columns go by `SortColumn::name`.
+    /// A click on column `column`'s heading, by `SortColumn::name`.
     #[qslot]
     fn sort_by(&mut self, column: String) {
-        self.browser.sort_by(&column);
-        self.sync();
+        if let Some(column) = SortColumn::from_name(&column) {
+            self.browser.sort_by(column);
+            self.sync();
+        }
     }
 
+    /// `column` is a `SortColumn::name`, or "" for album order.
     #[qslot]
     fn set_sort(&mut self, column: String, descending: bool) {
-        if self.browser.set_sort(&column, descending) {
+        let column = match column.as_str() {
+            "" => None,
+            name => match SortColumn::from_name(name) {
+                Some(column) => Some(column),
+                None => return,
+            },
+        };
+        if self.browser.set_sort(column, descending) {
             self.rebuild(true);
         } else {
             self.sync();
@@ -338,7 +350,7 @@ impl Filters {
         let browser = &self.browser;
         let loading = browser.loading();
         let current_row = list_model::row(Some(browser.current_row()));
-        let source_kind = browser.source_kind().to_owned();
+        let source_kind = sources::kind(browser.source()).to_owned();
         let sort = browser.shown_sort().clone();
         let pane = browser.empty_pane();
         let flat = browser.flat();
@@ -348,12 +360,12 @@ impl Filters {
         set!(self.loading, loading_changed, loading);
         set!(self.current_row, current_row_changed, current_row);
         set!(self.source_kind, source_kind_changed, source_kind);
-        if sort.0 != self.shown_sort.0 {
-            self.sort_menu = menu_json(&sort.0);
+        if sort.menu != self.shown_sort.menu {
+            self.sort_menu = menu_json(&sort.menu);
             self.sort_menu_changed();
         }
-        if sort.1 != self.shown_sort.1 {
-            self.sort_headings = headings_json(&sort.1);
+        if sort.headings != self.shown_sort.headings {
+            self.sort_headings = headings_json(&sort.headings);
             self.sort_headings_changed();
         }
         self.shown_sort = sort;

@@ -35,12 +35,12 @@ fn the_menu_checks_the_sort_in_effect_and_its_direction_when_it_has_one() {
     for (sort, album_descending, directional) in states() {
         let menu = menu_for(sort, album_descending, directional);
         let state = format!("{sort:?} {album_descending} {directional}");
-        let orders: Vec<&str> = std::iter::once(&menu.album_order)
+        let orders: Vec<Option<SortColumn>> = std::iter::once(&menu.album_order)
             .chain(&menu.columns)
             .filter(|item| item.checked)
             .map(|item| item.column)
             .collect();
-        assert_eq!(orders, [sort.map_or("", |s| s.column.name())], "{state}");
+        assert_eq!(orders, [sort.map(|s| s.column)], "{state}");
         let has_direction = sort.is_some() || directional;
         let descending = sort.map_or(album_descending, |s| s.descending);
         for item in &menu.directions {
@@ -94,24 +94,29 @@ fn picking_an_item_checks_it_and_picking_a_checked_one_changes_nothing() {
 
 #[test]
 fn a_column_picked_from_album_order_sorts_ascending_and_from_a_sort_keeps_its_direction() {
-    let menu = sort_menu("", true, true);
+    let menu = sort_menu(None, true, true);
     assert!(menu.columns.iter().all(|item| !item.descending));
     assert!(menu.album_order.descending);
-    let menu = sort_menu("title", true, true);
+    let menu = sort_menu(Some(SortColumn::Title), true, true);
     assert!(menu.columns.iter().all(|item| item.descending));
 }
 
 #[test]
 fn the_sorted_heading_is_marked_with_its_direction() {
-    for column in std::iter::once("").chain(SortColumn::ALL.map(SortColumn::name)) {
+    for column in std::iter::once(None).chain(SortColumn::ALL.map(Some)) {
         for descending in [false, true] {
-            for (name, text, active) in headings(column, descending) {
+            for heading in headings(column, descending) {
+                let Heading {
+                    column: shown,
+                    text,
+                    active,
+                } = heading;
                 let title = COLUMNS
                     .iter()
-                    .find(|def| def.column.name() == name)
+                    .find(|def| def.column == shown)
                     .unwrap()
                     .title;
-                assert_eq!(active, name == column);
+                assert_eq!(active, Some(shown) == column);
                 let mark = match (active, descending) {
                     (false, _) => String::new(),
                     (true, false) => " ▲".to_owned(),

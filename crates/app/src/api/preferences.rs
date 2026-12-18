@@ -332,7 +332,7 @@ impl Preferences {
         let daily = state.daily_thorough_scan();
         let color_scheme = state.color_scheme().name().to_owned();
         let sort_order = state.sort_order().name().to_owned();
-        let error = state.error().to_owned();
+        let error = state.error().unwrap_or_default().to_owned();
         set!(self.scroll_speed, scroll_speed_changed, scroll_speed);
         set!(self.output_devices, output_devices_changed, output_devices);
         set!(self.output_device, output_device_changed, output_device);

@@ -99,7 +99,7 @@ impl AlbumListModel {
     }
 
     fn album_id(&self) -> i64 {
-        self.list.album_id()
+        self.list.album_id().unwrap_or(-1)
     }
 
     /// Follows the view, the playing track, and the columns from now on.
@@ -146,6 +146,7 @@ impl AlbumListModel {
     }
 
     fn set_album_id(&mut self, album_id: i64) {
+        let album_id = (album_id >= 0).then_some(album_id);
         if self.list.album_id() != album_id {
             self.list.set_shown(self.list.one_album(), album_id);
             self.album_id_changed();

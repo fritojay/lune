@@ -17,7 +17,7 @@ use serde::de::{DeserializeOwned, IntoDeserializer};
 pub use self::catalog::{Browsed, Catalog, Filter, View};
 pub use self::field::{Field, FilterValue, TrackFilter, file_type};
 pub use self::grouping::{Grouping, Source};
-pub use self::sort::{MenuChoice, Sort, SortColumn, after_heading_click, menu_choice, sort_state};
+pub use self::sort::{MenuChoice, Sort, SortColumn, menu_choice, sort_state};
 
 /// The names unit variants serialize as.
 fn serde_names<T: Serialize>(all: &[T]) -> Vec<String> {

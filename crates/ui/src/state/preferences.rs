@@ -12,7 +12,7 @@ use crate::services::ui_thread::UiThread;
 #[derive(Default)]
 pub struct Preferences {
     /// Why a setting wasn't saved, or empty.
-    error: String,
+    error: Option<String>,
     output_devices: Vec<String>,
     output_device: usize,
     /// The device each of `output_devices` names; `None` is the default.
@@ -64,8 +64,9 @@ impl Preferences {
         with_store(|store| store.settings().sort_order)
     }
 
-    pub fn error(&self) -> &str {
-        &self.error
+    /// The last setting that couldn't be saved, until it is dismissed.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// What [`Self::output_device`] picks from: the system default first.
@@ -165,12 +166,12 @@ impl Preferences {
 
     fn show_save_error(&mut self, saved: Result<(), String>) {
         if let Err(message) = saved {
-            self.error = message;
+            self.error = Some(message);
         }
     }
 
     pub fn clear_error(&mut self) {
-        self.error.clear();
+        self.error = None;
     }
 
     /// Lists the connected devices again, in the background (slow on some

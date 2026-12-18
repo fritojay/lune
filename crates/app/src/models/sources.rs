@@ -6,7 +6,7 @@ use qtbridge::{QAbstractItemModel, QmlObject, qobject};
 use crate::models::list_model::{self, Role, text};
 use crate::qt::QtThread;
 use lune_ui::services::session::{self, Change};
-use lune_ui::state::sources::{Source, Sources, kind};
+use lune_ui::state::sources::{Source, Sources, Tab, kind};
 
 /// `sourceId` is what QML passes back when a source is chosen: a grouping's
 /// `Grouping::name` or "playlists".
@@ -42,8 +42,10 @@ mod model {
 
         #[qslot]
         fn choose(&mut self, source_id: String) {
-            let changed = self.sources.choose(&source_id);
-            list_model::rows_changed(self, &changed);
+            if let Some(tab) = Tab::from_id(&source_id) {
+                let changed = self.sources.choose(tab);
+                list_model::rows_changed(self, &changed);
+            }
         }
     }
 

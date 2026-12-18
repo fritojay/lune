@@ -26,20 +26,20 @@ gpui::actions!(
 
 use crate::shortcuts::ShowShortcuts;
 
-/// A pick in the sort menu, as `Filters.setSort`.
+/// A pick in the sort menu.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = lune, no_json)]
 pub struct SetSort {
-    /// A `SortColumn::name`, or "" for album order.
-    pub column: &'static str,
+    /// `None` for album order.
+    pub column: Option<SortColumn>,
     pub descending: bool,
 }
 
-/// A pick in the columns menu, as `WindowLayout.setColumnShown`.
+/// A pick in the columns menu.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = lune, no_json)]
 pub struct ShowColumn {
-    pub column: &'static str,
+    pub column: SortColumn,
     pub shown: bool,
 }
 
@@ -135,7 +135,7 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         MenuItem::action(
             c.menu_title(),
             ShowColumn {
-                column: c.column.name(),
+                column: c.column,
                 shown: !shown,
             },
         )

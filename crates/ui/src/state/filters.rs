@@ -7,19 +7,23 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 
 use lune_core::{
-    BrowseState, Filter, FilterValue, Grouping, ListId, MenuChoice, Playlist, Source, TrackFilter,
-    View, after_heading_click, menu_choice, sort_state,
+    BrowseState, Filter, FilterValue, Grouping, ListId, MenuChoice, Playlist, Sort, SortColumn,
+    Source, TrackFilter, View, menu_choice, sort_state,
 };
 
 use crate::services::format;
 use crate::services::library::connections;
 use crate::services::session;
-use crate::services::sort_menu::{SortMenu, headings, sort_menu};
+use crate::services::sort_menu::{Heading, SortMenu, headings, sort_menu};
 use crate::services::ui_thread::UiThread;
-use crate::state::sources::{self, Tab};
+use crate::state::sources::Tab;
 
-/// The sort menu and the column headings: `(column name, title, descending)`.
-pub type ShownSort = (SortMenu, Vec<(&'static str, String, bool)>);
+/// The sort menu and the column headings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownSort {
+    pub menu: SortMenu,
+    pub headings: Vec<Heading>,
+}
 
 /// The filter pane's values after a rebuild, and the view of the selected one.
 pub struct Browsed {
@@ -34,7 +38,6 @@ pub struct Browser {
     title: String,
     track_count: usize,
     shown_sort: ShownSort,
-    source_kind: &'static str,
     flat: bool,
     reorderable: bool,
     empty_pane: EmptyPane,
@@ -57,7 +60,6 @@ impl Default for Browser {
             title: String::new(),
             track_count: 0,
             shown_sort: sort_of(&state),
-            source_kind: sources::kind(state.source),
             flat: false,
             reorderable: false,
             empty_pane: EmptyPane::Tracks,
@@ -94,9 +96,13 @@ impl Browser {
         &self.shown_sort
     }
 
-    /// The `kind` of [`sources::kind`].
-    pub fn source_kind(&self) -> &'static str {
-        self.source_kind
+    /// What the main pane shows. Until the first rebuild, the last run's.
+    pub fn source(&self) -> Source {
+        self.state.source
+    }
+
+    pub fn shows_playlists(&self) -> bool {
+        matches!(self.state.source, Source::Playlist { .. })
     }
 
     /// The main pane is a track list, not albums with covers.
@@ -150,12 +156,8 @@ impl Browser {
         true
     }
 
-    /// Shows a grouping bar tab, going by its `sourceId`. Returns whether the
-    /// pane must be rebuilt.
-    pub fn show_source(&mut self, source_id: &str) -> bool {
-        let Some(tab) = Tab::from_id(source_id) else {
-            return false;
-        };
+    /// Shows a grouping bar tab; the pane must then be rebuilt.
+    pub fn show_source(&mut self, tab: Tab) {
         let source = match tab {
             Tab::Grouping(grouping) => Source::Library(grouping),
             Tab::Playlists => Source::Playlist {
@@ -163,7 +165,6 @@ impl Browser {
             },
         };
         self.show(source, FilterValue::All);
-        true
     }
 
     /// Shows playlist `id`; the pane must then be rebuilt.
@@ -208,19 +209,18 @@ impl Browser {
 
     /// Returns whether the pane must be rebuilt.
     pub fn playlists_changed(&self) -> bool {
-        matches!(self.state.source, Source::Playlist { .. })
+        self.shows_playlists()
     }
 
-    /// A click on column `column`'s heading. Columns go by `SortColumn::name`.
-    pub fn sort_by(&mut self, column: &str) {
-        if let Some(sort) = after_heading_click(self.state.sort, column) {
-            self.state.sort = sort;
-            self.update_view();
-        }
+    /// A click on column `column`'s heading.
+    pub fn sort_by(&mut self, column: SortColumn) {
+        self.state.sort = Sort::after_click(self.state.sort, column);
+        self.update_view();
     }
 
-    /// Returns whether the pane must be rebuilt.
-    pub fn set_sort(&mut self, column: &str, descending: bool) -> bool {
+    /// A pick in the sort menu: `column` is `None` for album order. Returns
+    /// whether the pane must be rebuilt.
+    pub fn set_sort(&mut self, column: Option<SortColumn>, descending: bool) -> bool {
         let choice = menu_choice(
             self.state.sort,
             self.state.album_descending,
@@ -312,7 +312,6 @@ impl Browser {
         if let Source::Playlist { id: Some(id) } = state.source {
             self.last_playlist = Some(id);
         }
-        self.source_kind = sources::kind(state.source);
         self.shown_sort = sort_of(&state);
         session::set_browse(state);
     }
@@ -386,10 +385,10 @@ fn start_search<T: 'static>(
 
 fn sort_of(state: &BrowseState) -> ShownSort {
     let (column, descending) = sort_state(state.sort, state.album_descending);
-    (
-        sort_menu(column, descending, state.source.has_album_direction()),
-        headings(column, descending),
-    )
+    ShownSort {
+        menu: sort_menu(column, descending, state.source.has_album_direction()),
+        headings: headings(column, descending),
+    }
 }
 
 fn playlist_name(id: ListId) -> String {

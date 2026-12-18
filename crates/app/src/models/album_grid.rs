@@ -183,7 +183,7 @@ impl AlbumGridModel {
         self.opened(rows);
     }
 
-    fn opened(&mut self, rows: Option<Vec<i32>>) {
+    fn opened(&mut self, rows: Option<Vec<usize>>) {
         if let Some(rows) = rows {
             list_model::rows_changed(self, &rows);
             self.open_album_id_changed();

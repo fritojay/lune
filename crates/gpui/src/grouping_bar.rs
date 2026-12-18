@@ -33,10 +33,10 @@ impl Render for GroupingBar {
         let theme = Theme::of(window);
         let tabs = (0..self.sources.len()).filter_map(|row| {
             let source = *self.sources.get(row)?;
-            let id = source.tab.id();
+            let tab = source.tab;
             let hover = theme.hover();
             let tab = div()
-                .id(id)
+                .id(tab.id())
                 .h(px(34.))
                 .px(px(12.))
                 .flex()
@@ -53,9 +53,9 @@ impl Render for GroupingBar {
                 .when(!source.current, |tab| tab.text_color(theme.muted()))
                 .child(source.tab.title())
                 .on_click(cx.listener(move |bar, _, _, cx| {
-                    bar.sources.choose(id);
+                    bar.sources.choose(tab);
                     bar.filters
-                        .update(cx, |filters, cx| filters.show_source(id, cx));
+                        .update(cx, |filters, cx| filters.show_source(tab, cx));
                     cx.notify();
                 }));
             let divider = (source.tab == Tab::Playlists)

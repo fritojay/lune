@@ -91,11 +91,9 @@ fn shows(tab: Shown, current: Shown) -> bool {
     }
 }
 
-fn changed_rows(old: &[Source], new: &[Source]) -> Vec<i32> {
-    (0..)
-        .zip(old.iter().zip(new))
-        .filter(|(_, (old, new))| old != new)
-        .map(|(row, _)| row)
+fn changed_rows(old: &[Source], new: &[Source]) -> Vec<usize> {
+    (0..old.len().min(new.len()))
+        .filter(|&row| old[row] != new[row])
         .collect()
 }
 
@@ -126,21 +124,18 @@ impl Sources {
 
     /// Marks the source the main pane shows now current. Returns the rows
     /// that changed.
-    pub fn browsed(&mut self) -> Vec<i32> {
+    pub fn browsed(&mut self) -> Vec<usize> {
         self.show(session::browse().source)
     }
 
     /// Marks the chosen source current at once: the `Change::Browse` that the
     /// choice causes arrives queued, and until then the bar would still show
     /// the old source. Returns the rows that changed.
-    pub fn choose(&mut self, source_id: &str) -> Vec<i32> {
-        match Tab::from_id(source_id) {
-            Some(tab) => self.show(tab.source()),
-            None => Vec::new(),
-        }
+    pub fn choose(&mut self, tab: Tab) -> Vec<usize> {
+        self.show(tab.source())
     }
 
-    fn show(&mut self, current: Shown) -> Vec<i32> {
+    fn show(&mut self, current: Shown) -> Vec<usize> {
         let sources = sources(current);
         let changed = changed_rows(&self.sources, &sources);
         self.sources = sources;

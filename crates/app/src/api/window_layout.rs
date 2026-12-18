@@ -1,6 +1,6 @@
 //! The main window's layout as QML reads it: the [`window_layout`] state.
 
-use lune_core::WindowState;
+use lune_core::{SortColumn, WindowState};
 use qtbridge::qobject;
 
 use crate::property::set;
@@ -150,7 +150,9 @@ impl WindowLayout {
     /// Shows or hides column `column` (a `SortColumn::name`).
     #[qslot]
     fn set_column_shown(&mut self, column: String, shown: bool) {
-        if window_layout::set_column_shown(&column, shown) {
+        if let Some(column) = SortColumn::from_name(&column)
+            && window_layout::set_column_shown(column, shown)
+        {
             let hidden = names(&session::hidden_columns());
             set!(self.hidden_columns, hidden_columns_changed, hidden);
         }

@@ -61,14 +61,10 @@ proptest! {
     #[test]
     fn showing_or_hiding_a_column_changes_only_that_column(
         hidden in arb_hidden_columns(),
-        name in prop_oneof![select(&SortColumn::ALL[..]).prop_map(SortColumn::name), Just("nope"), Just("")],
+        column in select(&SortColumn::ALL[..]),
         shown: bool,
     ) {
-        let result = with_column_shown(hidden.clone(), name, shown);
-        let Some(column) = SortColumn::from_name(name) else {
-            prop_assert_eq!(result, None);
-            return Ok(());
-        };
+        let result = with_column_shown(hidden.clone(), column, shown);
         let mut expected = hidden.clone();
         if shown {
             expected.remove(&column);

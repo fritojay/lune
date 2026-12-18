@@ -33,10 +33,10 @@ fn every_grouping_then_playlists_is_listed_once_with_only_the_shown_one_current(
 fn a_new_current_source_changes_only_the_old_and_new_rows() {
     for from in Grouping::ALL {
         for to in Grouping::ALL {
-            let mut expected: Vec<i32> = if from == to {
+            let mut expected: Vec<usize> = if from == to {
                 Vec::new()
             } else {
-                [from, to].map(|g| g as i32).into()
+                [from, to].map(|g| g as usize).into()
             };
             expected.sort_unstable();
             assert_eq!(

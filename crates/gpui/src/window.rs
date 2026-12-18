@@ -294,7 +294,7 @@ impl MainWindow {
     /// their checks follow.
     pub fn update_menus(&mut self, cx: &mut Context<Self>) {
         let shown = menus::Shown {
-            sort: self.filters.read(cx).browser.shown_sort().0.clone(),
+            sort: self.filters.read(cx).browser.shown_sort().menu.clone(),
             hidden: session::hidden_columns(),
             playlists_loaded: session::playlists_loaded(),
             album_grid: self.tracks.read(cx).album_grid,
@@ -314,14 +314,12 @@ impl MainWindow {
     /// An error, as `ErrorBanner.qml`; Dismiss calls `dismiss`.
     fn error_banner(
         id: &'static str,
-        error: String,
+        error: Option<SharedString>,
         dismiss: fn(&mut Self, &mut Context<Self>),
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if error.is_empty() {
-            return None;
-        }
+        let error = error?;
         let hover = theme.hover();
         Some(
             div()
@@ -345,7 +343,7 @@ impl MainWindow {
                         .font_weight(gpui::FontWeight::BOLD)
                         .child("!"),
                 )
-                .child(div().flex_1().child(SharedString::from(error.to_owned())))
+                .child(div().flex_1().child(error))
                 .child(
                     div()
                         .id(id)
@@ -463,7 +461,11 @@ impl Render for MainWindow {
             // from saving a preference.
             .children(Self::error_banner(
                 "dismiss-library-error",
-                self.library.read(cx).library.error().to_owned(),
+                self.library
+                    .read(cx)
+                    .library
+                    .error()
+                    .map(|e| e.to_owned().into()),
                 |window, cx| {
                     window.library.update(cx, |state, cx| {
                         state.library.clear_error();
@@ -475,7 +477,11 @@ impl Render for MainWindow {
             ))
             .children(Self::error_banner(
                 "dismiss-preferences-error",
-                self.preferences.read(cx).preferences.error().to_owned(),
+                self.preferences
+                    .read(cx)
+                    .preferences
+                    .error()
+                    .map(|e| e.to_owned().into()),
                 |window, cx| {
                     window.preferences.update(cx, |state, cx| {
                         state.preferences.clear_error();

@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -162,7 +163,7 @@ impl PreferencesDialog {
                     None => "Not scanned yet".to_owned(),
                 };
                 let times = folder.scan.as_ref().and_then(scan_times);
-                let remove_path = path.clone();
+                let folder_path = folder.path.clone();
                 div()
                     .flex()
                     .items_center()
@@ -187,7 +188,7 @@ impl PreferencesDialog {
                     .child(div().flex_none().text_color(theme.muted()).child(scanned))
                     .child(flat_button(("remove-folder", i), "Remove", theme).on_click(
                         cx.listener(move |dialog, _, window, cx| {
-                            confirm_remove(&dialog.library, remove_path.clone(), window, cx);
+                            confirm_remove(&dialog.library, folder_path.clone(), window, cx);
                         }),
                     ))
             })
@@ -555,8 +556,14 @@ fn drag_gain(this: &WeakEntity<PreferencesDialog>, gain: Gain, fraction: f32, cx
 
 /// Removing a folder deletes its tracks from the library, and adding it back
 /// gives them new ids, so this asks first, saying what else they leave.
-fn confirm_remove(library: &Entity<LibraryState>, path: String, window: &mut Window, cx: &mut App) {
-    let listed = library.read(cx).library.listed_in_folder(&path);
+fn confirm_remove(
+    library: &Entity<LibraryState>,
+    folder: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let listed = library.read(cx).library.listed_in_folder(&folder);
+    let path = shown_path(&folder);
     let text = [
         format!(
             "Remove “{path}” from the library? Its tracks are also taken out of the queue, your playlists, and Recently Played, even if you add the folder again."
@@ -573,7 +580,7 @@ fn confirm_remove(library: &Entity<LibraryState>, path: String, window: &mut Win
         "Remove Folder",
         text,
         "Remove",
-        move |_, cx| library.read(cx).library.remove_folder(&path),
+        move |_, cx| library.read(cx).library.remove_folder(&folder),
         window,
         cx,
     );
