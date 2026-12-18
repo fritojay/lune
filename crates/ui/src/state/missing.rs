@@ -27,8 +27,6 @@ fn row(track: &MissingTrack) -> MissingRow {
     }
 }
 
-/// Built here rather than with QML's `arg()`, which would also fill in
-/// placeholders such as `%2` that the tag text itself contains.
 fn label(track: &MissingTrack) -> String {
     format!(
         "{} – {} · {}",

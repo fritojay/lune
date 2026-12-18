@@ -1,5 +1,4 @@
-//! What went wrong with the library, under File > Errors, as
-//! `UnavailableDialog.qml`, `LeftOutDialog.qml`, and `LogDialog.qml`: the
+//! What went wrong with the library, under File > Errors: the
 //! tracks whose files are gone, the files the scans didn't add, and this
 //! run's log.
 
@@ -297,7 +296,7 @@ impl Render for LeftOut {
     }
 }
 
-/// Each platform's own monospace font, as `LogDialog.qml`. gpui takes no
+/// Each platform's own monospace font. gpui takes no
 /// generic family on Linux, so there the first common one installed.
 fn monospace(window: &Window) -> SharedString {
     if cfg!(target_os = "windows") {
@@ -326,7 +325,7 @@ fn monospace(window: &Window) -> SharedString {
 pub struct Log {
     text: SharedString,
     path: String,
-    /// What was just copied, shown for a moment, as `Toast.qml`.
+    /// What was just copied, shown for a moment.
     copied: Option<&'static str>,
     /// Starts at the end, where the latest is.
     scroll: ScrollHandle,

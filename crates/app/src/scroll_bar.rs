@@ -1,4 +1,4 @@
-//! Scroll bars, as `ListScrollBar.qml` on Qt's Fusion style: a rounded
+//! Scroll bars: a rounded
 //! handle in a tint of the text color, darker while pressed, that shows while
 //! the view scrolls or the pointer is on the bar, and fades soon after. A
 //! press on the bar outside the handle moves the handle there. gpui draws

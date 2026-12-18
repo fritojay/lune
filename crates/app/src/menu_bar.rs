@@ -1,5 +1,5 @@
 //! The menu bar drawn in the window, where gpui has no native one (Linux
-//! and Windows): the menus `cx.set_menus` was given, as Qt Quick's MenuBar.
+//! and Windows): the menus `cx.set_menus` was given.
 
 use std::time::{Duration, Instant};
 

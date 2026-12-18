@@ -1,7 +1,5 @@
-//! Dialogs over the main window, as `AppDialog.qml` and the dialogs made
-//! from it: one asking for a name (`PlaylistNameDialog.qml`), one asking to
-//! go ahead (`ConfirmDialog.qml`), and one saying how something went
-//! (`NoticeDialog.qml`). Each new one shows over the others, as a dialog
+//! Dialogs over the main window: one asking for a name, one asking to go
+//! ahead, and one saying how something went. Each new one shows over the others, as a dialog
 //! opened from Preferences does; Escape or ✕ closes the top one.
 
 use std::rc::Rc;
@@ -58,7 +56,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
 pub struct Dialog {
     title: SharedString,
     text: Option<SharedString>,
-    /// Pairs shown as a table, keys in bold, as `ShortcutsDialog.qml`.
+    /// Pairs shown as a table, keys in bold.
     rows: Vec<(SharedString, SharedString)>,
     field: Option<Entity<EditableTextState>>,
     /// The accept button's text and what it does, given the field's text;

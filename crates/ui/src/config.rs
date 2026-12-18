@@ -20,18 +20,12 @@ pub struct Config {
     /// The launcher's activation token, which a later launch passes on so
     /// the running app may take focus on Wayland.
     pub activation_token: String,
-    /// In a Flatpak, the native folder picker is the portal's, which hands
-    /// back document-portal paths (`/run/user/<uid>/doc/...`) for folders the
-    /// sandbox can only read. Those deliver no inotify events, so watching
-    /// would silently stop: Qt's own dialog, which browses the sandbox and
-    /// returns real paths, is used instead.
-    pub in_flatpak: bool,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-/// QML-created objects have no constructor arguments, so they read the
-/// command-line settings from here.
+/// The command-line settings, for the services and state that need them
+/// without each UI object passing them on.
 pub fn config() -> &'static Config {
     CONFIG.get_or_init(|| Config {
         db_path: PathBuf::new(),
@@ -41,7 +35,6 @@ pub fn config() -> &'static Config {
         started: Instant::now(),
         instance_address: String::new(),
         activation_token: String::new(),
-        in_flatpak: false,
     })
 }
 
@@ -61,7 +54,6 @@ struct Env {
     runtime_dir: Option<PathBuf>,
     flatpak_id: Option<String>,
     activation_token: String,
-    in_flatpak: bool,
 }
 
 impl Env {
@@ -70,7 +62,6 @@ impl Env {
             runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             flatpak_id: std::env::var("FLATPAK_ID").ok(),
             activation_token: std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default(),
-            in_flatpak: Path::new("/.flatpak-info").exists(),
         }
     }
 }
@@ -96,15 +87,14 @@ fn config_from(args: Args, env: Env, started: Instant) -> anyhow::Result<Config>
         config_path,
         started,
         activation_token: env.activation_token,
-        in_flatpak: env.in_flatpak,
     })
 }
 
 /// The local socket the app on `db_path` listens on. On Linux it's in the
-/// per-user runtime folder rather than Qt's default, the shared `/tmp`;
-/// instances of one Flatpak each get their own `/tmp` and share only the
-/// app's folder in the runtime folder. Elsewhere Qt's default place for the
-/// bare name is already per user.
+/// per-user runtime folder rather than the temporary folder, the shared
+/// `/tmp`; instances of one Flatpak each get their own `/tmp` and share only
+/// the app's folder in the runtime folder. Elsewhere the place the UI puts a
+/// bare name (the temporary folder, or a named pipe) is already per user.
 fn instance_address(db_path: &Path, env: &Env) -> String {
     let name = lune_core::instance_name(db_path);
     let runtime_dir = env.runtime_dir.as_ref().filter(|dir| dir.is_absolute());

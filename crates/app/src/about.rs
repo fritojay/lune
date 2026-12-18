@@ -1,4 +1,4 @@
-//! About Lune, as `AboutDialog.qml`: the icon, the version, and where to
+//! About Lune: the icon, the version, and where to
 //! look for a newer one.
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! Properties, as `PropertiesDialog.qml`: everything the library knows
+//! Properties: everything the library knows
 //! about one track, read on a thread of its own, in sections.
 
 use gpui::{

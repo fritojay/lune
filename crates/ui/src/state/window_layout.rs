@@ -146,7 +146,7 @@ pub fn column_widths(available: f64, hidden: &BTreeSet<SortColumn>) -> Vec<f64> 
     }
 }
 
-/// QML sizes are reals. The cast saturates, and NaN becomes 0.
+/// The UI's sizes are reals. The cast saturates, and NaN becomes 0.
 fn pixels(value: f64) -> u32 {
     value.round() as u32
 }

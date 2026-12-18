@@ -1,4 +1,4 @@
-//! A slider like Qt's Fusion one: a groove, the part up to the value in
+//! A slider: a groove, the part up to the value in
 //! the highlight, and a round handle. While it is dragged it follows the
 //! pointer anywhere in the window, as gpui's scrollbars do.
 

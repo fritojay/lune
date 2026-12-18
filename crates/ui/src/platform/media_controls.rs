@@ -183,7 +183,7 @@ pub fn cover_url(path: &std::path::Path) -> Option<String> {
 }
 
 /// Windows' media controls belong to a window. This one is never shown, so
-/// they don't depend on Qt's window, which QML creates after the player.
+/// they don't depend on the app's window, which opens after the player.
 #[cfg(windows)]
 mod hidden_window {
     #![expect(unsafe_code, reason = "creating and destroying a Win32 window")]
@@ -197,7 +197,7 @@ mod hidden_window {
     pub struct HiddenWindow(HWND);
 
     impl HiddenWindow {
-        /// Must be called on the Qt (main) thread, whose event loop pumps
+        /// Must be called on the UI (main) thread, whose event loop pumps
         /// the window's messages.
         pub fn new() -> windows::core::Result<Self> {
             // SAFETY: plain FFI with valid arguments; the built-in STATIC class

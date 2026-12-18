@@ -1,11 +1,11 @@
-//! The QML app's icons (`PathIcon.qml`): 24 by 24 shapes, filled and
+//! The app's icons: 24 by 24 shapes, filled and
 //! stroked, served as SVG assets that gpui tints with the text color.
 
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Pixels, Rgba, SharedString, Svg, prelude::*, svg};
 
-/// Name, fill path, stroke path: as in `PathIcon.qml`.
+/// Name, fill path, stroke path.
 const PATHS: &[(&str, &str, &str)] = &[
     (
         "now-playing",

@@ -1,4 +1,4 @@
-//! Form controls like Qt's Fusion ones, for the dialogs: radio buttons,
+//! Form controls for the dialogs: radio buttons,
 //! check boxes, a drop-down's button, and section headings and dividers.
 
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
@@ -114,13 +114,13 @@ pub fn explanation(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div().text_color(theme.muted()).child(text.into())
 }
 
-/// The line between sections, as `SectionDivider` in
-/// `PreferencesDialog.qml`: a tint of the text, which shows on every system.
+/// The line between sections: a tint of the text, which shows on every
+/// system.
 pub fn divider(theme: &Theme) -> Div {
     div().h(px(1.)).my(px(8.)).bg(theme.tint(0.45))
 }
 
-/// A borderless button, as Qt's `flat` ones.
+/// A borderless button.
 pub fn flat_button(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,

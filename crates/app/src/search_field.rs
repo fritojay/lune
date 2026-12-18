@@ -1,4 +1,4 @@
-//! The search field above the filter pane, as in `FilterPane.qml`: it
+//! The search field above the filter pane: it
 //! searches as you type, and Escape or its clear button empties it.
 
 use gpui::{
@@ -69,7 +69,7 @@ impl Render for SearchField {
             .p(px(6.))
             .pb_0()
             // Before the field's own Escape, which only blurs it.
-            // As `FilterPane.qml`: Escape empties it and moves on to the list.
+            // Escape empties it and moves on to the list.
             .capture_action(cx.listener(|field, _: &Escape, window, cx| {
                 field.clear(cx);
                 let list = field.filters.read(cx).focus.clone();

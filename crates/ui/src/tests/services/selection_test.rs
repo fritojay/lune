@@ -31,7 +31,7 @@ proptest! {
     fn a_selection_is_its_rows_in_list_order_once_each_without_rows_past_the_end(
         albums in prop::collection::vec(1..4i64, 0..6),
         queue in prop::collection::vec(0..9i64, 0..6),
-        source in prop::sample::select(TrackSource::ALL.to_vec()),
+        source in prop::sample::select(vec![TrackSource::View, TrackSource::Queue]),
         rows in prop::collection::vec(prop_oneof![0..9usize, Just(usize::MAX)], 0..8),
     ) {
         let catalog = Catalog::new(
@@ -72,10 +72,4 @@ proptest! {
         };
         prop_assert_eq!(selection.tracks(&catalog, &view, &queue), expected);
     }
-}
-
-#[test]
-fn an_unknown_list_name_is_no_source() {
-    assert_eq!(TrackSource::from_name("playlist"), None);
-    assert_eq!(TrackSource::from_name(""), None);
 }

@@ -1,4 +1,4 @@
-//! The library's folders, scans, and errors (`Library` in the Qt app), as an
+//! The library's folders, scans, and errors, as an
 //! entity: the window shows its errors, the track pane its scan's progress.
 
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ impl LibraryState {
     }
 }
 
-/// Asks for a folder, then adds it to the library, as `AddFolderDialog.qml`.
+/// Asks for a folder, then adds it to the library.
 pub fn add_folder(library: Entity<LibraryState>, window: &mut Window, cx: &mut App) {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: false,

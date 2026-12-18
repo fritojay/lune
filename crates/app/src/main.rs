@@ -1,5 +1,5 @@
-//! Lune on gpui-ce: the same library, playback, and state as the Qt app
-//! (`lune-app`), through `lune-ui`.
+//! Lune, a music player: the window on gpui-ce, over the library, playback,
+//! and state in `lune-ui`.
 
 // No console window behind the app in release builds on Windows; they log to
 // a file instead (`logging::HAS_CONSOLE`). Debug builds keep the console for the log.
@@ -118,7 +118,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
 }
 
 fn open_main_window(cx: &mut App) {
-    // As `main.qml`: the last run's layout, fitted to the screen.
+    // The last run's layout, fitted to the screen.
     let available = cx
         .primary_display()
         .map(|display| display.visible_bounds().size)

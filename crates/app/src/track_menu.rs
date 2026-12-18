@@ -1,4 +1,4 @@
-//! What can be done with some rows of a track list, as `TrackMenu.qml`:
+//! What can be done with some rows of a track list:
 //! Play, Play Next, Add to Queue, Add to Playlist, Go to Album, and
 //! Properties. Play, Go to Album, and Properties use the first row.
 

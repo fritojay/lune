@@ -1,4 +1,4 @@
-//! The grouping bar, as `GroupingBar.qml`: a tab for each way to group the
+//! The grouping bar: a tab for each way to group the
 //! library, and Playlists.
 
 use gpui::{Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};

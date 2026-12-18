@@ -1,4 +1,4 @@
-//! The main window, as `main.qml`: the error banner and the grouping bar
+//! The main window: the error banner and the grouping bar
 //! over the filter pane, the track pane with the now-playing bar, and the
 //! queue.
 
@@ -44,7 +44,7 @@ use crate::ui_thread::on_change;
 
 gpui::actions!(lune, [FocusSearch]);
 
-/// The least widths of the panes, as `main.qml` gives them.
+/// The least widths of the panes.
 const MIN_FILTER_WIDTH: f32 = 160.;
 pub const MIN_MAIN_WIDTH: f32 = 400.;
 const MIN_QUEUE_WIDTH: f32 = 200.;
@@ -92,7 +92,7 @@ pub struct MainWindow {
     tracks: Entity<TrackList>,
     player: Entity<PlayerBar>,
     queue: Entity<QueuePane>,
-    /// The side panes' widths, as Qt's `SplitView` keeps them: the track
+    /// The side panes' widths: the track
     /// pane takes the rest.
     filter_width: f32,
     queue_width: f32,
@@ -110,8 +110,7 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
-    /// Loads the library, opens the audio output, and follows changes, in
-    /// the order the Qt window starts them.
+    /// Loads the library, opens the audio output, and follows changes.
     pub fn new(layout: &WindowState, cx: &mut Context<Self>) -> Self {
         let library = cx.new(LibraryState::new);
         let preferences = cx.new(PreferencesState::new);
@@ -174,7 +173,7 @@ impl MainWindow {
         .detach();
     }
 
-    /// As `main.qml` does when the app is about to quit.
+    /// Saves the layout for the next launch, as the app quits.
     fn save_layout(&self, cx: &App) {
         let (bounds, maximized) = match self.window_bounds {
             Some(WindowBounds::Maximized(bounds)) => (bounds, true),
@@ -194,12 +193,12 @@ impl MainWindow {
         window_layout::save(&layout, self.tracks.read(cx).album_grid);
     }
 
-    /// Sizes the pane `divider` drags to the pointer at `x`, keeping each
-    /// pane at its least width, as `main.qml`'s `SplitView` does.
     fn queue_shown(&self, cx: &App) -> bool {
         self.player.read(cx).queue_shown
     }
 
+    /// Sizes the pane `divider` drags to the pointer at `x`, keeping each
+    /// pane at its least width.
     fn drag_divider(&mut self, divider: Divider, x: Pixels, cx: &App) {
         let queue = self.queue_shown(cx).then_some(self.queue_width);
         let width = pane_width(divider, x, self.panes.get(), self.filter_width, queue);
@@ -209,8 +208,7 @@ impl MainWindow {
         }
     }
 
-    /// A thin line between panes, with a wider area to grab, as the handle
-    /// in `main.qml`.
+    /// A thin line between panes, with a wider area to grab.
     fn divider(&self, divider: Divider, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.resizing == Some(divider) || self.hovered_divider == Some(divider);
         div()
@@ -385,7 +383,7 @@ impl MainWindow {
         }))
     }
 
-    /// An error, as `ErrorBanner.qml`; Dismiss calls `dismiss`.
+    /// An error; Dismiss calls `dismiss`.
     fn error_banner(
         id: &'static str,
         error: Option<SharedString>,

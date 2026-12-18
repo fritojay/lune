@@ -4,8 +4,8 @@
 //! itself: each folder is watched and probed ([`reach`]) on threads of its
 //! own, each scan runs on a thread of its own, one at a time ([`scans`]), and
 //! the [`writer`] saves. The UI only receives [`Update`]s, and saves the
-//! folder list each [`Update::Folders`] carries. No Qt here, so it is tested
-//! directly.
+//! folder list each [`Update::Folders`] carries. No UI toolkit here, so it is
+//! tested directly.
 //!
 //! The API is [`LibraryService`], the [`Job`]s it takes, and the [`Update`]s
 //! it sends. The [`coordinator`] runs the thread; [`status`] words what it

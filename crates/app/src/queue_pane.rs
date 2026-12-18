@@ -1,4 +1,4 @@
-//! The queue pane, as `QueuePane.qml`: what plays next, with its length,
+//! The queue pane: what plays next, with its length,
 //! and Clear.
 
 use std::ops::Range;

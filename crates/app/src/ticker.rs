@@ -1,4 +1,4 @@
-//! The now-playing line, as `NowPlayingBar.qml`'s: while playing, a line
+//! The now-playing line: while playing, a line
 //! too long to fit scrolls like a news ticker. A second copy follows the
 //! first, so the loop restarts without a jump.
 

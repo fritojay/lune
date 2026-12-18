@@ -1,4 +1,4 @@
-//! The main pane, as `TrackPane.qml` in its list mode: the source's title
+//! The main pane in its list mode: the source's title
 //! and counts, the column headings, and the view's albums, each with its
 //! cover beside its tracks.
 
@@ -44,7 +44,7 @@ mod grid;
 pub struct TrackList {
     albums: AlbumList,
     /// The width the headings' cells had at the last frame, which the
-    /// columns are fitted to, as `rowWidth` in `TrackPane.qml`.
+    /// columns are fitted to.
     cells_width: Rc<Cell<Pixels>>,
     rows: ListState,
     filters: Entity<FilterPane>,
@@ -198,7 +198,7 @@ impl TrackList {
         } else {
             counts
         };
-        // As `TrackPane.qml`: a sorted or searched playlist can't be dragged.
+        // A sorted or searched playlist can't be dragged.
         let counts =
             if browser.shows_playlists() && !browser.reorderable() && browser.track_count() > 1 {
                 format!("{counts} · Clear the sort and search to reorder")
@@ -413,8 +413,8 @@ impl TrackList {
         }
         let header = album.is_header().then(|| album_header(&album, theme));
         let album_tracks = album.album_track_count();
-        // The cover and header stand for the whole album, as in
-        // `AlbumDelegate.qml`. Only an album's first row has them, so its
+        // The cover and header stand for the whole album. Only an album's
+        // first row has them, so its
         // tracks start at `first`.
         let whole_album = |id: &'static str, element: Div| {
             element
@@ -459,7 +459,7 @@ impl TrackList {
     }
 }
 
-/// The sort menu, as `SortMenu.qml`: album order, the columns, then the
+/// The sort menu: album order, the columns, then the
 /// directions.
 fn sort_entries(sort: &SortMenu) -> Vec<Entry> {
     let item = |item: &SortItem| {
@@ -481,7 +481,7 @@ fn sort_entries(sort: &SortMenu) -> Vec<Entry> {
         .collect()
 }
 
-/// Why a pane is empty, as `EmptyHint.qml`.
+/// Why a pane is empty.
 pub fn empty_hint(text: &'static str, theme: &Theme) -> impl IntoElement {
     div()
         .flex_1()
@@ -510,7 +510,7 @@ fn replace_rows(rows: &ListState, count: usize, height: Option<Pixels>, top: Opt
     }
 }
 
-/// Where the tracks start in a row, as `tracksLeft` in `TrackPane.qml`.
+/// Where the tracks start in a row.
 fn tracks_left(flat: bool) -> f32 {
     if flat {
         0.

@@ -1,4 +1,4 @@
-//! Tool tips in the window's colors, as `PlainToolTip.qml`: macOS gives the
+//! Tool tips in the window's colors: macOS gives the
 //! standard ones a see-through background with black text even when dark.
 
 use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};

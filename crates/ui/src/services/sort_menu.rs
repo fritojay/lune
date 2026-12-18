@@ -2,7 +2,6 @@
 //! sort or album order. A pick goes back through `lune_core::menu_choice`.
 
 use lune_core::SortColumn;
-use serde_json::{Value, json};
 
 use crate::state::columns::COLUMNS;
 
@@ -92,41 +91,6 @@ pub fn headings(column: Option<SortColumn>, descending: bool) -> Vec<Heading> {
             }
         })
         .collect()
-}
-
-/// `{ albumOrder, columns, directions }` of items `{ text, column,
-/// descending, checked, enabled }`.
-pub fn menu_json(menu: &SortMenu) -> Value {
-    json!({
-        "albumOrder": item_json(&menu.album_order),
-        "columns": menu.columns.iter().map(item_json).collect::<Vec<_>>(),
-        "directions": menu.directions.iter().map(item_json).collect::<Vec<_>>(),
-    })
-}
-
-/// By `SortColumn::name`, `{ text, active }`.
-pub fn headings_json(headings: &[Heading]) -> Value {
-    headings
-        .iter()
-        .map(|heading| {
-            (
-                heading.column.name().to_owned(),
-                json!({ "text": heading.text, "active": heading.active }),
-            )
-        })
-        .collect::<serde_json::Map<_, _>>()
-        .into()
-}
-
-fn item_json(item: &SortItem) -> Value {
-    json!({
-        "text": item.text,
-        // "" for album order.
-        "column": item.column.map_or("", SortColumn::name),
-        "descending": item.descending,
-        "checked": item.checked,
-        "enabled": item.enabled,
-    })
 }
 
 #[cfg(test)]

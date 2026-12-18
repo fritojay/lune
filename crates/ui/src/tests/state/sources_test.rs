@@ -25,7 +25,10 @@ fn every_grouping_then_playlists_is_listed_once_with_only_the_shown_one_current(
             Shown::Playlist { .. } => Tab::Playlists,
         };
         assert_eq!(current, [expected], "{shown:?}");
-        assert_eq!(kind(expected.source()), kind(shown));
+        assert_eq!(
+            std::mem::discriminant(&expected.source()),
+            std::mem::discriminant(&shown)
+        );
     }
 }
 
@@ -58,15 +61,5 @@ fn every_tab_has_a_title_and_an_id_of_its_own() {
         for (i, name) in names.iter().enumerate() {
             assert!(!name.is_empty() && !names[..i].contains(name), "{name:?}");
         }
-    }
-}
-
-#[test]
-fn every_tab_is_found_by_its_id_and_nothing_else_is() {
-    for tab in Tab::all_tabs() {
-        assert_eq!(Tab::from_id(tab.id()), Some(tab), "{tab:?}");
-    }
-    for id in ["", "playlist", "Playlists", "albums", "Album"] {
-        assert_eq!(Tab::from_id(id), None, "{id:?}");
     }
 }

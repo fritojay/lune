@@ -1,4 +1,4 @@
-//! Preferences, as `PreferencesDialog.qml`: the library folders, how they
+//! Preferences: the library folders, how they
 //! are scanned at launch, the audio output, ReplayGain, the color scheme,
 //! and the sort order. Each change is saved as it is made.
 

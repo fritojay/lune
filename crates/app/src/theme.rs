@@ -1,5 +1,4 @@
-//! The colors and sizes of the Qt app's Fusion style and `Theme.qml`, so
-//! both UIs look alike.
+//! The app's colors and sizes, in light and dark.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -15,9 +14,9 @@ pub const TEXT_SIZE: f32 = 13.;
 
 #[derive(Clone, Copy)]
 pub struct Theme {
-    /// Qt's `window`: panes and bars.
+    /// Panes and bars.
     pub window: Rgba,
-    /// Qt's `base`: text fields.
+    /// Text fields.
     pub base: Rgba,
     pub text: Rgba,
     pub highlight: Rgba,
@@ -74,7 +73,7 @@ impl Theme {
         }
     }
 
-    /// The text color at `alpha`, as `Theme.tint` in QML.
+    /// The text color at `alpha`.
     pub fn tint(&self, alpha: f32) -> Rgba {
         let mut color = self.text;
         color.alpha = alpha;
@@ -107,7 +106,7 @@ impl Theme {
     }
 }
 
-/// Sizes in QML's `Theme` relative to the text size.
+/// A size relative to the text size.
 pub fn scaled(factor: f32) -> Pixels {
     px(TEXT_SIZE * factor)
 }

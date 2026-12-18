@@ -1,4 +1,4 @@
-//! The filter pane, as `FilterPane.qml`: the values of the grouping shown
+//! The filter pane: the values of the grouping shown
 //! (artists, albums, and so on), which choose the main pane's tracks. It
 //! holds the browser, which the grouping bar and the track pane use too.
 

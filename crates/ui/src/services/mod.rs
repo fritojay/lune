@@ -1,4 +1,4 @@
-//! Plain Rust behind the UI objects: the library thread, the state they share, and helpers. Nothing here depends on Qt.
+//! Plain Rust behind the UI objects: the library thread, the state they share, and helpers. Nothing here depends on the UI toolkit.
 
 pub mod covers;
 pub mod format;

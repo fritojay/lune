@@ -1,4 +1,4 @@
-//! A popup menu, as Qt Quick's Menu: the menu bar's menus and the right-click
+//! A popup menu: the menu bar's menus and the right-click
 //! menus. Items run a closure; one submenu can be open at a time.
 
 use std::cell::RefCell;

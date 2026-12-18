@@ -177,13 +177,6 @@ impl Library {
         self.send(Job::RemoveFolder(folder.to_owned()));
     }
 
-    /// The library folder [`shown_path`] shows as `shown`. A path, not a row,
-    /// because the list can change while a confirmation is open. `None` if
-    /// the lossy display of non-UTF-8 names makes two folders look the same.
-    pub fn folder_shown_as(&self, shown: &str) -> Option<PathBuf> {
-        shown_folder(&self.folder_paths(), shown).cloned()
-    }
-
     /// What removing `folder` takes out of the queue and the playlists, as a
     /// sentence, or empty if nothing.
     pub fn listed_in_folder(&self, folder: &Path) -> String {
@@ -261,15 +254,6 @@ fn listed_text(track_ids: &[i64]) -> String {
 
 pub fn shown_path(path: &Path) -> String {
     path.display().to_string()
-}
-
-fn shown_folder<'a>(folders: &'a [PathBuf], shown: &str) -> Option<&'a PathBuf> {
-    let mut matches = folders.iter().filter(|path| shown_path(path) == shown);
-    let found = matches.next();
-    if matches.next().is_some() {
-        return None;
-    }
-    found
 }
 
 /// `None` until a scan was timed. A thorough scan from before scans were

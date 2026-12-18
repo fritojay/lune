@@ -45,24 +45,11 @@ impl Tab {
         }
     }
 
-    pub fn from_id(source_id: &str) -> Option<Tab> {
-        Tab::all_tabs().find(|&t| t.id() == source_id)
-    }
-
     pub fn all_tabs() -> impl Iterator<Item = Tab> {
         Grouping::ALL
             .into_iter()
             .map(Tab::Grouping)
             .chain([Tab::Playlists])
-    }
-}
-
-/// The kind of `source`, as QML names it: `Filters.sourceKind` and each
-/// row's `kind`.
-pub fn kind(source: Shown) -> &'static str {
-    match source {
-        Shown::Library(_) => "grouping",
-        Shown::Playlist { .. } => "playlists",
     }
 }
 

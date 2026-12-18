@@ -3,8 +3,7 @@
 //!
 //! A message is lines ending in an empty line: "raise", then optionally
 //! "token=<activation token>". Unknown lines are ignored, so later versions
-//! can add their own. The app answers "ok", as the Qt app's
-//! `single_instance.h` does.
+//! can add their own. The app answers "ok".
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -137,7 +136,7 @@ fn raise_windows(token: &str, cx: &mut App) {
     }
 }
 
-/// The socket at `address`. A bare name is put where Qt puts it: in the
+/// The socket at `address`. A bare name is put in the
 /// per-user temporary folder on Unix, as a named pipe on Windows.
 fn name(address: &str) -> io::Result<Name<'static>> {
     #[cfg(windows)]

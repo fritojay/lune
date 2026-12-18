@@ -1,4 +1,4 @@
-//! The window's keyboard shortcuts, as the `Shortcut`s in `main.qml`, and
+//! The window's keyboard shortcuts, and
 //! the list Help > Keyboard Shortcuts shows.
 
 use gpui::{Action, App, KeyBinding, SharedString, Window};

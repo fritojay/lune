@@ -1,4 +1,4 @@
-//! The now-playing bar, as `NowPlayingBar.qml`: the track playing, the
+//! The now-playing bar: the track playing, the
 //! transport, the volume and the queue button, and the seek bar.
 
 use gpui::{
@@ -34,7 +34,7 @@ pub struct PlayerBar {
     /// Whether the volume slider is being dragged.
     adjusting_volume: bool,
     /// So pressing the speaker while the volume shows doesn't close it
-    /// first, as `CloseOnPressOutsideParent` in QML.
+    /// first, only for the press to open it again.
     speaker_hovered: bool,
     pub queue_shown: bool,
 }
@@ -207,7 +207,7 @@ impl PlayerBar {
                             .id("volume-popup")
                             .track_focus(&self.volume_focus)
                             .key_context("VolumePopup")
-                            // As a focused Qt slider: a tenth a press.
+                            // A tenth a press.
                             .on_key_down(cx.listener(|bar, event: &KeyDownEvent, window, cx| {
                                 let volume = bar.player.volume();
                                 match event.keystroke.key.as_str() {
@@ -358,7 +358,7 @@ fn toggled(on: bool, theme: &Theme) -> Rgba {
     if on { theme.accent() } else { theme.text }
 }
 
-/// A flat button with a 20 px icon, as QML's tool buttons.
+/// A flat button with a 20 px icon.
 pub fn tool_button(id: &'static str, name: &str, color: Rgba, theme: &Theme) -> Stateful<Div> {
     let hover = theme.hover();
     div()

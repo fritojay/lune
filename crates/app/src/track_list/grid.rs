@@ -1,5 +1,4 @@
-//! The main pane's albums as a grid of tiles, as the grid in
-//! `TrackPane.qml` and `AlbumTile.qml`: a click on a tile opens its tracks
+//! The main pane's albums as a grid of tiles: a click on a tile opens its tracks
 //! in a panel under its row, and the play button on its cover plays it.
 
 use gpui::{
@@ -25,8 +24,7 @@ impl TrackList {
         ((f32::from(self.grid_width.get()) / TILE_WIDTH).floor() as usize).max(1)
     }
 
-    /// The width the open album's track cells have, as `rowWidth` in
-    /// `TrackPane.qml` for the grid.
+    /// The width the open album's track cells have.
     pub(super) fn panel_cells_width(&self) -> f32 {
         let panel = f32::from(self.grid_width.get()) - 2. * ALBUM_PADDING;
         panel
@@ -162,7 +160,7 @@ impl TrackList {
             .into_any_element()
     }
 
-    /// One album: its cover, title, and album artist, as `AlbumTile.qml`.
+    /// One album: its cover, title, and album artist.
     fn tile(
         &self,
         album: &Album<'_>,

@@ -1,5 +1,5 @@
-//! State shared by the UI objects. QML creates those objects without
-//! constructor arguments, so what they share lives here: the catalog and
+//! State shared by the UI objects, which each hold their own part of the
+//! window; what they share lives here: the catalog and
 //! current view (UI thread only), and the queue (shared with the output
 //! buffer handler thread through [`EngineQueue`]). Objects that show it
 //! subscribe to its [`Change`]s with [`on_change`].
@@ -83,7 +83,7 @@ struct UiState {
 
 thread_local! {
     // Only the getters and setters below touch it, and none of them calls
-    // into Qt while it is borrowed (Qt can call back into a model).
+    // a listener while it is borrowed (a listener may call back in).
     static UI: RefCell<UiState> = RefCell::default();
 }
 

@@ -1,5 +1,4 @@
-//! Making and changing playlists, as `NewPlaylistDialog.qml`,
-//! `PlaylistMenu.qml`, and Import Playlist in `main.qml`.
+//! Making, changing, exporting, and importing playlists.
 
 use std::path::{Path, PathBuf};
 
@@ -85,7 +84,7 @@ fn export(id: ListId, name: &str, window: &mut Window, cx: &mut App) {
 /// Writes playlist `id` to `chosen`, or with the type added if the dialog
 /// left it off. The dialog only asked about replacing a file under the
 /// name without the type, so a file under the name with it is replaced
-/// only once confirmed, as Qt's dialog does with `defaultSuffix`.
+/// only once confirmed.
 fn export_to(id: ListId, chosen: PathBuf, window: &mut Window, cx: &mut App) {
     let Some(typed) = with_type(&chosen) else {
         return write(id, &chosen, window, cx);
@@ -151,7 +150,7 @@ pub fn import(filters: Entity<FilterPane>, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// Where Export starts, as Qt's `StandardPaths.MusicLocation`.
+/// Where Export starts: the platform's music folder, or else home.
 fn music_folder() -> PathBuf {
     let dirs = directories::UserDirs::new();
     dirs.as_ref()

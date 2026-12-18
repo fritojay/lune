@@ -1,6 +1,6 @@
-//! The menu bar's menus, as `main.qml`'s: native on macOS, drawn by
-//! `MenuBar` elsewhere. On macOS, About, Preferences, and Quit are in the
-//! app's menu, where Qt moves them.
+//! The menu bar's menus: native on macOS, drawn by `MenuBar` elsewhere. On
+//! macOS, About, Preferences, and Quit are in the app's menu, as Mac apps
+//! have them.
 
 use std::collections::BTreeSet;
 
@@ -49,7 +49,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-1", AlbumsAsList, None),
         KeyBinding::new("secondary-2", AlbumsAsGrid, None),
     ]);
-    // As Qt's `StandardKey.Preferences`, which only macOS binds.
+    // Only macOS has a standard key for Preferences.
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-,", ShowPreferences, None)]);
     }

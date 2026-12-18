@@ -27,7 +27,7 @@ pub struct Row {
     pub tracks: Range<usize>,
 }
 
-/// The part of an album of the view one row shows, as its roles read it.
+/// The part of an album of the view one row shows.
 pub struct Album<'a> {
     catalog: &'a Catalog,
     view: &'a View,
@@ -370,10 +370,9 @@ fn shown_cover(view: &View, first: &ListTrack) -> Option<i64> {
 }
 
 /// The rows of `view`'s albums: with `one_album`, album `album_id` (none
-/// for -1) whole, otherwise every album split into parts of at most
+/// for `None`) whole, otherwise every album split into parts of at most
 /// [`MAX_ROW_TRACKS`]. One album is shown in a column that makes all of its
-/// rows at once, so splitting it gains nothing, and closing it mid-build made
-/// Qt warn about the parts it had yet to make.
+/// rows at once, so splitting it gains nothing.
 fn shown_rows(
     catalog: Option<&Catalog>,
     view: &View,

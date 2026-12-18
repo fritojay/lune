@@ -1,5 +1,4 @@
-//! Dragging rows to a new place in a playlist or the queue, as
-//! `TrackList.qml`: a line shows where they would land, and dropping them
+//! Dragging rows to a new place in a playlist or the queue: a line shows where they would land, and dropping them
 //! there moves them, keeping their order.
 
 use gpui::{

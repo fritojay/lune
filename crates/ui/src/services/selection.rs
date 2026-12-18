@@ -15,19 +15,6 @@ pub enum TrackSource {
     Queue,
 }
 
-impl TrackSource {
-    pub const ALL: [Self; 2] = [Self::View, Self::Queue];
-
-    /// By the name QML gives it.
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "view" => Some(Self::View),
-            "queue" => Some(Self::Queue),
-            _ => None,
-        }
-    }
-}
-
 /// Rows of a track list, ascending and without repeats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {

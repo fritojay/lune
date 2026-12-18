@@ -3824,7 +3824,6 @@ dependencies = [
  "lune-core",
  "lune-engine",
  "proptest",
- "serde_json",
  "souvlaki",
  "tracing",
  "tracing-subscriber",

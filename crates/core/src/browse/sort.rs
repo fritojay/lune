@@ -28,7 +28,7 @@ impl SortColumn {
         Self::BitRate,
     ];
 
-    /// The name it's saved under, which QML also uses for the column.
+    /// The name it's saved under.
     pub fn name(self) -> &'static str {
         static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| serde_names(&SortColumn::ALL));
         NAMES.get(self as usize).map_or("", String::as_str)

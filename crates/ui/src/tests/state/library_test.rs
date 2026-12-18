@@ -36,32 +36,6 @@ fn scan_times_name_each_timed_mode_and_a_missing_thorough_scan() {
 }
 
 #[test]
-fn a_folder_is_found_by_its_shown_path_wherever_it_moved_in_the_list() {
-    let before = [PathBuf::from("/m/a"), PathBuf::from("/b")];
-    let after = [PathBuf::from("/b"), PathBuf::from("/m")];
-    for folders in [&before[..], &after[..]] {
-        assert_eq!(shown_folder(folders, "/b"), Some(&PathBuf::from("/b")));
-    }
-    assert_eq!(shown_folder(&after, "/m/a"), None);
-    assert_eq!(shown_folder(&[], "/b"), None);
-}
-
-#[cfg(unix)]
-#[test]
-fn folders_that_show_the_same_are_not_removed_by_name() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    let folders = [
-        PathBuf::from(OsStr::from_bytes(b"/m/\xff")),
-        PathBuf::from(OsStr::from_bytes(b"/m/\xfe")),
-    ];
-    let shown = shown_path(&folders[0]);
-    assert_eq!(shown, shown_path(&folders[1]));
-    assert_eq!(shown_folder(&folders, &shown), None);
-    assert_eq!(shown_folder(&folders[..1], &shown), Some(&folders[0]));
-}
-
-#[test]
 fn a_removed_folder_deletes_its_tracks_present_and_missing_unless_another_folder_holds_them() {
     let dir = TempDir::new();
     for folder in ["a/inner", "b"] {

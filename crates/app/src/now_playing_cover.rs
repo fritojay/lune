@@ -1,5 +1,5 @@
-//! The playing track's cover, under the filter pane, as `CoverArt` in
-//! `FilterPane.qml`: a click on it goes to its album.
+//! The playing track's cover, under the filter pane: a click on it goes to
+//! its album.
 
 use std::path::PathBuf;
 

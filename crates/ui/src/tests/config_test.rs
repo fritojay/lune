@@ -12,7 +12,6 @@ fn env(runtime_dir: Option<&str>, flatpak_id: Option<&str>) -> Env {
         runtime_dir: runtime_dir.map(PathBuf::from),
         flatpak_id: flatpak_id.map(str::to_owned),
         activation_token: "token".to_owned(),
-        in_flatpak: true,
     }
 }
 
@@ -20,7 +19,6 @@ fn env(runtime_dir: Option<&str>, flatpak_id: Option<&str>) -> Env {
 fn the_environment_carries_over_into_the_config() {
     let config = config_from(args(&[]).unwrap(), env(None, None), Instant::now()).unwrap();
     assert_eq!(config.activation_token, "token");
-    assert!(config.in_flatpak);
 }
 
 /// On Linux the socket is in the runtime folder, or the Flatpak's folder in
