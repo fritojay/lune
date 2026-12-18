@@ -79,12 +79,20 @@ impl TrackRows {
                 }),
             )
             .when(reorderable, |line| {
+                let list = cx.entity().downgrade();
                 line.on_drag(
                     DraggedRows {
                         source: V::SOURCE,
                         rows: self.selection.rows().dragged(row),
                     },
-                    reorder::preview,
+                    move |rows, at, window, cx| {
+                        // A drag let go of off the list left where it last
+                        // landed, and the move that starts this one doesn't
+                        // reach `on_drag_move`.
+                        list.update(cx, |list, _| list.track_rows().drop_row = None)
+                            .ok();
+                        reorder::preview(rows, at, window, cx)
+                    },
                 )
                 .on_drag_move(cx.listener(
                     move |list: &mut V, event: &DragMoveEvent<DraggedRows>, _, cx| {
