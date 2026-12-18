@@ -261,7 +261,8 @@ impl Filters {
     /// Playlists go by their `ListId` as text.
     #[qslot]
     fn show_playlist(&mut self, id: String) {
-        if self.browser.show_playlist(&id) {
+        if let Ok(id) = id.parse() {
+            self.browser.show_playlist(id);
             self.rebuild(true);
         }
     }

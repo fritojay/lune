@@ -20,7 +20,7 @@ use lune_ui::state::album_grid::AlbumGrid;
 use lune_ui::state::albums::{Album, AlbumList};
 use lune_ui::state::columns::{COLUMNS, SPACING};
 use lune_ui::state::filters::EmptyPane;
-use lune_ui::state::playlists::Playlists;
+use lune_ui::state::playlists;
 use lune_ui::state::properties::Selected;
 use lune_ui::state::track_selection::{Rows, TrackSelection};
 use lune_ui::state::window_layout::column_widths;
@@ -197,23 +197,19 @@ impl TrackList {
         let browser = &self.filters.read(cx).browser;
         if browser.source_kind() == "playlists" {
             let reorderable = browser.reorderable();
-            let last = i32::try_from(browser.track_count()).unwrap_or(i32::MAX);
-            let rows: Vec<i32> = rows
-                .iter()
-                .map(|&row| i32::try_from(row).unwrap_or(i32::MAX))
-                .collect();
+            let last = browser.track_count();
             let (top, bottom) = (rows.clone(), rows.clone());
             entries.extend([
                 Entry::Separator,
                 Entry::item("Remove from Playlist", move |_, _| {
-                    Playlists::default().remove_tracks(rows.clone());
+                    playlists::remove_tracks(&rows);
                 }),
                 Entry::item("Move to Top", move |_, _| {
-                    Playlists::default().move_tracks(top.clone(), 0);
+                    playlists::move_tracks(&top, 0);
                 })
                 .disabled(!reorderable),
                 Entry::item("Move to Bottom", move |_, _| {
-                    Playlists::default().move_tracks(bottom.clone(), last);
+                    playlists::move_tracks(&bottom, last);
                 })
                 .disabled(!reorderable),
             ]);
@@ -737,9 +733,7 @@ impl Render for TrackList {
                 )
                 .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
                     if let Some(to) = list.drop_row.take() {
-                        let number = |row: usize| i32::try_from(row).unwrap_or(i32::MAX);
-                        let rows = dragged.0.iter().map(|&row| number(row)).collect();
-                        Playlists::default().move_tracks(rows, number(to));
+                        playlists::move_tracks(&dragged.0, to);
                         cx.notify();
                     }
                 }))

@@ -10,7 +10,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use lune_core::FilterValue;
+use lune_core::{FilterValue, ListId};
 use lune_ui::services::format;
 use lune_ui::services::session::{self, Change};
 use lune_ui::state::filters::{Browsed, Browser};
@@ -55,10 +55,11 @@ impl FilterPane {
         let mut pane = Self {
             browser: Browser::default(),
             focus: cx.focus_handle(),
-            playlists: playlists::current(),
+            playlists: Playlists::default(),
             menu: ContextMenu::default(),
             scroll: UniformListScrollHandle::new(),
         };
+        pane.playlists.set(Playlists::current());
         pane.browser
             .start_search(GpuiThread::new(cx), Self::apply_search);
         session::on_change(GpuiThread::new(cx), Change::Catalog, |pane: &mut Self| {
@@ -110,11 +111,9 @@ impl FilterPane {
         cx.notify();
     }
 
-    /// Shows playlist `id`, as `Filters.showPlaylist`.
-    pub fn show_playlist(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.browser.show_playlist(id) {
-            self.rebuild(true);
-        }
+    pub fn show_playlist(&mut self, id: ListId, cx: &mut Context<Self>) {
+        self.browser.show_playlist(id);
+        self.rebuild(true);
         self.playlists.show_current();
         cx.notify();
     }
@@ -207,7 +206,7 @@ impl FilterPane {
     fn select(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.lists_playlists() {
             if let Some(id) = self.playlists.select(row) {
-                self.show_playlist(&id, cx);
+                self.show_playlist(id, cx);
             }
         } else {
             self.browser.select(row);

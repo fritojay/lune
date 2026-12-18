@@ -8,9 +8,9 @@ use qtbridge::{QAbstractItemModel, QAbstractItemModelBase, QmlObject, qobject};
 
 use crate::models::list_model::{self, Role, text};
 use crate::property::set;
-use crate::qt::QtThread;
+use crate::qt::{QtThread, indices};
 use lune_ui::services::session::{self, Change};
-use lune_ui::state::playlists::Playlists as State;
+use lune_ui::state::playlists::{self, Playlists as State};
 
 /// `label`, `detail`, `count` and `all` are the filter pane's roles.
 const ROLES: &[Role<Playlist>] = &[
@@ -104,56 +104,68 @@ impl Playlists {
             .ok()
             .and_then(|row| self.state.select(row))
         {
-            self.playlist_chosen(id);
+            self.playlist_chosen(id.to_string());
         }
     }
 
     #[qslot]
     fn id_at(&self, row: i32) -> String {
-        usize::try_from(row)
-            .ok()
-            .and_then(|row| self.state.id_at(row))
+        self.at(row)
+            .map(|playlist| playlist.id.to_string())
             .unwrap_or_default()
     }
 
     #[qslot]
     fn name_at(&self, row: i32) -> String {
-        usize::try_from(row)
-            .ok()
-            .and_then(|row| self.state.name_at(row))
+        self.at(row)
+            .map(|playlist| playlist.name.clone())
             .unwrap_or_default()
-            .to_owned()
+    }
+
+    fn at(&self, row: i32) -> Option<&Playlist> {
+        self.state.get(usize::try_from(row).ok()?)
     }
 
     #[qslot]
     fn create(&mut self, name: String, track_ids: Vec<i64>) -> String {
-        self.state.create(&name, track_ids).unwrap_or_default()
+        playlists::create(&name, track_ids)
+            .map(|id| id.to_string())
+            .unwrap_or_default()
     }
 
     #[qslot]
     fn rename(&mut self, id: String, name: String) {
-        self.state.rename(&id, &name);
+        if let Ok(id) = id.parse() {
+            playlists::rename(id, &name);
+        }
     }
 
     #[qslot]
     fn remove(&mut self, id: String) {
-        self.state.remove(&id);
+        if let Ok(id) = id.parse() {
+            playlists::remove(id);
+        }
     }
 
     #[qslot]
     fn remove_tracks(&mut self, rows: Vec<i32>) {
-        self.state.remove_tracks(rows);
+        playlists::remove_tracks(&indices(&rows));
     }
 
     #[qslot]
     fn move_tracks(&mut self, rows: Vec<i32>, to: i32) {
-        self.state.move_tracks(rows, to);
+        if let Ok(to) = usize::try_from(to) {
+            playlists::move_tracks(&indices(&rows), to);
+        }
     }
 
     /// `file` is a local `file:` URL, as a file dialog returns.
     #[qslot]
     fn export_playlist(&self, id: String, file: String) -> String {
-        local_file(&file).map_or_else(String::new, |target| self.state.export(&id, &target))
+        let (Ok(id), Some(target)) = (id.parse(), local_file(&file)) else {
+            return String::new();
+        };
+        playlists::export(id, &target).unwrap_or_default()
     }
 
     /// `file` is a local `file:` URL, as a file dialog returns.
@@ -162,16 +174,16 @@ impl Playlists {
         let Some(path) = local_file(&file) else {
             return String::new();
         };
-        let (message, created) = self.state.import(&path);
-        if let Some(id) = created {
-            self.playlist_chosen(id);
+        let import = playlists::import(&path);
+        if let Some(id) = import.made {
+            self.playlist_chosen(id.to_string());
         }
-        message
+        import.message
     }
 
     #[qslot(qml_name = "suggestedName")]
     fn suggested_name_from_qml(&self, base: String) -> String {
-        self.state.suggested_name(&base)
+        playlists::suggested_name(&base)
     }
 }
 

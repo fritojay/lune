@@ -166,14 +166,9 @@ impl Browser {
         true
     }
 
-    /// Playlists go by their `ListId` as text. Returns whether the pane must
-    /// be rebuilt.
-    pub fn show_playlist(&mut self, id: &str) -> bool {
-        let Ok(id) = id.parse::<ListId>() else {
-            return false;
-        };
+    /// Shows playlist `id`; the pane must then be rebuilt.
+    pub fn show_playlist(&mut self, id: ListId) {
         self.show(Source::Playlist { id: Some(id) }, FilterValue::All);
-        true
     }
 
     /// Selects track `track_id`'s album in the Albums grouping, and drops

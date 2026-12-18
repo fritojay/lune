@@ -24,7 +24,7 @@ fn a_suggested_name_is_the_first_one_not_taken() {
         (&["mix"][..], "Mix"),
     ] {
         assert_eq!(
-            suggested_name("Mix", &playlists(names)),
+            numbered_name("Mix", &playlists(names)),
             expected,
             "{names:?}"
         );
@@ -93,13 +93,13 @@ mod rows {
             track_ids in prop::collection::vec(1..8i64, 0..10),
             sorted in any::<bool>(),
             search in arb_search(),
-            rows in prop::collection::vec(-1..12i32, 0..5),
+            rows in prop::collection::vec(0..12usize, 0..5),
         ) {
             let catalog = catalog();
             let before = view(&catalog, &track_ids, sorted, &search);
             let mut edited = playlist(track_ids.clone());
             let positions = catalog.playlist_positions(&before, &track_ids);
-            remove_rows(&mut edited, &positions, rows.iter().copied());
+            remove_rows(&mut edited, &positions, &rows);
 
             let after = view(&catalog, &edited.track_ids, sorted, &search);
             let kept: Vec<i64> = (0..)
@@ -115,14 +115,14 @@ mod rows {
         #[test]
         fn moving_rows_moves_them_as_shown_in_playlist_order(
             track_ids in prop::collection::vec(1..8i64, 0..10),
-            rows in prop::collection::vec(0..12i32, 0..5),
-            to in 0..12i32,
+            rows in prop::collection::vec(0..12usize, 0..5),
+            to in 0..12usize,
         ) {
             let catalog = catalog();
             let before = view(&catalog, &track_ids, false, &TrackFilter::All);
             let mut edited = playlist(track_ids.clone());
             let positions = catalog.playlist_positions(&before, &track_ids);
-            move_rows(&mut edited, &positions, rows.iter().copied(), to);
+            move_rows(&mut edited, &positions, &rows, to);
 
             let shown = ids(&catalog, &before);
             let picked = |moving: bool| -> Vec<i64> {
@@ -133,7 +133,7 @@ mod rows {
                     .collect()
             };
             let (moved, mut expected) = (picked(true), picked(false));
-            let at = (0..to.min(shown.len() as i32)).filter(|row| !rows.contains(row)).count();
+            let at = (0..to.min(shown.len())).filter(|row| !rows.contains(row)).count();
             expected.splice(at..at, moved);
             let after = view(&catalog, &edited.track_ids, false, &TrackFilter::All);
             prop_assert_eq!(ids(&catalog, &after), expected);

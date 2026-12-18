@@ -5,18 +5,12 @@ use std::path::PathBuf;
 
 use gpui::{App, Entity, PathPromptOptions, Window};
 
-use lune_ui::state::playlists::Playlists;
+use lune_core::ListId;
+use lune_ui::state::playlists::{self, Playlists};
 
 use crate::dialog::Dialog;
 use crate::filter_pane::FilterPane;
 use crate::menu::Entry;
-
-/// The playlists as they are now.
-pub fn current() -> Playlists {
-    let mut playlists = Playlists::default();
-    playlists.set(Playlists::current());
-    playlists
-}
 
 /// Asks for a name, then makes a playlist of `track_ids`; `show` shows it.
 pub fn create(
@@ -25,14 +19,14 @@ pub fn create(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = current().suggested_name("New Playlist");
+    let name = playlists::suggested_name("New Playlist");
     Dialog::name(
         "New Playlist",
         &name,
         move |name, _, cx| {
-            let made = current().create(&name, track_ids.clone());
+            let made = playlists::create(&name, track_ids.clone());
             if let (Some(id), Some(filters)) = (made, &show) {
-                filters.update(cx, |filters, cx| filters.show_playlist(&id, cx));
+                filters.update(cx, |filters, cx| filters.show_playlist(id, cx));
             }
         },
         window,
@@ -41,34 +35,31 @@ pub fn create(
 }
 
 /// What can be done with the playlist at `row`: Rename, Export, Delete.
-pub fn menu(row: usize, playlists: &Playlists) -> Vec<Entry> {
-    let (Some(id), Some(name)) = (playlists.id_at(row), playlists.name_at(row)) else {
+pub fn menu(row: usize, shown: &Playlists) -> Vec<Entry> {
+    let Some(playlist) = shown.get(row) else {
         return Vec::new();
     };
-    let name = name.to_owned();
-    let (rename_id, rename_name) = (id.clone(), name.clone());
-    let (export_id, export_name) = (id.clone(), name.clone());
+    let (id, name) = (playlist.id, playlist.name.clone());
+    let (rename_name, export_name) = (name.clone(), name.clone());
     vec![
         Entry::item("Rename…", move |window, cx| {
-            let id = rename_id.clone();
             Dialog::name(
                 "Rename Playlist",
                 &rename_name,
-                move |name, _, _| current().rename(&id, &name),
+                move |name, _, _| playlists::rename(id, &name),
                 window,
                 cx,
             );
         }),
         Entry::item("Export…", move |window, cx| {
-            export(export_id.clone(), &export_name, window, cx);
+            export(id, &export_name, window, cx);
         }),
         Entry::item("Delete…", move |window, cx| {
-            let id = id.clone();
             Dialog::confirm(
                 "Delete Playlist",
                 format!("Delete “{name}”? Its tracks stay in your library."),
                 "Delete",
-                move |_, _| current().remove(&id),
+                move |_, _| playlists::remove(id),
                 window,
                 cx,
             );
@@ -78,7 +69,7 @@ pub fn menu(row: usize, playlists: &Playlists) -> Vec<Entry> {
 
 /// Asks where, then writes playlist `id` there, saying how that went
 /// unless it all went well.
-fn export(id: String, name: &str, window: &mut Window, cx: &mut App) {
+fn export(id: ListId, name: &str, window: &mut Window, cx: &mut App) {
     let file = format!("{}.m3u8", name.replace(['/', '\\'], "-"));
     let chosen = cx.prompt_for_new_path(&music_folder(), Some(&file));
     window
@@ -92,8 +83,7 @@ fn export(id: String, name: &str, window: &mut Window, cx: &mut App) {
             } else {
                 path
             };
-            let message = current().export(&id, &path);
-            if !message.is_empty() {
+            if let Some(message) = playlists::export(id, &path) {
                 cx.update(|window, cx| Dialog::notice("Export Playlist", message, window, cx))
                     .ok();
             }
@@ -118,12 +108,12 @@ pub fn import(filters: Entity<FilterPane>, window: &mut Window, cx: &mut App) {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let (message, made) = current().import(&path);
+            let import = playlists::import(&path);
             cx.update(|window, cx| {
-                if let Some(id) = made {
-                    filters.update(cx, |filters, cx| filters.show_playlist(&id, cx));
+                if let Some(id) = import.made {
+                    filters.update(cx, |filters, cx| filters.show_playlist(id, cx));
                 }
-                Dialog::notice("Import Playlist", message, window, cx);
+                Dialog::notice("Import Playlist", import.message, window, cx);
             })
             .ok();
         })

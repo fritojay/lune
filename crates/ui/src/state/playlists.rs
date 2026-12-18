@@ -8,7 +8,6 @@ use lune_core::{Catalog, ListId, MissingTrack, Playlist, Source, m3u};
 
 use crate::services::session;
 
-// Playlists go by their `ListId` as text.
 #[derive(Default)]
 pub struct Playlists {
     /// By name.
@@ -62,100 +61,98 @@ impl Playlists {
     }
 
     /// The id of the playlist at `row` to show, unless it is shown already.
-    pub fn select(&self, row: usize) -> Option<String> {
+    pub fn select(&self, row: usize) -> Option<ListId> {
         if Some(row) == self.current_row {
             return None;
         }
-        self.id_at(row)
+        self.get(row).map(|p| p.id)
     }
+}
 
-    pub fn id_at(&self, row: usize) -> Option<String> {
-        self.get(row).map(|p| p.id.to_string())
-    }
+/// The new playlist's id; `None` when the name is blank or the playlists
+/// haven't loaded.
+pub fn create(name: &str, track_ids: Vec<i64>) -> Option<ListId> {
+    session::create_playlist(playlist_name(name)?, track_ids)
+}
 
-    pub fn name_at(&self, row: usize) -> Option<&str> {
-        self.get(row).map(|p| p.name.as_str())
-    }
-
-    /// The new playlist's id; `None` when the name is blank or the
-    /// playlists haven't loaded.
-    pub fn create(&self, name: &str, track_ids: Vec<i64>) -> Option<String> {
-        let name = playlist_name(name)?;
-        session::create_playlist(name, track_ids).map(|id| id.to_string())
-    }
-
-    pub fn rename(&self, id: &str, name: &str) {
-        let (Some(id), Some(name)) = (list_id(id), playlist_name(name)) else {
-            return;
-        };
-        session::edit_playlists(|playlists| {
-            if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
-                playlist.name = name;
-            }
-        });
-    }
-
-    pub fn remove(&self, id: &str) {
-        let Some(id) = list_id(id) else {
-            return;
-        };
-        session::edit_playlists(|playlists| playlists.retain(|p| p.id != id));
-    }
-
-    /// Takes the main pane's `rows` out of the playlist it shows.
-    pub fn remove_tracks(&self, rows: Vec<i32>) {
-        edit_shown(|playlist, positions| remove_rows(playlist, positions, rows));
-    }
-
-    /// Moves the main pane's `rows` to before its row `to` in the playlist
-    /// it shows.
-    pub fn move_tracks(&self, rows: Vec<i32>, to: i32) {
-        edit_shown(|playlist, positions| move_rows(playlist, positions, rows, to));
-    }
-
-    /// Writes playlist `id` to `target`, and says how that went; empty for
-    /// an unknown playlist.
-    pub fn export(&self, id: &str, target: &Path) -> String {
-        let Some(id) = list_id(id) else {
-            return String::new();
-        };
-        let playlists = session::playlists();
-        let Some(playlist) = playlists.iter().find(|p| p.id == id) else {
-            return String::new();
-        };
-        let catalog = session::catalog();
-        let missing = session::missing();
-        let (entries, gone) = export_entries(playlist, catalog.as_deref(), &missing);
-        match lune_core::m3u::export(target, entries) {
-            Ok(unwritable) => export_message(target, playlist.track_ids.len(), gone + unwritable),
-            Err(err) => format!("Could not export “{}”: {err}", playlist.name),
+pub fn rename(id: ListId, name: &str) {
+    let Some(name) = playlist_name(name) else {
+        return;
+    };
+    session::edit_playlists(|playlists| {
+        if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
+            playlist.name = name;
         }
-    }
+    });
+}
 
-    /// Makes a playlist of the library's tracks that the playlist file at
-    /// `path` lists. Says how that went, and gives the new playlist's id.
-    pub fn import(&self, path: &Path) -> (String, Option<String>) {
-        let shown = path.display();
-        let listed = match lune_core::m3u::read(path) {
-            Ok(listed) => listed,
-            Err(err) => return (format!("Could not read “{shown}”: {err}"), None),
-        };
-        let catalog = session::catalog();
-        let found = import_ids(&listed, catalog.as_deref(), &session::missing());
-        let name = suggested_name(&imported_name(path), &session::playlists());
-        match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
-            Imported::Nothing(message) => (message, None),
-            Imported::Playlist(message) => match session::create_playlist(name, found) {
-                Some(id) => (message, Some(id.to_string())),
-                None => ("The playlists haven't loaded yet.".to_owned(), None),
+pub fn remove(id: ListId) {
+    session::edit_playlists(|playlists| playlists.retain(|p| p.id != id));
+}
+
+/// Takes the main pane's `rows` out of the playlist it shows.
+pub fn remove_tracks(rows: &[usize]) {
+    edit_shown(|playlist, positions| remove_rows(playlist, positions, rows));
+}
+
+/// Moves the main pane's `rows` to before its row `to` in the playlist it
+/// shows.
+pub fn move_tracks(rows: &[usize], to: usize) {
+    edit_shown(|playlist, positions| move_rows(playlist, positions, rows, to));
+}
+
+/// Writes playlist `id` to `target`, and says how that went; `None` for an
+/// unknown playlist.
+pub fn export(id: ListId, target: &Path) -> Option<String> {
+    let playlists = session::playlists();
+    let playlist = playlists.iter().find(|p| p.id == id)?;
+    let catalog = session::catalog();
+    let missing = session::missing();
+    let (entries, gone) = export_entries(playlist, catalog.as_deref(), &missing);
+    Some(match lune_core::m3u::export(target, entries) {
+        Ok(unwritable) => export_message(target, playlist.track_ids.len(), gone + unwritable),
+        Err(err) => format!("Could not export “{}”: {err}", playlist.name),
+    })
+}
+
+/// What importing a playlist file did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Import {
+    pub message: String,
+    /// The playlist it made, if any.
+    pub made: Option<ListId>,
+}
+
+/// Makes a playlist of the library's tracks that the playlist file at
+/// `path` lists.
+pub fn import(path: &Path) -> Import {
+    let shown = path.display();
+    let not_made = |message| Import {
+        message,
+        made: None,
+    };
+    let listed = match lune_core::m3u::read(path) {
+        Ok(listed) => listed,
+        Err(err) => return not_made(format!("Could not read “{shown}”: {err}")),
+    };
+    let catalog = session::catalog();
+    let found = import_ids(&listed, catalog.as_deref(), &session::missing());
+    let name = numbered_name(&imported_name(path), &session::playlists());
+    match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
+        Imported::Nothing(message) => not_made(message),
+        Imported::Playlist(message) => match session::create_playlist(name, found) {
+            Some(id) => Import {
+                message,
+                made: Some(id),
             },
-        }
+            None => not_made("The playlists haven't loaded yet.".to_owned()),
+        },
     }
+}
 
-    /// `base`, or else `base` numbered from 2, whichever no playlist has.
-    pub fn suggested_name(&self, base: &str) -> String {
-        suggested_name(base, &self.playlists)
-    }
+/// `base`, or else `base` numbered from 2, whichever no playlist has.
+pub fn suggested_name(base: &str) -> String {
+    numbered_name(base, &session::playlists())
 }
 
 /// Edits the playlist the main pane shows, given each of its rows' position
@@ -177,39 +174,26 @@ fn edit_shown(edit: impl FnOnce(&mut Playlist, &[Option<usize>])) {
 
 /// Removes the tracks a view of `playlist` shows at `rows`, given each of
 /// its rows' position (`Catalog::playlist_positions`).
-fn remove_rows(
-    playlist: &mut Playlist,
-    positions: &[Option<usize>],
-    rows: impl IntoIterator<Item = i32>,
-) {
+fn remove_rows(playlist: &mut Playlist, positions: &[Option<usize>], rows: &[usize]) {
     playlist.remove(&picked(positions, rows));
 }
 
 /// Moves the tracks a view of `playlist` shows at `rows` to before its row
 /// `to`, or to the end when `to` is past the last.
-fn move_rows(
-    playlist: &mut Playlist,
-    positions: &[Option<usize>],
-    rows: impl IntoIterator<Item = i32>,
-    to: i32,
-) {
+fn move_rows(playlist: &mut Playlist, positions: &[Option<usize>], rows: &[usize], to: usize) {
     let moving = picked(positions, rows);
-    let to = usize::try_from(to)
-        .ok()
-        .and_then(|row| positions.get(row).copied().flatten())
+    let to = positions
+        .get(to)
+        .copied()
+        .flatten()
         .unwrap_or(playlist.track_ids.len());
     playlist.move_to(&moving, to);
 }
 
-fn picked(positions: &[Option<usize>], rows: impl IntoIterator<Item = i32>) -> Vec<usize> {
-    rows.into_iter()
-        .filter_map(|row| usize::try_from(row).ok())
-        .filter_map(|row| positions.get(row).copied().flatten())
+fn picked(positions: &[Option<usize>], rows: &[usize]) -> Vec<usize> {
+    rows.iter()
+        .filter_map(|&row| positions.get(row).copied().flatten())
         .collect()
-}
-
-fn list_id(id: &str) -> Option<ListId> {
-    id.parse().ok()
 }
 
 /// Trimmed; `None` when that leaves nothing.
@@ -331,7 +315,7 @@ fn imported_name(file: &Path) -> String {
         .unwrap_or_else(|| "Imported Playlist".to_owned())
 }
 
-fn suggested_name(base: &str, playlists: &[Playlist]) -> String {
+fn numbered_name(base: &str, playlists: &[Playlist]) -> String {
     let taken = |name: &str| playlists.iter().any(|p| p.name == name);
     if !taken(base) {
         return base.to_owned();
