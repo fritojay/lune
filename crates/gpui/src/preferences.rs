@@ -639,3 +639,7 @@ impl Render for PreferencesDialog {
             .children(self.menu.render())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/preferences_test.rs"]
+mod tests;

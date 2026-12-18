@@ -104,3 +104,7 @@ pub fn line(
         DropLine::Below => Some(line.bottom(px(-1.))),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/reorder_test.rs"]
+mod tests;

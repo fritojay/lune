@@ -58,6 +58,28 @@ enum Divider {
     Queue,
 }
 
+/// The width of the pane `divider` sizes, dragged to `x` in `panes`: at
+/// least its minimum, and leaving the track pane at least its own.
+fn pane_width(
+    divider: Divider,
+    x: Pixels,
+    panes: Bounds<Pixels>,
+    filter_width: f32,
+    queue_width: Option<f32>,
+) -> f32 {
+    let room = f32::from(panes.size.width) - MIN_MAIN_WIDTH;
+    match divider {
+        Divider::Filter => {
+            let max = (room - queue_width.unwrap_or(0.)).max(MIN_FILTER_WIDTH);
+            f32::from(x - panes.left()).clamp(MIN_FILTER_WIDTH, max)
+        }
+        Divider::Queue => {
+            let max = (room - filter_width).max(MIN_QUEUE_WIDTH);
+            f32::from(panes.right() - x).clamp(MIN_QUEUE_WIDTH, max)
+        }
+    }
+}
+
 pub struct MainWindow {
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
@@ -180,22 +202,11 @@ impl MainWindow {
     /// Sizes the pane `divider` drags to the pointer at `x`, keeping each
     /// pane at its least width, as `main.qml`'s `SplitView` does.
     fn drag_divider(&mut self, divider: Divider, x: Pixels) {
-        let panes = self.panes.get();
-        let room = f32::from(panes.size.width) - MIN_MAIN_WIDTH;
+        let queue = self.queue_shown.then_some(self.queue_width);
+        let width = pane_width(divider, x, self.panes.get(), self.filter_width, queue);
         match divider {
-            Divider::Filter => {
-                let queue = if self.queue_shown {
-                    self.queue_width
-                } else {
-                    0.
-                };
-                let max = (room - queue).max(MIN_FILTER_WIDTH);
-                self.filter_width = f32::from(x - panes.left()).clamp(MIN_FILTER_WIDTH, max);
-            }
-            Divider::Queue => {
-                let max = (room - self.filter_width).max(MIN_QUEUE_WIDTH);
-                self.queue_width = f32::from(panes.right() - x).clamp(MIN_QUEUE_WIDTH, max);
-            }
+            Divider::Filter => self.filter_width = width,
+            Divider::Queue => self.queue_width = width,
         }
     }
 
@@ -523,3 +534,7 @@ impl Render for MainWindow {
             .children(dialog::shown(cx))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/window_test.rs"]
+mod tests;

@@ -415,3 +415,7 @@ pub fn overlay(focus: &FocusHandle) -> Stateful<Div> {
             }
         })
 }
+
+#[cfg(test)]
+#[path = "tests/dialog_test.rs"]
+mod tests;

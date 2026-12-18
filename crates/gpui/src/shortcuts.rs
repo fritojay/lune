@@ -81,7 +81,10 @@ pub fn show(window: &mut Window, cx: &mut App) {
 /// A binding as this platform writes it: "⌘←" on macOS, "Ctrl+Left"
 /// elsewhere.
 pub fn key_text(binding: &KeyBinding) -> String {
-    let mac = cfg!(target_os = "macos");
+    written(binding, cfg!(target_os = "macos"))
+}
+
+fn written(binding: &KeyBinding, mac: bool) -> String {
     binding
         .keystrokes()
         .iter()
@@ -126,3 +129,7 @@ fn key_name(key: &str, mac: bool) -> String {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/shortcuts_test.rs"]
+mod tests;
