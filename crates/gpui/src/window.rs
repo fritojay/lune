@@ -2,11 +2,16 @@
 //! over the filter pane, the track pane with the now-playing bar, and the
 //! queue.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Window, div,
-    prelude::*, px,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString,
+    Window, WindowBounds, canvas, div, prelude::*, px,
 };
 
+use lune_core::WindowState;
 use lune_ui::services::session::{self, Change};
 use lune_ui::state::player::Player;
 use lune_ui::state::window_layout;
@@ -38,6 +43,27 @@ use crate::ui_thread::GpuiThread;
 
 gpui::actions!(lune, [FocusSearch]);
 
+/// The least widths of the panes, as `main.qml` gives them.
+const MIN_FILTER_WIDTH: f32 = 160.;
+pub const MIN_MAIN_WIDTH: f32 = 400.;
+const MIN_QUEUE_WIDTH: f32 = 200.;
+
+/// A line between panes, which dragging moves.
+#[derive(Clone, Copy, PartialEq)]
+enum Divider {
+    /// Between the filter pane and the track pane.
+    Filter,
+    /// Between the track pane and the queue.
+    Queue,
+}
+
+/// Records where its parent was drawn in `bounds`.
+fn record_bounds(bounds: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(move |drawn, _, _| bounds.set(drawn), |_, _, _, _| {})
+        .absolute()
+        .size_full()
+}
+
 pub struct MainWindow {
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
@@ -51,6 +77,17 @@ pub struct MainWindow {
     player: Entity<PlayerBar>,
     queue: Entity<QueuePane>,
     queue_shown: bool,
+    /// The side panes' widths, as Qt's `SplitView` keeps them: the track
+    /// pane takes the rest.
+    filter_width: f32,
+    queue_width: f32,
+    /// The divider being dragged, and the one under the pointer.
+    resizing: Option<Divider>,
+    hovered_divider: Option<Divider>,
+    /// Where the panes were drawn, to size them from the pointer.
+    panes: Rc<Cell<Bounds<Pixels>>>,
+    /// The window's bounds as they last changed, saved at quit.
+    window_bounds: Option<WindowBounds>,
     /// Where gpui has no native menu bar.
     menu_bar: Option<Entity<MenuBar>>,
     /// What the menus were last built from, to build them only on a change.
@@ -60,7 +97,7 @@ pub struct MainWindow {
 impl MainWindow {
     /// Loads the library, opens the audio output, and follows changes, in
     /// the order the Qt window starts them.
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(layout: &WindowState, cx: &mut Context<Self>) -> Self {
         let library = cx.new(LibraryState::new);
         let preferences = cx.new(PreferencesState::new);
         cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
@@ -84,6 +121,11 @@ impl MainWindow {
             cx.notify();
         })
         .detach();
+        cx.on_app_quit(|window, cx| {
+            window.save_layout(cx);
+            async {}
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             search,
@@ -95,10 +137,150 @@ impl MainWindow {
             tracks,
             player,
             queue,
-            queue_shown: true,
+            queue_shown: layout.queue_shown,
+            filter_width: layout.filter_pane_width as f32,
+            queue_width: layout.queue_pane_width as f32,
+            resizing: None,
+            hovered_divider: None,
+            panes: Rc::default(),
+            window_bounds: None,
             menu_bar: menu_bar::drawn(cx).then(|| cx.new(|_| MenuBar::default())),
             menus_built: None,
         }
+    }
+
+    /// Keeps the window's bounds, to save them at quit.
+    pub fn follow_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window_bounds = Some(window.window_bounds());
+        cx.observe_window_bounds(window, |this, window, _| {
+            this.window_bounds = Some(window.window_bounds());
+        })
+        .detach();
+    }
+
+    /// As `main.qml` does when the app is about to quit.
+    fn save_layout(&self, cx: &App) {
+        let (bounds, maximized) = match self.window_bounds {
+            Some(WindowBounds::Maximized(bounds)) => (bounds, true),
+            Some(WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds)) => {
+                (bounds, false)
+            }
+            None => return,
+        };
+        let layout = window_layout::Window {
+            width: f64::from(f32::from(bounds.size.width)),
+            height: f64::from(f32::from(bounds.size.height)),
+            maximized,
+            filter_pane_width: f64::from(self.filter_width),
+            queue_pane_width: f64::from(self.queue_width),
+            queue_shown: self.queue_shown,
+        };
+        window_layout::save(&layout, self.tracks.read(cx).album_grid);
+    }
+
+    /// Sizes the pane `divider` drags to the pointer at `x`, keeping each
+    /// pane at its least width, as `main.qml`'s `SplitView` does.
+    fn drag_divider(&mut self, divider: Divider, x: Pixels) {
+        let panes = self.panes.get();
+        let room = f32::from(panes.size.width) - MIN_MAIN_WIDTH;
+        match divider {
+            Divider::Filter => {
+                let queue = if self.queue_shown {
+                    self.queue_width
+                } else {
+                    0.
+                };
+                let max = (room - queue).max(MIN_FILTER_WIDTH);
+                self.filter_width = f32::from(x - panes.left()).clamp(MIN_FILTER_WIDTH, max);
+            }
+            Divider::Queue => {
+                let max = (room - self.filter_width).max(MIN_QUEUE_WIDTH);
+                self.queue_width = f32::from(panes.right() - x).clamp(MIN_QUEUE_WIDTH, max);
+            }
+        }
+    }
+
+    /// A thin line between panes, with a wider area to grab, as the handle
+    /// in `main.qml`.
+    fn divider(&self, divider: Divider, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.resizing == Some(divider) || self.hovered_divider == Some(divider);
+        div()
+            .relative()
+            .w(px(1.))
+            .h_full()
+            .flex_none()
+            .bg(if active {
+                theme.highlight
+            } else {
+                theme.border
+            })
+            .child(
+                div()
+                    .id(match divider {
+                        Divider::Filter => "filter-divider",
+                        Divider::Queue => "queue-divider",
+                    })
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-4.))
+                    .w(px(9.))
+                    .occlude()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        let now = hovered.then_some(divider);
+                        if this.hovered_divider != now {
+                            this.hovered_divider = now;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.resizing = Some(divider);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+    }
+
+    /// While a divider is dragged, follows the pointer anywhere in the window.
+    fn follow_drag(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let divider = self.resizing?;
+        let this = cx.entity().downgrade();
+        Some(
+            canvas(
+                move |bounds, _, _| bounds,
+                move |_, _, window, _| {
+                    let (moved, released) = (this.clone(), this);
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            moved
+                                .update(cx, |this, cx| {
+                                    this.drag_divider(divider, event.position.x);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                            released
+                                .update(cx, |this, cx| {
+                                    this.resizing = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .into_any_element(),
+        )
     }
 
     fn on_player(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut Player)) {
@@ -190,13 +372,11 @@ impl Render for MainWindow {
         self.update_menus(cx);
         let theme = Theme::of(window);
         let left = div()
-            .w(px(250.))
+            .w(px(self.filter_width))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(theme.border)
             .child(self.search.clone())
             .child(
                 div()
@@ -312,13 +492,25 @@ impl Render for MainWindow {
             .child(self.grouping.clone())
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .child(record_bounds(self.panes.clone()))
                     .child(left)
+                    .child(self.divider(Divider::Filter, &theme, cx))
                     .child(center)
-                    .when(self.queue_shown, |row| row.child(self.queue.clone())),
+                    .when(self.queue_shown, |row| {
+                        row.child(self.divider(Divider::Queue, &theme, cx)).child(
+                            div()
+                                .w(px(self.queue_width))
+                                .flex_none()
+                                .h_full()
+                                .child(self.queue.clone()),
+                        )
+                    }),
             )
+            .children(self.follow_drag(cx))
             .children(dialog::shown(cx))
     }
 }

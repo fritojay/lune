@@ -290,13 +290,9 @@ impl Render for QueuePane {
                     })),
             );
         div()
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
             .bg(theme.window)
             .child(header)
             .when(count == 0, |pane| {

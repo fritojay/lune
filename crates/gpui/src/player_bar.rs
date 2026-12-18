@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use lune_core::Repeat;
+use lune_ui::services::session;
 use lune_ui::services::ui_thread::Part;
 use lune_ui::state::player::Player;
 
@@ -50,7 +51,7 @@ impl PlayerBar {
             focus_before_volume: None,
             adjusting_volume: false,
             speaker_hovered: false,
-            queue_shown: true,
+            queue_shown: session::saved_window().queue_shown,
         };
         // Each call redraws the bar (`GpuiThread`), so there is nothing to sync.
         let ui = Part::new(

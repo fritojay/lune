@@ -40,6 +40,7 @@ use gpui::{
 };
 
 use lune_ui::services::session;
+use lune_ui::state::window_layout;
 use lune_ui::{config, logging};
 
 use crate::window::MainWindow;
@@ -101,9 +102,27 @@ fn run(started: Instant) -> anyhow::Result<()> {
 }
 
 fn open_main_window(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    // As `main.qml`: the last run's layout, fitted to the screen.
+    let available = cx
+        .primary_display()
+        .map(|display| display.visible_bounds().size)
+        .unwrap_or_default();
+    let layout = window_layout::fitted(
+        f32::from(available.width) as u32,
+        f32::from(available.height) as u32,
+        f64::from(window::MIN_MAIN_WIDTH),
+    );
+    let bounds = Bounds::centered(
+        None,
+        size(px(layout.width as f32), px(layout.height as f32)),
+        cx,
+    );
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if layout.maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         titlebar: Some(TitlebarOptions {
             title: Some("Lune".into()),
             ..Default::default()
@@ -112,8 +131,11 @@ fn open_main_window(cx: &mut App) {
         ..Default::default()
     };
     if let Err(err) = cx.open_window(options, |window, cx| {
-        let main = cx.new(MainWindow::new);
-        main.update(cx, |main, cx| main.update_menus(cx));
+        let main = cx.new(|cx| MainWindow::new(&layout, cx));
+        main.update(cx, |main, cx| {
+            main.update_menus(cx);
+            main.follow_bounds(window, cx);
+        });
         window.focus(&main.focus_handle(cx), cx);
         main
     }) {
