@@ -1,7 +1,10 @@
 //! The colors and sizes of the Qt app's Fusion style and `Theme.qml`, so
 //! both UIs look alike.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use gpui::{Pixels, Rgba, Window, WindowAppearance, px, rgb, rgba};
+use lune_core::ColorScheme;
 
 pub const ROW_HEIGHT: f32 = 24.;
 pub const COVER_SIZE: f32 = 160.;
@@ -24,10 +27,33 @@ pub struct Theme {
     pub warning: Rgba,
 }
 
+/// The color scheme chosen in Preferences, as [`ColorScheme`] in order.
+static SCHEME: AtomicU8 = AtomicU8::new(0);
+
+/// Draws the app in `scheme` from the next frame on.
+pub fn set_scheme(scheme: ColorScheme) {
+    let index = ColorScheme::ALL
+        .iter()
+        .position(|s| *s == scheme)
+        .unwrap_or(0);
+    SCHEME.store(index as u8, Ordering::Relaxed);
+}
+
+fn dark(window: &Window) -> bool {
+    match ColorScheme::ALL.get(SCHEME.load(Ordering::Relaxed) as usize) {
+        Some(ColorScheme::Light) => false,
+        Some(ColorScheme::Dark) => true,
+        _ => matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+    }
+}
+
 impl Theme {
     pub fn of(window: &Window) -> Self {
-        match window.appearance() {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+        match dark(window) {
+            true => Self {
                 window: rgb(0x353535),
                 base: rgb(0x2a2a2a),
                 text: rgb(0xffffff),
@@ -36,7 +62,7 @@ impl Theme {
                 border: rgb(0x202020),
                 warning: rgb(0xd93025),
             },
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
+            false => Self {
                 window: rgb(0xefefef),
                 base: rgb(0xffffff),
                 text: rgb(0x000000),

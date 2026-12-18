@@ -1,6 +1,7 @@
 //! Lune on gpui-ce: the same library, playback, and state as the Qt app
 //! (`lune-app`), through `lune-ui`.
 
+mod controls;
 mod dialog;
 mod filter_pane;
 mod grouping_bar;
@@ -12,6 +13,7 @@ mod menus;
 mod now_playing_cover;
 mod player_bar;
 mod playlists;
+mod preferences;
 mod queue_pane;
 mod reorder;
 mod search_field;

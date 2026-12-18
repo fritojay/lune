@@ -1,13 +1,15 @@
 //! Dialogs over the main window, as `AppDialog.qml` and the dialogs made
 //! from it: one asking for a name (`PlaylistNameDialog.qml`), one asking to
 //! go ahead (`ConfirmDialog.qml`), and one saying how something went
-//! (`NoticeDialog.qml`). One shows at a time; Escape or ✕ cancels.
+//! (`NoticeDialog.qml`). Each new one shows over the others, as a dialog
+//! opened from Preferences does; Escape or ✕ closes the top one.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, ColorExt, Context, Entity, FocusHandle, Focusable, FontWeight, Global,
-    IntoElement, KeyDownEvent, Render, SharedString, Window, div, prelude::*, px, rgb_to_hsla,
+    AnyElement, AnyView, App, ColorExt, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    FontWeight, Global, IntoElement, KeyDownEvent, Render, SharedString, Stateful, Window, div,
+    prelude::*, px, relative, rgb_to_hsla,
 };
 use gpui_elements::editable_text::actions::{Enter, Escape};
 use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
@@ -18,18 +20,39 @@ use crate::tooltip;
 
 type Accept = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
-/// The dialog showing, which the main window draws over itself, and what
-/// had the focus before it.
+/// The dialogs showing, bottom first, which the main window draws over
+/// itself, each with what had the focus before it.
 #[derive(Default)]
-pub struct Shown(Option<(AnyView, Option<FocusHandle>)>);
+pub struct Shown(Vec<(AnyView, Option<FocusHandle>)>);
 
 impl Global for Shown {}
 
-/// What the main window draws over its content, if a dialog shows.
-pub fn shown(cx: &App) -> Option<AnyView> {
+/// What the main window draws over its content, bottom first.
+pub fn shown(cx: &App) -> Vec<AnyView> {
     cx.try_global::<Shown>()
-        .and_then(|shown| shown.0.as_ref())
-        .map(|(view, _)| view.clone())
+        .map(|shown| shown.0.iter().map(|(view, _)| view.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// Shows `view` over any other dialog, and gives `focus` the focus.
+pub fn show(view: AnyView, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let previous = window.focused(cx);
+    window.focus(focus, cx);
+    cx.default_global::<Shown>().0.push((view, previous));
+    window.refresh();
+}
+
+/// Closes the top dialog, and gives the focus back.
+pub fn close(window: &mut Window, cx: &mut App) {
+    let previous = cx
+        .default_global::<Shown>()
+        .0
+        .pop()
+        .and_then(|(_, focus)| focus);
+    if let Some(previous) = previous {
+        window.focus(&previous, cx);
+    }
+    window.refresh();
 }
 
 pub struct Dialog {
@@ -173,7 +196,7 @@ impl Dialog {
     }
 }
 
-/// Shows the dialog `make` builds, focused, in place of any other.
+/// Shows the dialog `make` builds, focused.
 fn open<F>(make: impl FnOnce(&mut Context<Dialog>) -> F, window: &mut Window, cx: &mut App)
 where
     F: FnOnce(FocusHandle) -> Dialog,
@@ -183,22 +206,7 @@ where
         Some(field) => field.focus_handle(cx),
         None => dialog.focus_handle(cx),
     };
-    let previous = window.focused(cx);
-    window.focus(&focus, cx);
-    cx.set_global(Shown(Some((dialog.into(), previous))));
-    window.refresh();
-}
-
-fn close(window: &mut Window, cx: &mut App) {
-    let previous = cx
-        .default_global::<Shown>()
-        .0
-        .take()
-        .and_then(|(_, focus)| focus);
-    if let Some(previous) = previous {
-        window.focus(&previous, cx);
-    }
-    window.refresh();
+    show(dialog.into(), &focus, window, cx);
 }
 
 impl Focusable for Dialog {
@@ -210,45 +218,25 @@ impl Focusable for Dialog {
 impl Render for Dialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let hover = theme.hover();
-        let button = |id: &'static str, text: SharedString, default: bool, enabled: bool| {
-            div()
-                .id(id)
-                .min_w(px(80.))
-                .px(px(12.))
-                .py(px(5.))
-                .flex()
-                .justify_center()
-                .rounded_sm()
-                .border_1()
-                .border_color(if default {
-                    theme.highlight
-                } else {
-                    theme.border
-                })
-                .bg(theme.base)
-                .when(enabled, |b| b.cursor_pointer().hover(move |s| s.bg(hover)))
-                .when(!enabled, |b| b.text_color(theme.tint(0.4)))
-                .child(text)
-        };
         let enabled = self.can_accept(cx);
         let buttons = match &self.accept {
             Some((text, _)) => vec![
-                button("cancel", "Cancel".into(), false, true)
-                    .on_click(cx.listener(|_, _, window, cx| close(window, cx)))
+                button("cancel", "Cancel", false, true, &theme)
+                    .on_click(|_, window, cx| close(window, cx))
                     .into_any_element(),
-                button("accept", text.clone(), true, enabled)
+                button("accept", text.clone(), true, enabled, &theme)
                     .on_click(cx.listener(|dialog, _, window, cx| dialog.accept(window, cx)))
                     .into_any_element(),
             ],
             None => vec![
                 button(
                     "accept",
-                    if self.rows.is_empty() { "OK" } else { "Close" }.into(),
+                    if self.rows.is_empty() { "OK" } else { "Close" },
                     true,
                     true,
+                    &theme,
                 )
-                .on_click(cx.listener(|_, _, window, cx| close(window, cx)))
+                .on_click(|_, window, cx| close(window, cx))
                 .into_any_element(),
             ],
         };
@@ -270,108 +258,159 @@ impl Render for Dialog {
                         .py(px(4.)),
                 )
         });
-        let panel = div()
-            .w(px(self.width))
-            .max_w_full()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .border_1()
-            .border_color(theme.border)
-            .rounded_md()
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .pl(px(16.))
-                    .pr(px(8.))
-                    .py(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .id("close")
-                            .size(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .tooltip(tooltip::text("Close"))
-                            .child(icon("clear", px(14.), theme.text))
-                            .on_click(cx.listener(|_, _, window, cx| close(window, cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(16.))
-                    .pb(px(16.))
-                    .children(self.text.clone())
-                    .when(!self.rows.is_empty(), |body| {
-                        body.child(div().flex().flex_col().gap(px(6.)).children(
-                            self.rows.iter().map(|(keys, what)| {
-                                div()
-                                    .flex()
-                                    .gap(px(24.))
-                                    .child(
-                                        div()
-                                            .w(px(120.))
-                                            .flex_none()
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(keys.clone()),
-                                    )
-                                    .child(div().flex_1().child(what.clone()))
-                            }),
-                        ))
-                    })
-                    .children(field),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .px(px(16.))
-                    .pb(px(16.))
-                    .children(buttons),
-            );
-        // The window behind it takes no input while it shows, as a modal
-        // dialog's.
-        div()
-            .id("dialog-overlay")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui::black().opacity(0.25))
-            .occlude()
-            .track_focus(&self.focus)
-            .key_context("Dialog")
+        let body = div()
+            .px(px(16.))
+            .pb(px(16.))
+            .children(self.text.clone())
+            .when(!self.rows.is_empty(), |body| {
+                body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .children(self.rows.iter().map(|(keys, what)| {
+                            div()
+                                .flex()
+                                .gap(px(24.))
+                                .child(
+                                    div()
+                                        .w(px(120.))
+                                        .flex_none()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(keys.clone()),
+                                )
+                                .child(div().flex_1().child(what.clone()))
+                        })),
+                )
+            })
+            .children(field);
+        overlay(&self.focus)
             .on_action(cx.listener(|dialog, _: &Enter, window, cx| dialog.accept(window, cx)))
-            .capture_action(cx.listener(|_, _: &Escape, window, cx| {
+            // A field sends Enter as an action, above.
+            .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {
+                if dialog.field.is_none() && event.keystroke.key == "enter" {
+                    dialog.accept(window, cx);
+                }
+            }))
+            .child(frame(self.title.clone(), self.width, &theme, body, buttons))
+    }
+}
+
+/// A dialog's push button; the default one has a highlighted border.
+pub fn button(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    default: bool,
+    enabled: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover = theme.hover();
+    div()
+        .id(id)
+        .min_w(px(80.))
+        .px(px(12.))
+        .py(px(5.))
+        .flex()
+        .justify_center()
+        .rounded_sm()
+        .border_1()
+        .border_color(if default {
+            theme.highlight
+        } else {
+            theme.border
+        })
+        .bg(theme.base)
+        .when(enabled, |b| b.cursor_pointer().hover(move |s| s.bg(hover)))
+        .when(!enabled, |b| b.text_color(theme.tint(0.4)))
+        .child(text.into())
+}
+
+/// The panel: the title and ✕, `body`, then `buttons` at the bottom right.
+/// At most the window's height less a margin; a taller body must scroll.
+pub fn frame(
+    title: SharedString,
+    width: f32,
+    theme: &Theme,
+    body: impl IntoElement,
+    buttons: Vec<AnyElement>,
+) -> impl IntoElement {
+    let hover = theme.hover();
+    div()
+        .w(px(width))
+        .max_w_full()
+        .max_h(relative(0.9))
+        .bg(theme.window)
+        .text_color(theme.text)
+        .border_1()
+        .border_color(theme.border)
+        .rounded_md()
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .pl(px(16.))
+                .pr(px(8.))
+                .py(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .id("close")
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .tooltip(tooltip::text("Close"))
+                        .child(icon("clear", px(14.), theme.text))
+                        .on_click(|_, window, cx| close(window, cx)),
+                ),
+        )
+        .child(body)
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .px(px(16.))
+                .pb(px(16.))
+                .children(buttons),
+        )
+}
+
+/// Covers the window, so the window behind takes no input, as under a modal
+/// dialog, and closes the dialog on Escape.
+pub fn overlay(focus: &FocusHandle) -> Stateful<Div> {
+    div()
+        .id("dialog-overlay")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::black().opacity(0.25))
+        .occlude()
+        .track_focus(focus)
+        .key_context("Dialog")
+        // From a text field, as an action; from anything else, as a key.
+        .capture_action(|_: &Escape, window, cx| {
+            close(window, cx);
+            cx.stop_propagation();
+        })
+        .on_key_down(|event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
                 close(window, cx);
                 cx.stop_propagation();
-            }))
-            // A field sends Enter and Escape as actions, above.
-            .on_key_down(cx.listener(|dialog, event: &KeyDownEvent, window, cx| {
-                if dialog.field.is_some() {
-                    return;
-                }
-                match event.keystroke.key.as_str() {
-                    "escape" => close(window, cx),
-                    "enter" => dialog.accept(window, cx),
-                    _ => {}
-                }
-            }))
-            .child(panel)
-    }
+            }
+        })
 }

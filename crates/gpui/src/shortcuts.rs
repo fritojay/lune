@@ -4,7 +4,7 @@
 use gpui::{Action, App, KeyBinding, SharedString, Window};
 
 use crate::dialog::Dialog;
-use crate::menus::{AlbumsAsGrid, AlbumsAsList};
+use crate::menus::{AlbumsAsGrid, AlbumsAsList, ShowPreferences};
 use crate::window::FocusSearch;
 
 gpui::actions!(
@@ -64,6 +64,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
         ("Esc".into(), "Close the volume slider"),
         (keys(&AlbumsAsList), "Show albums as a list"),
         (keys(&AlbumsAsGrid), "Show albums as a grid"),
+        (keys(&ShowPreferences), "Preferences"),
     ];
     let rows = rows
         .into_iter()

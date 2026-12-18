@@ -16,10 +16,13 @@ use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
 use crate::library::LibraryState;
 use crate::menu_bar::{self, MenuBar};
-use crate::menus::{self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn};
+use crate::menus::{
+    self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn, ShowPreferences,
+};
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
+use crate::preferences::{self, PreferencesState};
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
 use crate::shortcuts::{
@@ -36,6 +39,7 @@ pub struct MainWindow {
     focus: FocusHandle,
     search: Entity<SearchField>,
     library: Entity<LibraryState>,
+    preferences: Entity<PreferencesState>,
     grouping: Entity<GroupingBar>,
     filters: Entity<FilterPane>,
     cover: Entity<NowPlayingCover>,
@@ -54,6 +58,8 @@ impl MainWindow {
     /// the order the Qt window starts them.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let library = cx.new(LibraryState::new);
+        let preferences = cx.new(PreferencesState::new);
+        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let player = cx.new(PlayerBar::new);
         let filters = cx.new(FilterPane::new);
@@ -78,6 +84,7 @@ impl MainWindow {
             focus: cx.focus_handle(),
             search,
             library,
+            preferences,
             grouping,
             filters,
             cover,
@@ -116,8 +123,14 @@ impl MainWindow {
         }
     }
 
-    fn error_banner(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let error = self.library.read(cx).library.error().to_owned();
+    /// An error, as `ErrorBanner.qml`; Dismiss calls `dismiss`.
+    fn error_banner(
+        id: &'static str,
+        error: String,
+        dismiss: fn(&mut Self, &mut Context<Self>),
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         if error.is_empty() {
             return None;
         }
@@ -147,19 +160,14 @@ impl MainWindow {
                 .child(div().flex_1().child(SharedString::from(error.to_owned())))
                 .child(
                     div()
-                        .id("dismiss")
+                        .id(id)
                         .px_2()
                         .py_1()
                         .rounded_md()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .child("Dismiss")
-                        .on_click(cx.listener(|window, _, _, cx| {
-                            window.library.update(cx, |state, cx| {
-                                state.library.clear_error();
-                                cx.notify();
-                            });
-                        })),
+                        .on_click(cx.listener(move |window, _, _, cx| dismiss(window, cx))),
                 ),
         )
     }
@@ -241,6 +249,9 @@ impl Render for MainWindow {
                 this.on_player(cx, |player| player.next());
             }))
             .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
+            .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
+                preferences::open(this.preferences.clone(), this.library.clone(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
                 playlists::import(this.filters.clone(), window, cx);
             }))
@@ -251,7 +262,32 @@ impl Render for MainWindow {
             .text_color(theme.text)
             .text_size(px(TEXT_SIZE))
             .children(self.menu_bar.clone())
-            .children(self.error_banner(&theme, cx))
+            // Errors from the library thread (settings file, database), then
+            // from saving a preference.
+            .children(Self::error_banner(
+                "dismiss-library-error",
+                self.library.read(cx).library.error().to_owned(),
+                |window, cx| {
+                    window.library.update(cx, |state, cx| {
+                        state.library.clear_error();
+                        cx.notify();
+                    })
+                },
+                &theme,
+                cx,
+            ))
+            .children(Self::error_banner(
+                "dismiss-preferences-error",
+                self.preferences.read(cx).preferences.error().to_owned(),
+                |window, cx| {
+                    window.preferences.update(cx, |state, cx| {
+                        state.preferences.clear_error();
+                        cx.notify();
+                    })
+                },
+                &theme,
+                cx,
+            ))
             .child(self.grouping.clone())
             .child(
                 div()

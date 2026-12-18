@@ -40,6 +40,8 @@ const PATHS: &[(&str, &str, &str)] = &[
         "",
     ),
     ("clear", "", "M6 6l12 12M18 6L6 18"),
+    ("check", "", "M5 12.5l4.5 4.5L19 7.5"),
+    ("chevron-down", "", "M7 10l5 5 5-5"),
     (
         "shuffle",
         "",

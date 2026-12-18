@@ -23,6 +23,7 @@ path = "src/main.rs"
 lune-core = { path = "../core" }
 lune-ui = { path = "../ui" }
 anyhow = "1.0.104"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3.34"
 tracing = "0.1.44"
 gpui = { package = "gpui-ce", version = "=0.3.0" }

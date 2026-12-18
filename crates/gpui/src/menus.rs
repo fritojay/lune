@@ -9,7 +9,16 @@ use lune_core::SortColumn;
 use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::columns::COLUMNS;
 
-gpui::actions!(lune, [Quit, ImportPlaylist, AlbumsAsList, AlbumsAsGrid]);
+gpui::actions!(
+    lune,
+    [
+        Quit,
+        ImportPlaylist,
+        AlbumsAsList,
+        AlbumsAsGrid,
+        ShowPreferences
+    ]
+);
 
 use crate::shortcuts::ShowShortcuts;
 
@@ -36,6 +45,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-1", AlbumsAsList, None),
         KeyBinding::new("secondary-2", AlbumsAsGrid, None),
     ]);
+    // As Qt's `StandardKey.Preferences`, which only macOS binds.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-,", ShowPreferences, None)]);
+    }
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
@@ -57,14 +70,22 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
     } = shown;
     let import = MenuItem::action("Import Playlist…", ImportPlaylist).disabled(!playlists_loaded);
     let quit = MenuItem::action("Quit", Quit);
+    let preferences = MenuItem::action("Preferences…", ShowPreferences);
     let file = if cfg!(target_os = "macos") {
-        // macOS keeps Quit in the app's menu, named after the app.
+        // macOS keeps Preferences and Quit in the app's menu, named after
+        // the app.
         vec![
-            Menu::new("Lune").items([quit]),
+            Menu::new("Lune").items([preferences, MenuItem::separator(), quit]),
             Menu::new("File").items([import]),
         ]
     } else {
-        vec![Menu::new("File").items([import, MenuItem::separator(), quit])]
+        vec![Menu::new("File").items([
+            import,
+            MenuItem::separator(),
+            preferences,
+            MenuItem::separator(),
+            quit,
+        ])]
     };
     let sort_item = |item: &SortItem| {
         MenuItem::action(

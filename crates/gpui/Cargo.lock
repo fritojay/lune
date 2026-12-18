@@ -3760,6 +3760,7 @@ name = "lune-gpui"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures",
  "gpui-ce",
  "gpui_ce_elements",
