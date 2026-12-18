@@ -4,7 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, ListOffset, TestAppContext, TestDispatcher, VisualTestContext, px, size};
+use gpui::{
+    Entity, ListOffset, Modifiers, MouseButton, TestAppContext, TestDispatcher, VisualTestContext,
+    point, px, size,
+};
 use lune_core::Catalog;
 use lune_ui::services::session;
 
@@ -97,6 +100,26 @@ fn a_resized_grid_keeps_its_first_album_in_view() {
     });
     assert_ne!(now, columns, "the grid didn't relay");
     assert_eq!(top, row * columns / now);
+}
+
+#[test]
+fn the_scroll_bar_over_the_rows_takes_the_pointer() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    rescan(&synthetic_catalog(2_000), cx);
+    // On the bar, at the window's right edge, below the pane's header.
+    let x = px(1280. - crate::scroll_bar::WIDTH / 2.);
+    cx.simulate_mouse_move(point(x, px(300.)), None, Modifiers::none());
+    cx.simulate_mouse_down(point(x, px(300.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(x, px(600.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(point(x, px(600.)), MouseButton::Left, Modifiers::none());
+    frame(cx);
+    let top = list.read_with(cx, |list, _| list.rows.logical_scroll_top().item_ix);
+    assert!(top > 0, "the list didn't scroll");
 }
 
 #[test]

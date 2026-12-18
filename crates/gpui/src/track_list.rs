@@ -670,7 +670,6 @@ impl Render for TrackList {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(scroll_bar("rows-bar", &self.rows, &theme, window, cx))
                 .child(
                     list(
                         self.rows.clone(),
@@ -680,6 +679,7 @@ impl Render for TrackList {
                     )
                     .size_full(),
                 )
+                .child(scroll_bar("rows-bar", &self.rows, &theme, window, cx))
                 .on_drop(track_rows::on_drop(cx))
         };
         let empty = self.filters.read(cx).browser.empty_pane();

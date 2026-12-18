@@ -268,19 +268,19 @@ impl Render for QueuePane {
                     .min_h_0()
                     // Empty, it leaves the pane to the hint.
                     .when(count == 0, |list| list.flex_none().h_0())
-                    .child(scroll_bar("queue-bar", &self.scroll, &theme, window, cx))
                     .child(
-                uniform_list(
-                    "queue",
-                    count,
-                    cx.processor(move |pane, range: Range<usize>, _window, cx| {
-                        pane.rows(range, &theme, cx)
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .size_full()
-                .on_drop(track_rows::on_drop(cx)),
-                    ),
+                        uniform_list(
+                            "queue",
+                            count,
+                            cx.processor(move |pane, range: Range<usize>, _window, cx| {
+                                pane.rows(range, &theme, cx)
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full()
+                        .on_drop(track_rows::on_drop(cx)),
+                    )
+                    .child(scroll_bar("queue-bar", &self.scroll, &theme, window, cx)),
             )
             .children(self.menu.render())
     }
