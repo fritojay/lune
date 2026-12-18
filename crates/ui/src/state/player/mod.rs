@@ -20,7 +20,7 @@ use self::volume::Volume;
 use crate::platform::media_controls::{self, MediaCommand, MediaControls, NowPlaying, Playback};
 use crate::services::covers;
 use crate::services::format;
-use crate::services::selection::{Selection, index, queue_slots, selected_tracks, selection};
+use crate::services::selection::{Selection, TrackSource, queue_slots, selected_tracks};
 use crate::services::session::{self, Change, Save};
 use crate::services::settings::with_store;
 use crate::services::ticker;
@@ -234,40 +234,31 @@ impl Player {
         });
     }
 
-    // Each `source` is a list of tracks by its name in `Selection::new`, and
-    // `rows` are some of its rows, in any order.
+    // `rows` are some of `source`'s rows, in any order.
 
     /// From the main pane, replaces the queue with the whole view and plays
     /// from `row`; from the queue, plays its `row`.
-    pub fn play(&mut self, source: String, row: i32) {
-        match Selection::new(&source, [row]) {
-            Some(Selection::View(rows)) if !rows.is_empty() => self.play_view(rows[0]),
-            Some(Selection::Queue(rows)) if !rows.is_empty() => self.play_queue_row(rows[0]),
-            _ => {}
+    pub fn play(&mut self, source: TrackSource, row: usize) {
+        match source {
+            TrackSource::View => self.play_view(row),
+            TrackSource::Queue => self.play_queue_row(row),
         }
     }
 
     /// Inserts the rows' tracks after the current track.
-    pub fn play_next(&mut self, source: String, rows: Vec<i32>) {
-        self.insert(&source, &rows, Queue::play_next);
+    pub fn play_next(&mut self, source: TrackSource, rows: &[usize]) {
+        self.insert(source, rows, Queue::play_next);
     }
 
-    pub fn add_to_queue(&mut self, source: String, rows: Vec<i32>) {
-        self.insert(&source, &rows, Queue::add);
+    pub fn add_to_queue(&mut self, source: TrackSource, rows: &[usize]) {
+        self.insert(source, rows, Queue::add);
     }
 
-    /// `playlist` is its `ListId` as text.
-    pub fn add_to_playlist(&mut self, source: String, rows: Vec<i32>, playlist: String) {
-        let (Some(tracks), Ok(id)) = (
-            selection(&source, &rows).and_then(|s| selected_tracks(&s)),
-            playlist.parse::<ListId>(),
-        ) else {
-            return;
-        };
-        let track_ids: Vec<i64> = tracks.into_iter().map(|t| t.id).collect();
+    pub fn add_to_playlist(&mut self, source: TrackSource, rows: &[usize], playlist: ListId) {
+        let track_ids = self.track_ids(source, rows);
         if !track_ids.is_empty() {
             session::edit_playlists(|playlists| {
-                if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
+                if let Some(playlist) = playlists.iter_mut().find(|p| p.id == playlist) {
                     playlist.track_ids.extend(track_ids);
                 }
             });
@@ -275,9 +266,8 @@ impl Player {
     }
 
     /// The rows' track ids, in list order.
-    pub fn track_ids(&self, source: String, rows: Vec<i32>) -> Vec<i64> {
-        selection(&source, &rows)
-            .and_then(|s| selected_tracks(&s))
+    pub fn track_ids(&self, source: TrackSource, rows: &[usize]) -> Vec<i64> {
+        selected_tracks(&Selection::new(source, rows.iter().copied()))
             .unwrap_or_default()
             .into_iter()
             .map(|track| track.id)
@@ -285,17 +275,18 @@ impl Player {
     }
 
     /// The track at `row`, unless it isn't in the library.
-    pub fn track_id(&self, source: String, row: i32) -> Option<i64> {
+    pub fn track_id(&self, source: TrackSource, row: usize) -> Option<i64> {
         let catalog = session::catalog();
-        Selection::new(&source, [row])
-            .and_then(|selection| selected_tracks(&selection)?.first().map(|t| t.id))
+        self.track_ids(source, &[row])
+            .first()
+            .copied()
             .filter(|&id| catalog.is_some_and(|c| c.by_id(id).is_some()))
     }
 
-    pub fn remove_queue_rows(&mut self, rows: Vec<i32>) {
+    pub fn remove_queue_rows(&mut self, rows: &[usize]) {
         {
             let mut queue = session::lock_queue();
-            let slots = queue_slots(&queue, &rows);
+            let slots = queue_slots(&queue, rows);
             queue.remove(&slots);
         }
         self.edited(Save::Queue);
@@ -303,13 +294,10 @@ impl Player {
 
     /// Moves the queue's `rows`, keeping their order, to before the row now
     /// at `to`.
-    pub fn move_queue_rows(&mut self, rows: Vec<i32>, to: i32) {
-        let Some(to) = index(to) else {
-            return;
-        };
+    pub fn move_queue_rows(&mut self, rows: &[usize], to: usize) {
         {
             let mut queue = session::lock_queue();
-            let slots = queue_slots(&queue, &rows);
+            let slots = queue_slots(&queue, rows);
             queue.move_to(&slots, to);
         }
         self.edited(Save::Queue);
@@ -354,8 +342,13 @@ impl Player {
         self.update_now_playing();
     }
 
-    fn insert(&mut self, source: &str, rows: &[i32], insert: fn(&mut Queue, Vec<TrackRef>)) {
-        let Some(tracks) = selection(source, rows).and_then(|s| selected_tracks(&s)) else {
+    fn insert(
+        &mut self,
+        source: TrackSource,
+        rows: &[usize],
+        insert: fn(&mut Queue, Vec<TrackRef>),
+    ) {
+        let Some(tracks) = selected_tracks(&Selection::new(source, rows.iter().copied())) else {
             return;
         };
         insert(&mut session::lock_queue(), tracks);

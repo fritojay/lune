@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use lune_ui::services::selection::Selection;
+use lune_ui::services::selection::TrackSource;
 use std::path::PathBuf;
 
 /// The attached tool tip shows text that looks like markup as rich text, so
@@ -257,6 +257,6 @@ fn every_track_list_qml_names_is_a_selection_source() {
     .collect();
     assert_eq!(names, BTreeSet::from(["queue", "view"]));
     for name in names {
-        assert!(Selection::new(name, [0]).is_some(), "{name}");
+        assert!(TrackSource::from_name(name).is_some(), "{name}");
     }
 }

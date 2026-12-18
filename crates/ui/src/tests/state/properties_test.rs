@@ -155,24 +155,28 @@ fn a_gone_or_unreadable_track_says_which_and_shows_nothing_else() {
 
 #[test]
 fn ctrl_i_shows_the_pane_selected_in_last() {
-    // (view, queue) as (first selected track, selected at) → shown. A
-    // selected-at of 0 is a pane with nothing selected (or hidden), and its
-    // track id is then -1; a selected track of -1 is no longer in the library.
+    // (view, queue) as (first selected track, selected at) → the track
+    // shown. A selected-at of 0 is a pane with nothing selected (or hidden);
+    // a track of `None` is no longer in the library.
     let cases = [
-        (((1, 5), (2, 3)), Some(1)),
-        (((1, 3), (2, 5)), Some(2)),
-        (((-1, 0), (2, 3)), Some(2)),
-        (((1, 3), (-1, 0)), Some(1)),
-        (((-1, 0), (-1, 0)), None),
-        (((0, 5), (2, 3)), Some(0)),
-        (((1, 3), (-1, 5)), Some(-1)),
-        (((-1, 5), (2, 3)), Some(-1)),
-        (((-1, 5), (-1, 0)), Some(-1)),
-        (((1, 0), (2, 0)), None),
+        (((Some(1), 5), (Some(2), 3)), Some(Some(1))),
+        (((Some(1), 3), (Some(2), 5)), Some(Some(2))),
+        (((None, 0), (Some(2), 3)), Some(Some(2))),
+        (((Some(1), 3), (None, 0)), Some(Some(1))),
+        (((None, 0), (None, 0)), None),
+        (((Some(0), 5), (Some(2), 3)), Some(Some(0))),
+        (((Some(1), 3), (None, 5)), Some(None)),
+        (((None, 5), (Some(2), 3)), Some(None)),
+        (((None, 5), (None, 0)), Some(None)),
+        (((Some(1), 0), (Some(2), 0)), None),
     ];
+    let selected = |(track_id, selected_at)| Selected {
+        track_id,
+        selected_at,
+    };
     for ((view, queue), shown) in cases {
         assert_eq!(
-            selected_track(view, queue),
+            selected_last([selected(view), selected(queue)]).map(|s| s.track_id),
             shown,
             "view {view:?}, queue {queue:?}"
         );

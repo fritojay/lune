@@ -442,13 +442,9 @@ impl Render for MainWindow {
             .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
             .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
             .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
-                let view = this.tracks.read(cx).selected_track(cx);
-                let queue = if this.queue_shown {
-                    this.queue.read(cx).selected_track(cx)
-                } else {
-                    (-1, 0)
-                };
-                properties::show_selected(view, queue, window, cx);
+                let view = this.tracks.read(cx).selected(cx);
+                let queue = this.queue_shown.then(|| this.queue.read(cx).selected(cx));
+                properties::show_selected(std::iter::once(view).chain(queue), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
                 preferences::open(this.preferences.clone(), this.library.clone(), window, cx);

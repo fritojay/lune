@@ -10,7 +10,9 @@ use gpui::{
 };
 
 use lune_ui::services::covers;
+use lune_ui::services::selection::TrackSource;
 use lune_ui::services::session::{self, Change};
+use lune_ui::state::properties::Selected;
 use lune_ui::state::queue::QueueList;
 use lune_ui::state::track_selection::{Rows, TrackSelection};
 
@@ -190,37 +192,22 @@ impl QueuePane {
             .collect()
     }
 
-    /// Opens the track menu for the selected rows at `at`, with Remove and
-    /// Clear Queue, as `QueuePane.qml`.
-    /// The first selected track, or -1 if there is none or it left the
-    /// library, and when it was selected, for Ctrl+I.
-    pub fn selected_track(&self, cx: &gpui::App) -> (i64, i64) {
-        let first = self.selection.rows().rows().next();
-        let id = first
-            .and_then(|row| {
-                let row = i32::try_from(row).ok()?;
-                self.player
-                    .read(cx)
-                    .player
-                    .track_id("queue".to_owned(), row)
-            })
-            .unwrap_or(-1);
-        (id, self.selection.selected_at())
+    pub fn selected(&self, cx: &gpui::App) -> Selected {
+        track_menu::selected(TrackSource::Queue, &self.selection, &self.player, cx)
     }
 
+    /// Opens the track menu for the selected rows at `at`, with Remove and
+    /// Clear Queue.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<usize> = self.selection.rows().rows().collect();
-        let mut entries = track_menu::entries("queue", &rows, &self.player, &self.filters, cx);
-        let rows: Vec<i32> = rows
-            .iter()
-            .map(|&row| i32::try_from(row).unwrap_or(i32::MAX))
-            .collect();
+        let mut entries =
+            track_menu::entries(TrackSource::Queue, &rows, &self.player, &self.filters, cx);
         entries.extend([
             Entry::Separator,
             Entry::item(
                 "Remove",
                 on_player(&self.player, move |player| {
-                    player.remove_queue_rows(rows.clone());
+                    player.remove_queue_rows(&rows);
                 }),
             ),
             Entry::item(
@@ -233,9 +220,8 @@ impl QueuePane {
     }
 
     fn play(&mut self, row: usize, cx: &mut Context<Self>) {
-        let row = i32::try_from(row).unwrap_or(i32::MAX);
         self.player.update(cx, |bar, cx| {
-            bar.player.play("queue".to_owned(), row);
+            bar.player.play(TrackSource::Queue, row);
             cx.notify();
         });
     }
@@ -321,9 +307,8 @@ impl Render for QueuePane {
                 .size_full()
                 .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
                     if let Some(to) = pane.drop_row.take() {
-                        let rows = dragged.0.iter().map(|&row| row_number(row)).collect();
                         pane.player.update(cx, |bar, cx| {
-                            bar.player.move_queue_rows(rows, row_number(to));
+                            bar.player.move_queue_rows(&dragged.0, to);
                             cx.notify();
                         });
                     }
@@ -332,8 +317,4 @@ impl Render for QueuePane {
             )
             .children(self.menu.render())
     }
-}
-
-fn row_number(row: usize) -> i32 {
-    i32::try_from(row).unwrap_or(i32::MAX)
 }

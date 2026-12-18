@@ -1,5 +1,5 @@
-//! The rows QML names in a track list (the main pane's view or the queue),
-//! and the tracks or queue slots at them.
+//! Rows of a track list (the main pane's view or the queue), and the tracks
+//! or queue slots at them.
 
 use std::collections::BTreeSet;
 
@@ -7,8 +7,28 @@ use lune_core::{Catalog, Queue, QueueItem, SlotId, TrackRef, View};
 
 use crate::services::session;
 
-/// Rows of one of the lists QML shows tracks in, ascending and without
-/// repeats.
+/// A list that shows tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackSource {
+    /// The main pane's view.
+    View,
+    Queue,
+}
+
+impl TrackSource {
+    pub const ALL: [Self; 2] = [Self::View, Self::Queue];
+
+    /// By the name QML gives it.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "view" => Some(Self::View),
+            "queue" => Some(Self::Queue),
+            _ => None,
+        }
+    }
+}
+
+/// Rows of a track list, ascending and without repeats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     /// Indices into the main pane's view.
@@ -17,21 +37,15 @@ pub enum Selection {
 }
 
 impl Selection {
-    /// Negative rows are left out.
-    pub fn new(source: &str, rows: impl IntoIterator<Item = i32>) -> Option<Self> {
-        let rows: Vec<usize> = rows
+    pub fn new(source: TrackSource, rows: impl IntoIterator<Item = usize>) -> Self {
+        let rows = rows
             .into_iter()
-            .filter_map(index)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
         match source {
-            "view" => Some(Self::View(rows)),
-            "queue" => Some(Self::Queue(rows)),
-            _ => {
-                tracing::error!(source, "no such track list");
-                None
-            }
+            TrackSource::View => Self::View(rows),
+            TrackSource::Queue => Self::Queue(rows),
         }
     }
 
@@ -61,17 +75,9 @@ fn rows_of<'a, T>(list: &'a [T], rows: &'a [usize]) -> impl Iterator<Item = &'a 
     rows.iter().filter_map(|&row| list.get(row))
 }
 
-pub fn index(i: i32) -> Option<usize> {
-    usize::try_from(i).ok()
-}
-
-pub fn selection(source: &str, rows: &[i32]) -> Option<Selection> {
-    Selection::new(source, rows.iter().copied())
-}
-
-pub fn queue_slots(queue: &Queue, rows: &[i32]) -> Vec<SlotId> {
-    let rows = rows.iter().filter_map(|&row| index(row));
-    rows.filter_map(|row| queue.items().get(row))
+pub fn queue_slots(queue: &Queue, rows: &[usize]) -> Vec<SlotId> {
+    rows.iter()
+        .filter_map(|&row| queue.items().get(row))
         .map(|item| item.slot)
         .collect()
 }

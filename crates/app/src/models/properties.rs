@@ -8,7 +8,7 @@ use crate::models::list_model::{self, Role, text};
 use crate::platform::clipboard;
 use crate::property::set;
 use crate::qt::QtThread;
-use lune_ui::state::properties::{GONE, Reader, Row, Shown, UNREADABLE, selected_track};
+use lune_ui::state::properties::{GONE, Reader, Row, Selected, Shown, UNREADABLE, selected_last};
 
 const ROLES: &[Role<Row>] = &[
     ("section", |r| text(&r.section)),
@@ -92,11 +92,18 @@ impl TrackProperties {
         queue_track_id: i64,
         queue_selected_at: i64,
     ) {
-        match selected_track(
-            (view_track_id, view_selected_at),
-            (queue_track_id, queue_selected_at),
-        ) {
-            Some(track_id) if track_id >= 0 => self.show(track_id),
+        let selected = |track_id: i64, selected_at| Selected {
+            track_id: (track_id >= 0).then_some(track_id),
+            selected_at,
+        };
+        match selected_last([
+            selected(view_track_id, view_selected_at),
+            selected(queue_track_id, queue_selected_at),
+        ]) {
+            Some(Selected {
+                track_id: Some(track_id),
+                ..
+            }) => self.show(track_id),
             Some(_) => {
                 self.open(Shown::message(GONE), false);
             }

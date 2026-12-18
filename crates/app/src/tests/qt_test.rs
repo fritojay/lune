@@ -10,3 +10,8 @@ fn a_cover_url_names_the_local_file() {
     let local = url.to_local_file().unwrap().to_string();
     assert_eq!(PathBuf::from(local), path);
 }
+
+#[test]
+fn negative_rows_are_left_out() {
+    assert_eq!(indices(&[2, -1, 0, i32::MIN]), [2, 0]);
+}

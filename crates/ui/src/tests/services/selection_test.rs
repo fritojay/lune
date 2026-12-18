@@ -31,8 +31,8 @@ proptest! {
     fn a_selection_is_its_rows_in_list_order_once_each_without_rows_past_the_end(
         albums in prop::collection::vec(1..4i64, 0..6),
         queue in prop::collection::vec(0..9i64, 0..6),
-        source in prop::sample::select(vec!["view", "queue"]),
-        rows in prop::collection::vec(prop_oneof![-2..9i32, Just(i32::MAX)], 0..8),
+        source in prop::sample::select(TrackSource::ALL.to_vec()),
+        rows in prop::collection::vec(prop_oneof![0..9usize, Just(usize::MAX)], 0..8),
     ) {
         let catalog = Catalog::new(
             (1..)
@@ -45,10 +45,10 @@ proptest! {
         );
         let view = catalog.view(Grouping::AlbumArtist, &lune_core::TrackFilter::All);
         let queue = queued(&queue);
-        let selection = Selection::new(source, rows.iter().copied()).unwrap();
-        let rows = |row: usize| rows.iter().any(|&r| usize::try_from(r) == Ok(row));
+        let selection = Selection::new(source, rows.iter().copied());
+        let rows = |row: usize| rows.contains(&row);
         let expected: Vec<TrackRef> = match source {
-            "view" => (0..)
+            TrackSource::View => (0..)
                 .zip(&view.tracks)
                 .filter(|(row, _)| rows(*row))
                 .map(|(_, &i)| {
@@ -60,7 +60,7 @@ proptest! {
                     }
                 })
                 .collect(),
-            _ => (0..)
+            TrackSource::Queue => (0..)
                 .zip(&queue)
                 .filter(|(row, _)| rows(*row))
                 .map(|(_, item)| TrackRef {
@@ -75,7 +75,7 @@ proptest! {
 }
 
 #[test]
-fn an_unknown_source_selects_nothing() {
-    assert_eq!(Selection::new("playlist", [0]), None);
-    assert_eq!(Selection::new("", [0]), None);
+fn an_unknown_list_name_is_no_source() {
+    assert_eq!(TrackSource::from_name("playlist"), None);
+    assert_eq!(TrackSource::from_name(""), None);
 }

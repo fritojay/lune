@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, FocusHandle, FontWeight, Global, IntoElement,
     Render, ScrollHandle, Window, div, prelude::*, px, relative,
 };
-use lune_ui::state::properties::{GONE, Reader, Shown, UNREADABLE, selected_track};
+use lune_ui::state::properties::{GONE, Reader, Selected, Shown, UNREADABLE, selected_last};
 
 use crate::dates;
 use crate::dialog::{self, button, frame, overlay};
@@ -43,11 +43,14 @@ pub fn show(track_id: i64, window: &mut Window, cx: &mut App) {
     raise(view, window, cx);
 }
 
-/// As Ctrl+I: the properties of the first selected track, of the list
-/// selected last, each given as (track id or -1, `selected_at`).
-pub fn show_selected(view: (i64, i64), queue: (i64, i64), window: &mut Window, cx: &mut App) {
-    match selected_track(view, queue) {
-        Some(track_id) if track_id >= 0 => show(track_id, window, cx),
+/// As Ctrl+I: the properties of the first selected track of the list
+/// selected last.
+pub fn show_selected(lists: impl IntoIterator<Item = Selected>, window: &mut Window, cx: &mut App) {
+    match selected_last(lists) {
+        Some(Selected {
+            track_id: Some(track_id),
+            ..
+        }) => show(track_id, window, cx),
         Some(_) => {
             let dialog = dialog_view(cx);
             dialog.update(cx, |properties, cx| {

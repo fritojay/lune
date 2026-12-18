@@ -3,7 +3,7 @@
 use qtbridge::{QmlObject, qobject};
 
 use crate::property::set;
-use crate::qt::QtThread;
+use crate::qt::{QtThread, indices, track_source};
 use lune_ui::services::session;
 use lune_ui::services::ui_thread::Part;
 use lune_ui::state::player::Player as State;
@@ -182,51 +182,65 @@ impl Player {
         self.sync();
     }
 
-    // Each `source` is a list of tracks by its name in `Selection::new`, and
+    // Each `source` is a list of tracks by its `TrackSource::from_name`, and
     // `rows` are some of its rows, in any order.
 
     /// From the main pane, replaces the queue with the whole view and plays
     /// from `row`; from the queue, plays its `row`.
     #[qslot]
     fn play(&mut self, source: String, row: i32) {
-        self.state.play(source, row);
-        self.sync();
+        if let (Some(source), Ok(row)) = (track_source(&source), usize::try_from(row)) {
+            self.state.play(source, row);
+            self.sync();
+        }
     }
 
     /// Inserts the rows' tracks after the current track.
     #[qslot]
     fn play_next(&mut self, source: String, rows: Vec<i32>) {
-        self.state.play_next(source, rows);
-        self.sync();
+        if let Some(source) = track_source(&source) {
+            self.state.play_next(source, &indices(&rows));
+            self.sync();
+        }
     }
 
     #[qslot]
     fn add_to_queue(&mut self, source: String, rows: Vec<i32>) {
-        self.state.add_to_queue(source, rows);
-        self.sync();
+        if let Some(source) = track_source(&source) {
+            self.state.add_to_queue(source, &indices(&rows));
+            self.sync();
+        }
     }
 
     /// `playlist` is its `ListId` as text.
     #[qslot]
     fn add_to_playlist(&mut self, source: String, rows: Vec<i32>, playlist: String) {
-        self.state.add_to_playlist(source, rows, playlist);
+        if let (Some(source), Ok(playlist)) = (track_source(&source), playlist.parse()) {
+            self.state
+                .add_to_playlist(source, &indices(&rows), playlist);
+        }
     }
 
     /// The rows' track ids, in list order.
     #[qslot]
     fn track_ids(&self, source: String, rows: Vec<i32>) -> Vec<i64> {
-        self.state.track_ids(source, rows)
+        track_source(&source)
+            .map(|source| self.state.track_ids(source, &indices(&rows)))
+            .unwrap_or_default()
     }
 
     /// The track at `row`, or -1 when it isn't in the library.
     #[qslot]
     fn track_id(&self, source: String, row: i32) -> i64 {
-        self.state.track_id(source, row).unwrap_or(-1)
+        track_source(&source)
+            .zip(usize::try_from(row).ok())
+            .and_then(|(source, row)| self.state.track_id(source, row))
+            .unwrap_or(-1)
     }
 
     #[qslot]
     fn remove_queue_rows(&mut self, rows: Vec<i32>) {
-        self.state.remove_queue_rows(rows);
+        self.state.remove_queue_rows(&indices(&rows));
         self.sync();
     }
 
@@ -234,8 +248,10 @@ impl Player {
     /// at `to`.
     #[qslot]
     fn move_queue_rows(&mut self, rows: Vec<i32>, to: i32) {
-        self.state.move_queue_rows(rows, to);
-        self.sync();
+        if let Ok(to) = usize::try_from(to) {
+            self.state.move_queue_rows(&indices(&rows), to);
+            self.sync();
+        }
     }
 
     #[qslot]

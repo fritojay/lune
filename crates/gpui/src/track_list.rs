@@ -13,6 +13,7 @@ use gpui::{
 
 use lune_core::SortColumn;
 use lune_ui::services::covers;
+use lune_ui::services::selection::TrackSource;
 use lune_ui::services::session::{self, Change};
 use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::album_grid::AlbumGrid;
@@ -20,6 +21,7 @@ use lune_ui::state::albums::{Album, AlbumList};
 use lune_ui::state::columns::{COLUMNS, SPACING};
 use lune_ui::state::filters::EmptyPane;
 use lune_ui::state::playlists::Playlists;
+use lune_ui::state::properties::Selected;
 use lune_ui::state::track_selection::{Rows, TrackSelection};
 use lune_ui::state::window_layout::column_widths;
 
@@ -176,31 +178,22 @@ impl TrackList {
     }
 
     fn play(&mut self, index: usize, cx: &mut Context<Self>) {
-        let row = i32::try_from(index).unwrap_or(i32::MAX);
         self.player.update(cx, |bar, cx| {
-            bar.player.play("view".to_owned(), row);
+            bar.player.play(TrackSource::View, index);
             cx.notify();
         });
     }
 
-    /// Opens the track menu for the selected rows at `at`, with the
-    /// playlist's own items when a playlist shows.
-    /// The first selected track, or -1 if there is none or it left the
-    /// library, and when it was selected, for Ctrl+I.
-    pub fn selected_track(&self, cx: &gpui::App) -> (i64, i64) {
-        let first = self.selection.rows().rows().next();
-        let id = first
-            .and_then(|row| {
-                let row = i32::try_from(row).ok()?;
-                self.player.read(cx).player.track_id("view".to_owned(), row)
-            })
-            .unwrap_or(-1);
-        (id, self.selection.selected_at())
+    pub fn selected(&self, cx: &gpui::App) -> Selected {
+        track_menu::selected(TrackSource::View, &self.selection, &self.player, cx)
     }
 
+    /// Opens the track menu for the selected rows at `at`, with the
+    /// playlist's own items when a playlist shows.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<usize> = self.selection.rows().rows().collect();
-        let mut entries = track_menu::entries("view", &rows, &self.player, &self.filters, cx);
+        let mut entries =
+            track_menu::entries(TrackSource::View, &rows, &self.player, &self.filters, cx);
         let browser = &self.filters.read(cx).browser;
         if browser.source_kind() == "playlists" {
             let reorderable = browser.reorderable();

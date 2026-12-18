@@ -187,15 +187,21 @@ fn start_reads<T: 'static>(
     Ok(tx)
 }
 
-/// The track of the pane `Ctrl+I` uses: of each pane's (first selected
-/// track, when it was selected), the one selected last. `None` when neither
-/// has a selection. The id is negative for a track no longer in the library.
-pub fn selected_track(view: (i64, i64), queue: (i64, i64)) -> Option<i64> {
-    [view, queue]
+/// A track list's first selected track, `None` if it left the library, and
+/// the list's `TrackSelection::selected_at`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selected {
+    pub track_id: Option<i64>,
+    pub selected_at: i64,
+}
+
+/// The selection `Ctrl+I` shows: the list's selected last. `None` when no
+/// list has a selection.
+pub fn selected_last(lists: impl IntoIterator<Item = Selected>) -> Option<Selected> {
+    lists
         .into_iter()
-        .filter(|&(_, selected_at)| selected_at > 0)
-        .max_by_key(|&(_, selected_at)| selected_at)
-        .map(|(track_id, _)| track_id)
+        .filter(|list| list.selected_at > 0)
+        .max_by_key(|list| list.selected_at)
 }
 
 #[derive(Default)]
