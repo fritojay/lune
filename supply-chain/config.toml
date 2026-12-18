@@ -22,6 +22,9 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.souvlaki]
+audit-as-crates-io = true
+
 [[exemptions.accesskit]]
 version = "0.24.1"
 criteria = "safe-to-deploy"
@@ -1751,8 +1754,9 @@ version = "0.6.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.souvlaki]]
-version = "0.9.3"
+version = "0.8.3@git:e00b812da22fd35614383082e5e57251738980c0"
 criteria = "safe-to-deploy"
+notes = "Unreleased 1.0 plus fixes, from our fork."
 
 [[exemptions.spin]]
 version = "0.9.4"

@@ -35,6 +35,14 @@ fn seeks_become_signed_offsets_or_absolute_positions() {
         Some(MediaCommand::SeekBy(-5.0))
     );
     assert_eq!(
+        command_for(MediaControlEvent::FastForward),
+        Some(MediaCommand::SeekBy(5.0))
+    );
+    assert_eq!(
+        command_for(MediaControlEvent::Rewind),
+        Some(MediaCommand::SeekBy(-5.0))
+    );
+    assert_eq!(
         command_for(MediaControlEvent::SeekBy(
             SeekDirection::Forward,
             Duration::from_millis(1500)
@@ -63,6 +71,26 @@ fn volume_is_clamped_and_nonsense_is_ignored() {
 }
 
 #[test]
+fn shuffle_and_repeat_requests_map_to_the_players_modes() {
+    for on in [false, true] {
+        assert_eq!(
+            command_for(MediaControlEvent::SetShuffle(on)),
+            Some(MediaCommand::SetShuffle(on))
+        );
+    }
+    for (requested, repeat) in [
+        (souvlaki::Repeat::None, Repeat::Off),
+        (souvlaki::Repeat::Playlist, Repeat::All),
+        (souvlaki::Repeat::Track, Repeat::One),
+    ] {
+        assert_eq!(
+            command_for(MediaControlEvent::SetRepeat(requested)),
+            Some(MediaCommand::SetRepeat(repeat))
+        );
+    }
+}
+
+#[test]
 fn events_the_player_does_not_support_are_ignored() {
     assert_eq!(command_for(MediaControlEvent::Raise), None);
     assert_eq!(command_for(MediaControlEvent::Quit), None);
@@ -70,31 +98,33 @@ fn events_the_player_does_not_support_are_ignored() {
         command_for(MediaControlEvent::OpenUri("file:///x.mp3".into())),
         None
     );
-    assert_eq!(command_for(MediaControlEvent::SetShuffle(true)), None);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn cover_urls_are_encoded_only_where_they_are_uris() {
-    for (path, linux, elsewhere) in [
+fn covers_are_percent_encoded_uris() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    for (path, expected) in [
         (
-            "/home/u/.cache/lune/thumbnails/ab-320.jpg",
-            "file:///home/u/.cache/lune/thumbnails/ab-320.jpg",
+            &b"/home/u/.cache/lune/thumbnails/ab-320.jpg"[..],
             "file:///home/u/.cache/lune/thumbnails/ab-320.jpg",
         ),
         (
-            "/home/Zoë Smith/c#/100%.jpg",
+            "/home/Zoë Smith/c#/100%.jpg".as_bytes(),
             "file:///home/Zo%C3%AB%20Smith/c%23/100%25.jpg",
-            "file:///home/Zoë Smith/c#/100%.jpg",
         ),
+        (b"/home/\xff/a.jpg", "file:///home/%FF/a.jpg"),
     ] {
-        let expected = if cfg!(target_os = "linux") {
-            linux
-        } else {
-            elsewhere
-        };
-        assert_eq!(
-            cover_url(std::path::Path::new(path)).as_deref(),
-            Some(expected)
-        );
+        let Cover::Url(url) = cover(Path::new(OsStr::from_bytes(path)));
+        assert_eq!(url, expected);
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn covers_are_plain_paths() {
+    let path = Path::new("/home/Zoë Smith/c#/100%.jpg");
+    assert!(matches!(cover(path), Cover::LocalFile(file) if file == path));
 }

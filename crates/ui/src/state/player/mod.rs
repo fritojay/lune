@@ -215,6 +215,8 @@ impl Player {
         let output = self.volume_state().output();
         if let Some(media) = &mut self.media {
             media.set_volume(output);
+            media.set_shuffle(self.shuffle);
+            media.set_repeat(self.repeat);
         }
         session::on_change(ui.clone(), Change::Catalog, Self::refresh).detach();
         session::on_change(ui.clone(), Change::QueueForgot, |controller| {
@@ -380,11 +382,12 @@ impl Player {
 
     /// Off, then all, then one.
     pub fn cycle_repeat(&mut self) {
-        {
-            let mut queue = session::lock_queue();
-            let repeat = queue.repeat().next();
-            queue.set_repeat(repeat);
-        }
+        let repeat = session::lock_queue().repeat().next();
+        self.set_repeat(repeat);
+    }
+
+    pub fn set_repeat(&mut self, repeat: Repeat) {
+        session::lock_queue().set_repeat(repeat);
         // What plays next may change, so the engine re-checks it.
         self.edited(Save::Cursor);
     }
@@ -506,9 +509,13 @@ impl Player {
                     log_err(player.stop());
                 }
             }
+            // MPRIS: a position past the end of the track is ignored.
+            MediaCommand::Seek(position) if position.as_secs_f64() > self.duration => {}
             MediaCommand::Seek(position) => self.seek(position.as_secs_f64()),
             MediaCommand::SeekBy(seconds) => self.seek_by(seconds),
             MediaCommand::SetVolume(volume) => self.set_volume(volume),
+            MediaCommand::SetShuffle(on) => self.set_shuffle(on),
+            MediaCommand::SetRepeat(repeat) => self.set_repeat(repeat),
         }
     }
 
@@ -711,6 +718,14 @@ impl Player {
             let queue = session::lock_queue();
             (queue.shuffle(), queue.repeat())
         };
+        if let Some(media) = &mut self.media {
+            if shuffle != self.shuffle {
+                media.set_shuffle(shuffle);
+            }
+            if repeat != self.repeat {
+                media.set_repeat(repeat);
+            }
+        }
         self.shuffle = shuffle;
         self.repeat = repeat;
     }
@@ -775,7 +790,7 @@ impl Player {
             duration: self
                 .has_track
                 .then(|| Duration::from_secs_f64(self.duration.max(0.0))),
-            cover: path.as_deref().and_then(media_controls::cover_url),
+            cover: path,
         };
         if now != self.media_now {
             if let Some(media) = &mut self.media {
@@ -802,3 +817,7 @@ fn log_err(result: lune_engine::Result<()>) {
         tracing::error!(%err, "playback command failed");
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/state/player/mod_test.rs"]
+mod tests;

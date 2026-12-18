@@ -2,13 +2,22 @@
 //! on macOS, the system media transport controls on Windows), behind
 //! [`MediaControls`] so the player doesn't depend on the platform library.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lune_core::Repeat;
 use souvlaki::{
-    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaControls as _, MediaMetadata, MediaPlayback, MediaPosition,
+    OsMediaControls, SeekDirection,
 };
 
-use crate::services::uri;
+type Permissions = <OsMediaControls as souvlaki::MediaControls>::Permissions;
+type Cover = <OsMediaControls as souvlaki::MediaControls>::Cover;
+
+/// The Flatpak's ID, which may own only this D-Bus name, and the name of the
+/// .desktop file.
+#[cfg(target_os = "linux")]
+const APP_ID: &str = "io.github.fritojay.Lune";
 
 /// How far a "seek" without an amount (a media key) moves.
 const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -26,6 +35,8 @@ pub enum MediaCommand {
     /// Relative, in seconds; negative is backward.
     SeekBy(f64),
     SetVolume(f64),
+    SetShuffle(bool),
+    SetRepeat(Repeat),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -34,7 +45,7 @@ pub struct NowPlaying {
     pub artist: String,
     pub album: String,
     pub duration: Option<Duration>,
-    pub cover: Option<String>,
+    pub cover: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,6 +59,8 @@ pub trait MediaControls {
     fn set_now_playing(&mut self, now: &NowPlaying);
     fn set_playback(&mut self, playback: Playback);
     fn set_volume(&mut self, volume: f64);
+    fn set_shuffle(&mut self, on: bool);
+    fn set_repeat(&mut self, repeat: Repeat);
 }
 
 /// The OS media controls, or `None` where they can't be set up (e.g. no
@@ -63,26 +76,33 @@ pub fn system(
             return None;
         }
     };
-    let config = PlatformConfig {
-        display_name: "Lune",
-        dbus_name: "io.github.fritojay.Lune",
-        #[cfg(windows)]
-        hwnd: Some(window.hwnd()),
-        #[cfg(not(windows))]
-        hwnd: None,
+    #[cfg(target_os = "linux")]
+    let config = souvlaki::platform::mpris::MprisConfig {
+        dbus_name: APP_ID.to_owned(),
+        identity: "Lune".to_owned(),
+        desktop_entry: APP_ID.to_owned(),
     };
-    let mut controls = match souvlaki::MediaControls::new(config) {
+    #[cfg(target_os = "macos")]
+    let config = ();
+    #[cfg(windows)]
+    let config = souvlaki::platform::windows::WindowsConfig {
+        hwnd: window.hwnd(),
+    };
+    let mut controls = match OsMediaControls::new(config) {
         Ok(controls) => controls,
         Err(err) => {
             tracing::warn!(?err, "no media key or Now Playing support");
             return None;
         }
     };
-    let attached = controls.attach(move |event| {
-        if let Some(command) = command_for(event) {
-            on_command(command);
-        }
-    });
+    // Attaching turns every control off, so the permissions come after it.
+    let attached = controls
+        .attach(move |event| {
+            if let Some(command) = command_for(event) {
+                on_command(command);
+            }
+        })
+        .and_then(|()| controls.set_permissions(permissions()));
     if let Err(err) = attached {
         tracing::warn!(?err, "no media key or Now Playing support");
         return None;
@@ -92,6 +112,56 @@ pub fn system(
         #[cfg(windows)]
         _window: window,
     }))
+}
+
+/// The controls the OS offers: those [`command_for`] has a command for.
+#[cfg(target_os = "linux")]
+fn permissions() -> Permissions {
+    Permissions {
+        can_go_next: true,
+        can_go_previous: true,
+        can_play: true,
+        can_pause: true,
+        can_seek: true,
+        can_control: true,
+        ..Permissions::none()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn permissions() -> Permissions {
+    Permissions {
+        toggle_play_pause: true,
+        play: true,
+        pause: true,
+        stop: true,
+        previous_track: true,
+        next_track: true,
+        change_repeat_mode: true,
+        change_shuffle_mode: true,
+        change_playback_rate: false,
+        seek_backward: false,
+        seek_forward: false,
+        // Now Playing shows these in place of previous and next.
+        skip_backward: false,
+        skip_forward: false,
+        change_playback_position: true,
+    }
+}
+
+#[cfg(windows)]
+fn permissions() -> Permissions {
+    Permissions {
+        is_enabled: true,
+        is_play_enabled: true,
+        is_pause_enabled: true,
+        is_stop_enabled: true,
+        is_next_enabled: true,
+        is_previous_enabled: true,
+        is_fast_forward_enabled: true,
+        is_rewind_enabled: true,
+        ..Permissions::none()
+    }
 }
 
 /// What the player does for a platform event; `None` for events it ignores.
@@ -108,6 +178,12 @@ pub fn command_for(event: MediaControlEvent) -> Option<MediaCommand> {
         MediaControlEvent::Previous => MediaCommand::Previous,
         MediaControlEvent::Stop => MediaCommand::Stop,
         MediaControlEvent::Seek(direction) => MediaCommand::SeekBy(signed(direction, SEEK_STEP)),
+        MediaControlEvent::FastForward => {
+            MediaCommand::SeekBy(signed(SeekDirection::Forward, SEEK_STEP))
+        }
+        MediaControlEvent::Rewind => {
+            MediaCommand::SeekBy(signed(SeekDirection::Backward, SEEK_STEP))
+        }
         MediaControlEvent::SeekBy(direction, amount) => {
             MediaCommand::SeekBy(signed(direction, amount))
         }
@@ -115,18 +191,25 @@ pub fn command_for(event: MediaControlEvent) -> Option<MediaCommand> {
         MediaControlEvent::SetVolume(volume) if volume.is_finite() => {
             MediaCommand::SetVolume(volume.clamp(0.0, 1.0))
         }
+        MediaControlEvent::SetShuffle(on) => MediaCommand::SetShuffle(on),
+        MediaControlEvent::SetRepeat(repeat) => MediaCommand::SetRepeat(match repeat {
+            souvlaki::Repeat::None => Repeat::Off,
+            souvlaki::Repeat::Playlist => Repeat::All,
+            souvlaki::Repeat::Track => Repeat::One,
+        }),
         MediaControlEvent::SetVolume(_)
-        | MediaControlEvent::SetShuffle(_)
+        | MediaControlEvent::SetRate(_)
+        | MediaControlEvent::SetFullscreen(_)
         | MediaControlEvent::OpenUri(_)
         | MediaControlEvent::Raise
-        | MediaControlEvent::Quit => return None,
-        // The enum is non-exhaustive: events added later are ignored too.
-        _ => return None,
+        | MediaControlEvent::Quit
+        | MediaControlEvent::ChannelUp
+        | MediaControlEvent::ChannelDown => return None,
     })
 }
 
 struct Souvlaki {
-    controls: souvlaki::MediaControls,
+    controls: OsMediaControls,
     /// Declared after `controls` so it is destroyed after them.
     #[cfg(windows)]
     _window: hidden_window::HiddenWindow,
@@ -135,14 +218,19 @@ struct Souvlaki {
 impl MediaControls for Souvlaki {
     fn set_now_playing(&mut self, now: &NowPlaying) {
         let metadata = MediaMetadata {
-            title: Some(&now.title),
-            album: Some(&now.album),
-            artist: Some(&now.artist),
-            cover_url: now.cover.as_deref(),
+            title: Some(now.title.clone()),
+            album_title: Some(now.album.clone()),
+            // MPRIS reads only the list, macOS and Windows only the string.
+            artist: Some(now.artist.clone()),
+            artists: Some(vec![now.artist.clone()]),
             duration: now.duration,
+            ..MediaMetadata::default()
         };
         if let Err(err) = self.controls.set_metadata(metadata) {
             tracing::debug!(?err, "could not update Now Playing");
+        }
+        if let Err(err) = self.controls.set_cover(now.cover.as_deref().map(cover)) {
+            tracing::debug!(?err, "could not update the Now Playing cover");
         }
     }
 
@@ -168,18 +256,34 @@ impl MediaControls for Souvlaki {
             tracing::debug!(?err, "could not update the volume");
         }
     }
+
+    fn set_shuffle(&mut self, on: bool) {
+        if let Err(err) = self.controls.set_shuffle(on) {
+            tracing::debug!(?err, "could not update shuffle");
+        }
+    }
+
+    fn set_repeat(&mut self, repeat: Repeat) {
+        let repeat = match repeat {
+            Repeat::Off => souvlaki::Repeat::None,
+            Repeat::All => souvlaki::Repeat::Playlist,
+            Repeat::One => souvlaki::Repeat::Track,
+        };
+        if let Err(err) = self.controls.set_repeat(repeat) {
+            tracing::debug!(?err, "could not update repeat");
+        }
+    }
 }
 
-/// A cover image file as the platforms expect it. MPRIS takes a URI, so the
-/// path is percent-encoded there; macOS and Windows strip `file://` and use
-/// the rest as a plain path, so it is not. `None` for a path that isn't UTF-8.
-pub fn cover_url(path: &std::path::Path) -> Option<String> {
-    let path = path.to_str()?;
-    if cfg!(target_os = "linux") {
-        Some(uri::file_uri(path.as_bytes()))
-    } else {
-        Some(format!("file://{path}"))
-    }
+#[cfg(target_os = "linux")]
+fn cover(path: &Path) -> Cover {
+    use std::os::unix::ffi::OsStrExt;
+    Cover::Url(crate::services::uri::file_uri(path.as_os_str().as_bytes()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cover(path: &Path) -> Cover {
+    Cover::LocalFile(path.to_owned())
 }
 
 /// Windows' media controls belong to a window. This one is never shown, so

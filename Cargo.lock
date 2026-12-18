@@ -6252,12 +6252,12 @@ dependencies = [
 
 [[package]]
 name = "souvlaki"
-version = "0.9.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edf43785a0649d5247f4f2ce8b59bf243be2ed0c18da01753f149ae3aac4c6e7"
+version = "0.8.3"
+source = "git+https://github.com/fritojay/souvlaki?rev=e00b812da22fd35614383082e5e57251738980c0#e00b812da22fd35614383082e5e57251738980c0"
 dependencies = [
  "base64 0.22.1",
  "block",
+ "cfg_aliases",
  "core-graphics 0.25.0",
  "dbus",
  "dbus-crossroads",
