@@ -390,6 +390,11 @@ impl TrackList {
                 .gap(px(SPACING as f32))
                 .px(px(CELL_INSET))
                 .when(now && !selected, |line| line.text_color(theme.accent()));
+            let mark = if selected {
+                theme.highlighted_text
+            } else {
+                theme.accent()
+            };
             line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
@@ -399,7 +404,7 @@ impl TrackList {
                 let def = COLUMNS.iter().find(|c| c.column == column);
                 let cell = cell(column, width);
                 if now && def.is_some_and(|d| d.marks_playing) {
-                    cell.child(icon("now-playing", px(14.), theme.accent()))
+                    cell.child(icon("now-playing", px(14.), mark))
                 } else if def.is_some_and(|d| d.primary) || now || selected {
                     cell.child(text)
                 } else {
