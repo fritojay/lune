@@ -1,4 +1,4 @@
-//! Fake library rows for UI benchmarks, saved like scanned tracks.
+//! A fake library for UI benchmarks and tests, saved like scanned tracks.
 
 use std::collections::HashSet;
 use std::time::{Duration, UNIX_EPOCH};
@@ -70,7 +70,9 @@ impl Rng {
 pub fn generate(library: &mut Library, tracks: usize) -> anyhow::Result<()> {
     let existing = library.stats()?.tracks;
     if existing > 0 {
-        anyhow::bail!("the library already has {existing} tracks; gen-library needs an empty one");
+        anyhow::bail!(
+            "the library already has {existing} tracks; a synthetic library needs an empty one"
+        );
     }
     let mut rows = rows(tracks).into_iter().peekable();
     while rows.peek().is_some() {
@@ -140,5 +142,5 @@ fn rows(tracks: usize) -> Vec<NewTrack> {
 }
 
 #[cfg(test)]
-#[path = "tests/gen_library_test.rs"]
+#[path = "tests/synthetic_test.rs"]
 mod tests;

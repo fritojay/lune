@@ -2,9 +2,6 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-#[cfg(feature = "synthetic")]
-mod gen_library;
-
 /// Developer tools for the library.
 #[derive(Parser, Debug)]
 #[command(name = "lune-cli", version)]
@@ -51,7 +48,7 @@ fn gen_library(db: PathBuf, tracks: usize) -> anyhow::Result<()> {
     let mut library =
         lune_core::Library::open(&db).with_context(|| format!("opening {}", db.display()))?;
     let started = std::time::Instant::now();
-    gen_library::generate(&mut library, tracks)?;
+    lune_test::synthetic::generate(&mut library, tracks)?;
     let stats = library.stats()?;
     println!(
         "wrote {} tracks in {} albums to {} in {:.2?}",

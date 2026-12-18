@@ -15,11 +15,12 @@ Read `DEVELOPMENT.md` (setup, build, run) before making changes. The rules below
 
 ## Layout
 
-Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-cli`, `lune-ui`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
+Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-cli`, `lune-test`, `lune-ui`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
 - `crates/core`: scanner, lofty tags (read-only), SQLite, grouping, search, queue model
 - `crates/engine`: Symphonia, rubato, cpal, ring buffer, gapless, gain stage
 - `crates/pulse-cookie`: creates the PulseAudio cookie on Linux when there is none, for cpal's PulseAudio client
 - `crates/cli`: developer tools (`gen-library` for the track-list benchmark)
+- `crates/test`: test data: the synthetic library (`synthetic`) that `gen-library` writes and the UI crates' tests and benchmarks load
 - `crates/ui`: what the UI shows and does, with no UI toolkit, in layers:
   - `state/`: each part of the window as plain Rust: the player, the filter pane, the album list and grid, the preferences, and so on. A UI crate's objects hold one of these and only adapt it to their toolkit.
   - `services/`: under `state/`: the library thread, the state the parts share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which each UI crate implements for its toolkit's thread handle.

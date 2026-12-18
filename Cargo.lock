@@ -1182,6 +1182,7 @@ dependencies = [
  "anyhow",
  "clap",
  "lune-core",
+ "lune-test",
  "tracing-subscriber",
 ]
 
@@ -1225,6 +1226,14 @@ version = "2.0.0-rc.1"
 dependencies = [
  "pulseaudio",
  "tracing",
+]
+
+[[package]]
+name = "lune-test"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "lune-core",
 ]
 
 [[package]]
