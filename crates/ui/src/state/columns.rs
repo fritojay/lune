@@ -10,7 +10,7 @@ pub struct Column {
     /// In menus, where a heading's short title wouldn't say enough.
     pub menu_title: Option<&'static str>,
     pub align_right: bool,
-    /// Shows the now-playing mark in place of its text.
+    /// Shows the now-playing mark beside its text.
     pub marks_playing: bool,
     /// Its text stands out from the others'.
     pub primary: bool,

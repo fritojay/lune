@@ -404,7 +404,12 @@ impl TrackList {
                 let def = COLUMNS.iter().find(|c| c.column == column);
                 let cell = cell(column, width);
                 if now && def.is_some_and(|d| d.marks_playing) {
-                    cell.child(icon("now-playing", px(14.), mark))
+                    cell.flex()
+                        .justify_end()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(icon("now-playing", px(14.), mark).flex_none())
+                        .child(div().min_w_0().truncate().child(text))
                 } else if def.is_some_and(|d| d.primary) || now || selected {
                     cell.child(text)
                 } else {
