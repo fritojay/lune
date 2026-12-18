@@ -155,8 +155,7 @@ impl FakeClock {
     }
 }
 
-/// A library DB holding the tracks of `folders` (scanned directly, as
-/// lune-cli would).
+/// A library DB holding the tracks of `folders`, scanned without the app.
 fn prescanned(dir: &TempDir, folders: &[&str]) {
     let mut library = Library::open(&Harness::db(dir)).unwrap();
     for folder in folders {

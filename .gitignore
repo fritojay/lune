@@ -2,9 +2,6 @@
 **/*.rs.bk
 .DS_Store
 
-# Machine-specific (see DEVELOPMENT.md)
-crates/app/.qmlls.ini
-
 # Local scratch notes
 /tmp/
 
