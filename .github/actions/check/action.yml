@@ -1,7 +1,7 @@
 name: Check
 description: >
   fmt, clippy, tests, and a build of the whole workspace: the steps every
-  platform runs. Qt must already be installed and QMAKE set.
+  platform runs. The platform's system libraries must already be installed.
 
 runs:
   using: composite
