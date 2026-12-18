@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, IntoElement, Render,
     ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
-use lune_ui::services::session::{self, Change};
+use lune_ui::services::session::{self, Change, Subscription};
 use lune_ui::state::preferences::{log_file, read_log};
 use lune_ui::state::{left_out, missing};
 
@@ -81,12 +81,13 @@ pub struct Unavailable {
     rows: Vec<missing::MissingRow>,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    _missing: Subscription,
 }
 
 /// Shows the tracks whose files are gone, as the list changes.
 pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        session::on_change(
+        let missing = session::on_change(
             GpuiThread::new(cx),
             Change::Missing,
             |list: &mut Unavailable| {
@@ -98,6 +99,7 @@ pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: 
             rows: missing::rows(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            _missing: missing,
         }
     });
     let focus = view.read(cx).focus.clone();
@@ -246,15 +248,18 @@ impl Render for Unavailable {
 pub struct LeftOut {
     scroll: ScrollHandle,
     focus: FocusHandle,
+    _left_out: Subscription,
 }
 
 /// Shows the files the scans didn't add, as the list changes.
 pub fn show_left_out(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        session::on_change(GpuiThread::new(cx), Change::LeftOut, |_: &mut LeftOut| {});
+        let left_out =
+            session::on_change(GpuiThread::new(cx), Change::LeftOut, |_: &mut LeftOut| {});
         LeftOut {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            _left_out: left_out,
         }
     });
     let focus = view.read(cx).focus.clone();

@@ -13,9 +13,11 @@ fn covers_with(
 ) -> (Arc<Covers>, mpsc::Receiver<i64>) {
     let covers = Covers::start(1, move || make.clone());
     let (tx, rx) = mpsc::channel();
-    covers.subscribe(move |id| {
-        let _ = tx.send(id);
-    });
+    covers
+        .subscribe(move |id| {
+            let _ = tx.send(id);
+        })
+        .detach();
     (covers, rx)
 }
 
@@ -194,9 +196,11 @@ fn a_listener_can_ask_for_the_cover_it_heard_of() {
     let covers = Covers::start(1, || |id| Some(PathBuf::from(format!("{id}.jpg"))));
     let (tx, rx) = mpsc::channel();
     let weak = Arc::downgrade(&covers);
-    covers.subscribe(move |id| {
-        let _ = tx.send(weak.upgrade().and_then(|covers| covers.path(id)));
-    });
+    covers
+        .subscribe(move |id| {
+            let _ = tx.send(weak.upgrade().and_then(|covers| covers.path(id)));
+        })
+        .detach();
     assert_eq!(covers.path(3), None);
     assert_eq!(rx.recv_timeout(WAIT).unwrap(), Some(PathBuf::from("3.jpg")));
 }
@@ -212,4 +216,22 @@ fn rows_by_cover_lists_the_rows_of_each_cover_and_skips_rows_without_one() {
 #[test]
 fn rows_by_cover_of_no_rows_is_empty() {
     assert!(rows_by_cover([]).is_empty());
+}
+
+#[test]
+fn a_dropped_subscription_hears_of_no_more_covers() {
+    let covers = Covers::start(1, || |id| Some(PathBuf::from(format!("{id}.jpg"))));
+    let (tx, rx) = mpsc::channel();
+    let subscription = covers.subscribe(move |id| {
+        let _ = tx.send(id);
+    });
+    covers.path(1);
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), 1);
+    drop(subscription);
+    covers.path(2);
+    // The listener, and with it the sender, is gone.
+    assert_eq!(
+        rx.recv_timeout(WAIT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
 }

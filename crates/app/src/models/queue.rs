@@ -85,7 +85,8 @@ mod model {
                 model.list.cover_rows()
             });
             for change in [Change::Catalog, Change::Missing, Change::Queue] {
-                session::on_change(QtThread(self.get_thread_handle()), change, Self::refresh);
+                session::on_change(QtThread(self.get_thread_handle()), change, Self::refresh)
+                    .detach();
             }
         }
 

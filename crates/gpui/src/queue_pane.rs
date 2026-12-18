@@ -51,13 +51,14 @@ impl QueuePane {
         filters: Entity<FilterPane>,
         cx: &mut Context<Self>,
     ) -> Self {
-        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {});
+        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
         for change in [Change::Catalog, Change::Missing, Change::Queue] {
             session::on_change(GpuiThread::new(cx), change, |pane: &mut Self| {
                 pane.list = QueueList::current();
                 // Rows move on every change.
                 pane.selection.edit(Rows::clear);
-            });
+            })
+            .detach();
         }
         // The bar redraws as the position moves: only a new row matters here.
         cx.observe(&player, |pane, player, cx| {

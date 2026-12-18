@@ -101,13 +101,14 @@ impl TrackList {
         let albums = AlbumList::default().reloaded();
         let rows = ListState::new(albums.len(), ListAlignment::Top, px(400.));
         // A finished cover only needs a redraw, which every call makes.
-        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {});
+        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
         session::on_change(GpuiThread::new(cx), Change::View, |list: &mut Self| {
             list.refresh(true);
             if list.grid_shown {
                 list.reload_grid(true);
             }
-        });
+        })
+        .detach();
         session::on_change(
             GpuiThread::new(cx),
             Change::ViewRefreshed,
@@ -117,7 +118,8 @@ impl TrackList {
                     list.reload_grid(false);
                 }
             },
-        );
+        )
+        .detach();
         session::on_change(
             GpuiThread::new(cx),
             Change::NowPlaying,
@@ -127,13 +129,15 @@ impl TrackList {
                 let rows = list.grid.now_playing();
                 list.grid_rows_changed(&rows);
             },
-        );
+        )
+        .detach();
         session::on_change(GpuiThread::new(cx), Change::Columns, |list: &mut Self| {
             list.albums.columns_changed();
             list.open_album.columns_changed();
             list.rows.remeasure();
             list.grid_rows.remeasure();
-        });
+        })
+        .detach();
         // The title, counts, and sort come from the filter pane.
         cx.observe(&filters, |_, _, cx| cx.notify()).detach();
         // The scan's progress shows in the counts.

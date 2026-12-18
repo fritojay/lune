@@ -205,7 +205,7 @@ impl Player {
         if let Err(err) = ticker::every(ui.clone(), interval, Self::poll) {
             session::report_error(&format!("Playback can't be followed: {err}"));
         }
-        covers::on_ready(ui.clone(), Self::cover_ready);
+        covers::on_ready(ui.clone(), Self::cover_ready).detach();
         // Created on the UI (main) thread, as macOS requires.
         let commands = ui.clone();
         let media = media_controls::system(move |command| {
@@ -216,22 +216,25 @@ impl Player {
         if let Some(media) = &mut self.media {
             media.set_volume(output);
         }
-        session::on_change(ui.clone(), Change::Catalog, Self::refresh);
+        session::on_change(ui.clone(), Change::Catalog, Self::refresh).detach();
         session::on_change(ui.clone(), Change::QueueForgot, |controller| {
             controller.edited(Save::Queue);
-        });
-        session::on_change(ui.clone(), Change::OutputDevice, Self::reopen);
+        })
+        .detach();
+        session::on_change(ui.clone(), Change::OutputDevice, Self::reopen).detach();
         session::on_change(ui.clone(), Change::Gapless, |controller| {
             if let Some(player) = &controller.player {
                 apply_gapless(player);
             }
-        });
+        })
+        .detach();
         session::on_change(ui.clone(), Change::ReplayGain, |controller| {
             apply_gain_source();
             if let Some(player) = &controller.player {
                 log_err(player.regain());
             }
-        });
+        })
+        .detach();
     }
 
     // `rows` are some of `source`'s rows, in any order.

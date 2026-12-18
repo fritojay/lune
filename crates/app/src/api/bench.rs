@@ -34,7 +34,8 @@ impl BenchProbe {
                 if probe.bench.view_shown() {
                     probe.list_filled();
                 }
-            });
+            })
+            .detach();
         }
     }
 

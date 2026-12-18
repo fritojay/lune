@@ -35,7 +35,33 @@ struct State {
     stale: HashSet<i64>,
     queued: HashSet<i64>,
     pending: VecDeque<i64>,
-    listeners: Vec<Listener>,
+    listeners: Vec<(u64, Listener)>,
+    next_listener: u64,
+}
+
+/// A cover listener, which hears of finished covers until this is dropped.
+#[must_use = "dropping it stops the listener: `detach` keeps it for good"]
+pub struct Subscription {
+    covers: Arc<Covers>,
+    id: Option<u64>,
+}
+
+impl Subscription {
+    /// Keeps the listener for as long as the app runs.
+    pub fn detach(mut self) {
+        self.id = None;
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            self.covers
+                .lock()
+                .listeners
+                .retain(|(heard, _)| *heard != id);
+        }
+    }
 }
 
 impl Covers {
@@ -96,8 +122,18 @@ impl Covers {
     }
 
     /// `listener` is called from a worker thread with each finished cover id.
-    pub fn subscribe(&self, listener: impl Fn(i64) + Send + Sync + 'static) {
-        self.lock().listeners.push(Arc::new(listener));
+    pub fn subscribe(
+        self: &Arc<Self>,
+        listener: impl Fn(i64) + Send + Sync + 'static,
+    ) -> Subscription {
+        let mut state = self.lock();
+        let id = state.next_listener;
+        state.next_listener += 1;
+        state.listeners.push((id, Arc::new(listener)));
+        Subscription {
+            covers: Arc::clone(self),
+            id: Some(id),
+        }
     }
 
     fn work(&self, mut make: impl FnMut(i64) -> Option<PathBuf>) {
@@ -122,7 +158,7 @@ impl Covers {
                 state.done.insert(art_id, path);
                 state.listeners.clone()
             };
-            for listener in &listeners {
+            for (_, listener) in &listeners {
                 listener(art_id);
             }
         }
@@ -153,8 +189,8 @@ pub fn rows_by_cover(covers: impl IntoIterator<Item = Option<i64>>) -> CoverRows
 pub fn on_ready<T: 'static>(
     ui: impl UiThread<T>,
     ready: impl Fn(&mut T, i64) + Copy + Send + Sync + 'static,
-) {
-    covers().subscribe(move |art_id| ui.invoke(move |object| ready(object, art_id)));
+) -> Subscription {
+    covers().subscribe(move |art_id| ui.invoke(move |object| ready(object, art_id)))
 }
 
 /// The app's cover cache, reading the library at the configured path.

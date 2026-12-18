@@ -20,7 +20,8 @@ impl GroupingBar {
     pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
         session::on_change(GpuiThread::new(cx), Change::Browse, |bar: &mut Self| {
             bar.sources.browsed();
-        });
+        })
+        .detach();
         Self {
             sources: Sources::default(),
             filters,

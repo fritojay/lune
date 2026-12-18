@@ -77,7 +77,8 @@ struct UiState {
     volume: Option<(f64, bool)>,
     has_folders: bool,
     now_playing: Option<i64>,
-    listeners: Vec<(Change, Rc<dyn Fn()>)>,
+    listeners: Vec<Listener>,
+    next_listener: u64,
 }
 
 thread_local! {
@@ -234,14 +235,53 @@ pub fn replaygain_changed() {
     notify(Change::ReplayGain);
 }
 
-pub fn subscribe(change: Change, listener: impl Fn() + 'static) {
-    UI.with_borrow_mut(|ui| ui.listeners.push((change, Rc::new(listener))));
+struct Listener {
+    id: u64,
+    change: Change,
+    heard: Rc<dyn Fn()>,
+}
+
+/// A listener, which hears its changes until this is dropped.
+#[must_use = "dropping it stops the listener: `detach` keeps it for good"]
+pub struct Subscription(Option<u64>);
+
+impl Subscription {
+    /// Keeps the listener for as long as the app runs.
+    pub fn detach(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            // Gone already when the thread is ending.
+            let _ = UI.try_with(|ui| ui.borrow_mut().listeners.retain(|l| l.id != id));
+        }
+    }
+}
+
+pub fn subscribe(change: Change, listener: impl Fn() + 'static) -> Subscription {
+    UI.with_borrow_mut(|ui| {
+        let id = ui.next_listener;
+        ui.next_listener += 1;
+        ui.listeners.push(Listener {
+            id,
+            change,
+            heard: Rc::new(listener),
+        });
+        Subscription(Some(id))
+    })
 }
 
 /// Calls `changed` on `ui`'s object with each `change`. It is queued, so it
 /// never runs inside another object's update.
-pub fn on_change<T: 'static>(ui: impl UiThread<T>, change: Change, changed: fn(&mut T)) {
-    subscribe(change, move || ui.invoke(changed));
+pub fn on_change<T: 'static>(
+    ui: impl UiThread<T>,
+    change: Change,
+    changed: fn(&mut T),
+) -> Subscription {
+    subscribe(change, move || ui.invoke(changed))
 }
 
 fn notify(change: Change) {
@@ -249,8 +289,8 @@ fn notify(change: Change) {
     let listeners: Vec<_> = UI.with_borrow(|ui| {
         ui.listeners
             .iter()
-            .filter(|(heard, _)| *heard == change)
-            .map(|(_, listener)| Rc::clone(listener))
+            .filter(|listener| listener.change == change)
+            .map(|listener| Rc::clone(&listener.heard))
             .collect()
     });
     for listener in listeners {

@@ -216,7 +216,8 @@ impl Filters {
                 model.browser.loaded();
                 model.sync();
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::Played,
@@ -225,7 +226,8 @@ impl Filters {
                     model.rebuild(false);
                 }
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::Playlists,
@@ -234,7 +236,8 @@ impl Filters {
                     model.rebuild(false);
                 }
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::Folders,
@@ -242,7 +245,8 @@ impl Filters {
                 model.browser.show_empty_pane();
                 model.sync();
             },
-        );
+        )
+        .detach();
     }
 
     fn apply_search(&mut self, generation: u64, matches: HashSet<i64>) {

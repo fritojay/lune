@@ -29,7 +29,7 @@ fn recorded() -> Rc<RefCell<Vec<Change>>> {
     let changes = Rc::new(RefCell::new(Vec::new()));
     for change in ALL {
         let sink = Rc::clone(&changes);
-        subscribe(change, move || sink.borrow_mut().push(change));
+        subscribe(change, move || sink.borrow_mut().push(change)).detach();
     }
     changes
 }
@@ -81,7 +81,7 @@ fn only_the_listeners_of_a_change_hear_it_in_the_order_they_subscribed() {
     let order = Rc::new(RefCell::new(Vec::new()));
     for (listener, change) in [(0, Change::Queue), (1, Change::Missing), (2, Change::Queue)] {
         let order = Rc::clone(&order);
-        subscribe(change, move || order.borrow_mut().push(listener));
+        subscribe(change, move || order.borrow_mut().push(listener)).detach();
     }
     queue_edited();
     queue_edited();
@@ -91,7 +91,7 @@ fn only_the_listeners_of_a_change_hear_it_in_the_order_they_subscribed() {
 #[test]
 fn on_change_queues_its_call_for_the_ui_thread_rather_than_running_it_in_the_change() {
     let ui = QueuedCalls::default();
-    on_change(ui.clone(), Change::Folders, |heard: &mut u32| *heard += 1);
+    on_change(ui.clone(), Change::Folders, |heard: &mut u32| *heard += 1).detach();
     set_has_folders(true);
     set_has_folders(false);
     let mut heard = 0;
@@ -105,10 +105,23 @@ fn a_listener_can_read_the_new_state_and_subscribe() {
     let sink = Rc::clone(&seen);
     subscribe(Change::Catalog, move || {
         sink.borrow_mut().push(catalog().map_or(0, |c| c.len()));
-        subscribe(Change::Catalog, || {});
-    });
+        subscribe(Change::Catalog, || {}).detach();
+    })
+    .detach();
     set_catalog(Catalog::new(vec![list_track(1, 1, None)]));
     assert_eq!(*seen.borrow(), [1]);
+}
+
+#[test]
+fn a_dropped_subscription_hears_nothing_more_and_is_forgotten() {
+    let heard = Rc::new(RefCell::new(0));
+    let sink = Rc::clone(&heard);
+    let subscription = subscribe(Change::Queue, move || *sink.borrow_mut() += 1);
+    queue_edited();
+    drop(subscription);
+    queue_edited();
+    assert_eq!(*heard.borrow(), 1);
+    assert_eq!(Rc::strong_count(&heard), 1);
 }
 
 #[test]

@@ -37,7 +37,8 @@ mod model {
                     let changed = model.sources.browsed();
                     list_model::rows_changed(model, &changed);
                 },
-            );
+            )
+            .detach();
         }
 
         #[qslot]

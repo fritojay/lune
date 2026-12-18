@@ -115,7 +115,7 @@ impl MainWindow {
         cx.observe(&tracks, |window, _, cx| window.update_menus(cx))
             .detach();
         // Import Playlist waits for them; the menus are checked as it redraws.
-        session::on_change(GpuiThread::new(cx), Change::Playlists, |_: &mut Self| {});
+        session::on_change(GpuiThread::new(cx), Change::Playlists, |_: &mut Self| {}).detach();
         cx.subscribe(&player, |window, _, QueueToggled(shown), cx| {
             window.queue_shown = *shown;
             cx.notify();

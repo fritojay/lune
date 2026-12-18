@@ -115,7 +115,8 @@ where
         if let Some(changed) = rows(model).get(&art_id).cloned() {
             rows_changed(model, &changed);
         }
-    });
+    })
+    .detach();
 }
 
 #[cfg(test)]

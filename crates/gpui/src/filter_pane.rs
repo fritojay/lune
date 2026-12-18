@@ -67,24 +67,29 @@ impl FilterPane {
             let first = pane.browser.loading();
             pane.rebuild(first);
             pane.browser.loaded();
-        });
+        })
+        .detach();
         session::on_change(GpuiThread::new(cx), Change::Played, |pane: &mut Self| {
             if pane.browser.played() {
                 pane.rebuild(false);
             }
-        });
+        })
+        .detach();
         session::on_change(GpuiThread::new(cx), Change::Browse, |pane: &mut Self| {
             pane.playlists.show_current();
-        });
+        })
+        .detach();
         session::on_change(GpuiThread::new(cx), Change::Playlists, |pane: &mut Self| {
             pane.playlists.set(Playlists::current());
             if pane.browser.playlists_changed() {
                 pane.rebuild(false);
             }
-        });
+        })
+        .detach();
         session::on_change(GpuiThread::new(cx), Change::Folders, |pane: &mut Self| {
             pane.browser.show_empty_pane();
-        });
+        })
+        .detach();
         pane
     }
 

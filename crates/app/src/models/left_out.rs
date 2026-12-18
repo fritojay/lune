@@ -33,7 +33,8 @@ mod model {
                 QtThread(self.get_thread_handle()),
                 Change::LeftOut,
                 Self::refresh,
-            );
+            )
+            .detach();
         }
 
         fn refresh(&mut self) {

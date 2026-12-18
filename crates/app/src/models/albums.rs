@@ -110,14 +110,16 @@ impl AlbumListModel {
         });
         session::on_change(QtThread(self.get_thread_handle()), Change::View, |model| {
             model.refresh(true)
-        });
+        })
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::ViewRefreshed,
             |model| {
                 model.refresh(false);
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::NowPlaying,
@@ -125,7 +127,8 @@ impl AlbumListModel {
                 let rows = model.list.now_playing();
                 list_model::rows_changed(model, &rows);
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::Columns,
@@ -134,7 +137,8 @@ impl AlbumListModel {
                 let rows = model.list.len();
                 list_model::all_rows_changed(model, rows);
             },
-        );
+        )
+        .detach();
     }
 
     fn set_one_album(&mut self, one_album: bool) {

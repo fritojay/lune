@@ -71,7 +71,8 @@ impl Playlists {
             QtThread(self.get_thread_handle()),
             Change::Playlists,
             Self::refresh,
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::Browse,
@@ -79,7 +80,8 @@ impl Playlists {
                 model.state.show_current();
                 model.sync();
             },
-        );
+        )
+        .detach();
     }
 
     fn refresh(&mut self) {

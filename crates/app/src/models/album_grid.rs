@@ -117,14 +117,16 @@ impl AlbumGridModel {
         });
         session::on_change(QtThread(self.get_thread_handle()), Change::View, |model| {
             model.refresh(true)
-        });
+        })
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::ViewRefreshed,
             |model| {
                 model.refresh(false);
             },
-        );
+        )
+        .detach();
         session::on_change(
             QtThread(self.get_thread_handle()),
             Change::NowPlaying,
@@ -132,7 +134,8 @@ impl AlbumGridModel {
                 let rows = model.grid.now_playing();
                 list_model::rows_changed(model, &rows);
             },
-        );
+        )
+        .detach();
     }
 
     fn set_columns(&mut self, columns: i32) {
