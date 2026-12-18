@@ -10,36 +10,25 @@ Read `DEVELOPMENT.md` (setup, build, run) before making changes. The rules below
 - Audio callback: no allocation, locks, I/O, or logging. It only drains a lock-free ring buffer.
 - Startup loads from SQLite. Scanning runs in the background. Lists are virtualized. Art is decoded off the UI thread.
 - Gapless playback is required, and on by default. Preferences can turn it off: each track then plays out before the next one opens, as in players without gapless playback.
-- No Qt types or Qt crate dependencies outside `crates/app`. `crates/ui` holds everything the UI does that needs no toolkit, so another UI can share it.
-- UI is QML. Rust exposes list models and controller objects (player, search/filter, library manager, window layout) that QML only binds to and calls. No business logic in QML.
+- No gpui types or gpui crate dependencies outside `crates/app`. `crates/ui` holds everything the UI does that needs no toolkit, and `crates/app` only draws it and forwards input to it. No business logic in `crates/app`.
 
 ## Layout
 
-Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-cli`, `lune-test`, `lune-ui`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
+Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cookie`, `lune-test`, `lune-ui`, `lune-app`, because a package named `core` would shadow Rust's built-in `core`):
 - `crates/core`: scanner, lofty tags (read-only), SQLite, grouping, search, queue model
 - `crates/engine`: Symphonia, rubato, cpal, ring buffer, gapless, gain stage
 - `crates/pulse-cookie`: creates the PulseAudio cookie on Linux when there is none, for cpal's PulseAudio client
-- `crates/cli`: developer tools (`gen-library` for the track-list benchmark)
-- `crates/test`: test data: the synthetic library (`synthetic`) that `gen-library` writes and the UI crates' tests and benchmarks load
+- `crates/test`: test data: the synthetic library (`synthetic`) the UI crates' tests and the track pane's benchmark load
 - `crates/ui`: what the UI shows and does, with no UI toolkit, in layers:
-  - `state/`: each part of the window as plain Rust: the player, the filter pane, the album list and grid, the preferences, and so on. A UI crate's objects hold one of these and only adapt it to their toolkit.
-  - `services/`: under `state/`: the library thread, the state the parts share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which each UI crate implements for its toolkit's thread handle.
-  - `platform/`: media keys and Show in Folder, which need no toolkit.
+  - `state/`: each part of the window as plain Rust: the player, the filter pane, the album list and grid, the preferences, and so on. The app's views each hold one of these and only adapt it to gpui.
+  - `services/`: under `state/`: the library thread, the state the parts share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which `crates/app` implements for gpui.
+  - `platform/`: media keys, Show in Folder, and the Flatpak's document portal paths, which need no toolkit.
   - `config.rs` reads the command line and the environment once; `logging.rs` sets up the log.
-- `crates/app`: Qt Bridge and QML, over `crates/ui`. Its `src/` is in layers:
-  - `api/`: the objects QML uses directly, such as `Player`, `Library`, and `Preferences`, each a Qt Bridge `#[qobject]` registered in `main.rs`. QML imports them with `import lune_app`. Each forwards QML's calls to its `lune_ui::state` part and then tells QML which properties changed (`sync`).
-  - `models/`: the list models behind QML's views, and `list_model.rs`, what they share: each maps its `state` rows to QML roles, and swaps in a new list between the model's reset signals.
-  - `qml/`: raw CXX-Qt bridges, one per file, to the C++ helpers Rust calls where Qt Bridge offers nothing. CXX-Qt needs all of a module's bridges in one folder, so the code behind them lives elsewhere.
-  - `qt.rs`: `QtThread`, a Qt Bridge thread handle as a `UiThread`, and file URLs.
-  - `platform/`: desktop integration through Qt: the clipboard, the color scheme, the desktop entry, and one app per library.
-  - `main.rs` starts the app; `logging.rs` adds Qt's messages to the log; `property.rs` has `set!`, which notifies QML only of a change.
-- `crates/gpui`: a second UI, on gpui-ce, over `crates/ui`, being evaluated as the Qt UI's replacement. It is its own Cargo workspace (see DEVELOPMENT.md). Each view is a gpui entity holding a `lune_ui::state` part; `ui_thread.rs` makes an entity a `UiThread`.
-
-  A new QML object needs `.register::<T>()` in `main.rs`. Qt Bridge has no constructor hook, so an object that subscribes to changes does it in an `init()` or `watch()` slot that QML calls from `Component.onCompleted`. A new raw bridge file goes in `qml/` and in `build.rs`'s list.
+- `crates/app`: the window, on gpui-ce, over `crates/ui`. Each view (`window.rs`, `filter_pane.rs`, `track_list.rs`, `queue_pane.rs`, `player_bar.rs`, the dialogs) is a gpui entity holding a `lune_ui::state` part; `ui_thread.rs` makes an entity a `UiThread`, and `on_change` redraws one when the session changes. `menus.rs` builds the menu bar (native on macOS, drawn by `menu_bar.rs` elsewhere), `theme.rs` has the colors and sizes, and `single_instance.rs` keeps one app per library. `main.rs` starts the app.
 
 ## Stack
 
-symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FTS5), notify, directories, souvlaki, tracing, thiserror, clap (derive, binaries' arguments), qtbridge, cxx-qt / cxx-qt-build / cxx-qt-lib (pinned exact versions).
+symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FTS5), notify, directories, souvlaki, tracing, thiserror, clap (derive, the app's arguments), gpui-ce (pinned exact versions), interprocess.
 
 ## Portability
 
@@ -50,7 +39,6 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 
 ## Build
 
-- Qt is pinned to 6.11 (6.11.2) on Linux and macOS, and to 6.10.3 on Windows until aqtinstall releases Qt 6.11 support for Windows: macOS and Windows use official binaries via `aqtinstall` (not Homebrew `qt` on macOS), and Fedora 44 uses `qt6-qtbase-devel` and `qt6-qtdeclarative-devel`. CXX-Qt finds Qt via the `QMAKE` env var.
 - Exact setup steps live in `DEVELOPMENT.md`.
 - `justfile` targets: `build`, `test`, `run`, `lint`, `fmt`.
 - `cargo fmt` and `cargo clippy -- -D warnings` must pass.
@@ -87,7 +75,7 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 A field the filter pane can group by. Its definition goes in `crates/core/src/browse/field.rs` and its grouping in `browse/grouping.rs`; `browse/catalog.rs`, which builds the panes from those definitions, doesn't change:
 
 1. Add the variant to `Field`, `Field::ALL`, and `field_count` in `tests/browse/field_test.rs`, and give it an entry in `Field::def`: where its key comes from, its label, and its placeholder when the tag is missing. A text field only needs `key`, `label`, and `missing` on top of `FieldDef::TEXT`.
-2. Add a `Grouping` variant that lists it (to `Grouping::ALL`, `Grouping::def`, and `grouping_count` in `tests/browse/grouping_test.rs`), and its title in `Tab::title` in `crates/app/src/models/sources.rs`. The grouping bar lists `Grouping::ALL` through `SourcesModel`, so it gets a button without other changes.
+2. Add a `Grouping` variant that lists it (to `Grouping::ALL`, `Grouping::def`, and `grouping_count` in `tests/browse/grouping_test.rs`), and its title in `Tab::title` in `crates/ui/src/state/sources.rs`. The grouping bar lists every tab of `Tab::all_tabs` (through `Sources`), so it gets one without other changes.
 3. If the data isn't on `ListTrack` yet: add it to `ListTrack` and `LIST_TRACK_COLUMNS` in `query.rs`, write a migration in `db.rs`, read it in `tags.rs`, and bump `READER_VERSION`.
 
 The proptests in `tests/browse/catalog_test.rs` run over `Grouping::ALL`, so the new grouping is tested without new tests.
