@@ -14,6 +14,7 @@ use super::TrackList;
 use crate::icons::icon;
 use crate::theme::{ALBUM_PADDING, COVER_SIZE, ROW_HEIGHT, Theme};
 use crate::tooltip;
+use crate::track_rows::RowList;
 
 const TILE_WIDTH: f32 = COVER_SIZE + 2. * ALBUM_PADDING;
 const TILE_HEIGHT: f32 = COVER_SIZE + 2. * ALBUM_PADDING + 2. * ROW_HEIGHT;
@@ -68,7 +69,8 @@ impl TrackList {
     }
 
     fn toggle_album(&mut self, album_id: i64, row: usize, cx: &mut Context<Self>) {
-        self.selection
+        self.track_rows
+            .selection
             .edit(lune_ui::state::track_selection::Rows::clear);
         if let Some(rows) = self.grid.toggle_album(album_id) {
             self.follow_open_album();
@@ -81,7 +83,8 @@ impl TrackList {
     }
 
     fn close_album(&mut self, cx: &mut Context<Self>) {
-        self.selection
+        self.track_rows
+            .selection
             .edit(lune_ui::state::track_selection::Rows::clear);
         if let Some(rows) = self.grid.close_album() {
             self.follow_open_album();
@@ -236,7 +239,9 @@ impl TrackList {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                            list.selection.edit(|rows| rows.select_range(first, tracks));
+                            list.track_rows
+                                .selection
+                                .edit(|rows| rows.select_range(first, tracks));
                             list.open_menu(event.position, window, cx);
                         }),
                     )

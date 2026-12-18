@@ -8,7 +8,7 @@ use lune_ui::services::session;
 use super::*;
 use crate::filter_pane::FilterPane;
 use crate::player_bar::PlayerBar;
-use crate::reorder::DraggedRows;
+use crate::reorder::{self, DraggedRows};
 
 /// A strip of rows of `source` to drag from, over the queue pane.
 struct OverQueue {

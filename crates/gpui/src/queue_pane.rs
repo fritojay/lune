@@ -4,9 +4,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, DragMoveEvent, Entity, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, UniformListScrollHandle, Window, div, img, prelude::*,
-    px, uniform_list,
+    AnyElement, Context, Entity, FontWeight, IntoElement, Pixels, Point, Render,
+    UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
 };
 
 use lune_ui::services::covers;
@@ -14,18 +13,18 @@ use lune_ui::services::selection::TrackSource;
 use lune_ui::services::session::Change;
 use lune_ui::state::properties::Selected;
 use lune_ui::state::queue::QueueList;
-use lune_ui::state::track_selection::{Rows, TrackSelection};
+use lune_ui::state::track_selection::Rows;
 
 use crate::filter_pane::FilterPane;
 use crate::icons::icon;
 use crate::menu::{ContextMenu, Entry};
 use crate::player_bar::PlayerBar;
-use crate::reorder::{self, DraggedRows};
 use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
 use crate::tooltip;
 use crate::track_list::empty_hint;
 use crate::track_menu::{self, on_player};
+use crate::track_rows::{self, RowList, TrackRows};
 use crate::ui_thread::{GpuiThread, on_change};
 
 const ROW_HEIGHT: f32 = 38.;
@@ -35,10 +34,9 @@ pub struct QueuePane {
     list: QueueList,
     player: Entity<PlayerBar>,
     filters: Entity<FilterPane>,
-    selection: TrackSelection,
+    track_rows: TrackRows,
     menu: ContextMenu,
     /// The row a dragged row would land before.
-    drop_row: Option<usize>,
     /// The row playing, as last drawn.
     playing: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -56,7 +54,7 @@ impl QueuePane {
             on_change(change, cx, |pane: &mut Self, _| {
                 pane.list = QueueList::current();
                 // Rows move on every change.
-                pane.selection.edit(Rows::clear);
+                pane.track_rows.selection.edit(Rows::clear);
             })
             .detach();
         }
@@ -74,9 +72,8 @@ impl QueuePane {
             list: QueueList::current(),
             player,
             filters,
-            selection: TrackSelection::default(),
+            track_rows: TrackRows::default(),
             menu: ContextMenu::default(),
-            drop_row: None,
             playing,
             scroll: UniformListScrollHandle::new(),
         }
@@ -87,12 +84,8 @@ impl QueuePane {
             .filter_map(|row| {
                 let queued = self.list.get(row)?;
                 let playing = self.playing == Some(row);
-                let selected = self.selection.rows().contains(row);
-                let drop_row = self
-                    .drop_row
-                    .filter(|_| DraggedRows::active(TrackSource::Queue, cx).is_some());
+                let selected = self.track_rows.is_selected(row);
                 let last_row = self.list.len().checked_sub(1);
-                let hover = theme.hover();
                 let muted = if selected {
                     theme.highlighted_text
                 } else {
@@ -114,59 +107,14 @@ impl QueuePane {
                     .when(queued.is_missing(), |t| t.text_color(muted))
                     .child(queued.title().to_owned());
                 Some(
-                    div()
-                        .id(row)
+                    self.track_rows
+                        .row(row, row % 2 == 1, true, last_row, theme, cx)
                         .when(queued.is_missing(), |r| {
                             r.tooltip(tooltip::text("File not found; skipped when playing"))
                         })
-                        .relative()
-                        .w_full()
                         .h(px(ROW_HEIGHT))
-                        .flex()
-                        .items_center()
                         .gap_2()
                         .pr(px(12.))
-                        .when(row % 2 == 1, |r| r.bg(theme.stripe()))
-                        .when(!selected, |r| r.hover(move |s| s.bg(hover)))
-                        .when(selected, |r| {
-                            r.bg(theme.highlight).text_color(theme.highlighted_text)
-                        })
-                        .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
-                            if event.click_count() == 2 {
-                                pane.play(row, cx);
-                            } else {
-                                let keys = event.modifiers();
-                                pane.selection
-                                    .edit(|rows| rows.click(row, keys.shift, keys.secondary()));
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |pane, event: &MouseDownEvent, window, cx| {
-                                pane.selection.edit(|rows| rows.keep(row));
-                                pane.open_menu(event.position, window, cx);
-                            }),
-                        )
-                        .on_drag(
-                            DraggedRows {
-                                source: TrackSource::Queue,
-                                rows: self.selection.rows().dragged(row),
-                            },
-                            reorder::preview,
-                        )
-                        .on_drag_move(cx.listener(
-                            move |pane, event: &DragMoveEvent<DraggedRows>, _, cx| {
-                                if let Some(to) =
-                                    reorder::target(TrackSource::Queue, row, event, cx)
-                                    && pane.drop_row != Some(to)
-                                {
-                                    pane.drop_row = Some(to);
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                        .children(reorder::line(row, last_row, drop_row, theme))
                         .child(div().w(px(24.)).flex().justify_center().children(
                             playing.then(|| icon("now-playing", px(14.), theme.accent())),
                         ))
@@ -199,13 +147,26 @@ impl QueuePane {
     }
 
     pub fn selected(&self, cx: &gpui::App) -> Selected {
-        track_menu::selected(TrackSource::Queue, &self.selection, &self.player, cx)
+        track_menu::selected(
+            TrackSource::Queue,
+            &self.track_rows.selection,
+            &self.player,
+            cx,
+        )
+    }
+}
+
+impl RowList for QueuePane {
+    const SOURCE: TrackSource = TrackSource::Queue;
+
+    fn track_rows(&mut self) -> &mut TrackRows {
+        &mut self.track_rows
     }
 
     /// Opens the track menu for the selected rows at `at`, with Remove and
     /// Clear Queue.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let rows: Vec<usize> = self.selection.rows().rows().collect();
+        let rows: Vec<usize> = self.track_rows.selection.rows().rows().collect();
         let mut entries =
             track_menu::entries(TrackSource::Queue, &rows, &self.player, &self.filters, cx);
         entries.extend([
@@ -228,6 +189,13 @@ impl QueuePane {
     fn play(&mut self, row: usize, cx: &mut Context<Self>) {
         self.player.update(cx, |bar, cx| {
             bar.player.play(TrackSource::Queue, row);
+            cx.notify();
+        });
+    }
+
+    fn move_rows(&mut self, rows: &[usize], to: usize, cx: &mut Context<Self>) {
+        self.player.update(cx, |bar, cx| {
+            bar.player.move_queue_rows(rows, to);
             cx.notify();
         });
     }
@@ -311,16 +279,7 @@ impl Render for QueuePane {
                 )
                 .track_scroll(&self.scroll)
                 .size_full()
-                .on_drop(cx.listener(|pane, dragged: &DraggedRows, _, cx| {
-                    if dragged.source == TrackSource::Queue
-                        && let Some(to) = pane.drop_row.take()
-                    {
-                        pane.player.update(cx, |bar, cx| {
-                            bar.player.move_queue_rows(&dragged.rows, to);
-                            cx.notify();
-                        });
-                    }
-                })),
+                .on_drop(track_rows::on_drop(cx)),
                     ),
             )
             .children(self.menu.render())

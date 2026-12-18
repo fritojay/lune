@@ -6,9 +6,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement,
-    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    Window, div, img, list, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ListAlignment,
+    ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, div, img,
+    list, prelude::*, px,
 };
 
 use lune_core::SortColumn;
@@ -22,7 +22,7 @@ use lune_ui::state::columns::{COLUMNS, SPACING};
 use lune_ui::state::filters::EmptyPane;
 use lune_ui::state::playlists;
 use lune_ui::state::properties::Selected;
-use lune_ui::state::track_selection::{Rows, TrackSelection};
+use lune_ui::state::track_selection::Rows;
 use lune_ui::state::window_layout::column_widths;
 
 use crate::filter_pane::FilterPane;
@@ -32,11 +32,11 @@ use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
 use crate::menus::SetSort;
 use crate::player_bar::{PlayerBar, tool_button};
-use crate::reorder::{self, DraggedRows};
 use crate::scroll_bar::scroll_bar;
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::tooltip;
 use crate::track_menu;
+use crate::track_rows::{self, RowList, TrackRows};
 use crate::ui_thread::{GpuiThread, on_change};
 
 mod grid;
@@ -51,10 +51,9 @@ pub struct TrackList {
     player: Entity<PlayerBar>,
     library: Entity<LibraryState>,
     /// By the view's track index.
-    pub selection: TrackSelection,
+    pub track_rows: TrackRows,
     menu: ContextMenu,
     /// The track a dragged track would land before, in a playlist.
-    drop_row: Option<usize>,
     /// Albums as a grid rather than a list, as `WindowLayout.albumGrid`.
     pub album_grid: bool,
     /// Whether the grid shows: it does for albums, not a flat list.
@@ -142,9 +141,8 @@ impl TrackList {
             filters,
             player,
             library,
-            selection: TrackSelection::default(),
+            track_rows: TrackRows::default(),
             menu: ContextMenu::default(),
-            drop_row: None,
             album_grid: session::saved_window().album_grid,
             grid_shown: false,
             estimated: false,
@@ -168,51 +166,19 @@ impl TrackList {
     /// `reset` is false when the list should keep its place.
     fn refresh(&mut self, reset: bool) {
         self.albums = self.albums.reloaded();
-        self.selection.edit(Rows::clear);
+        self.track_rows.selection.edit(Rows::clear);
         let top = (!reset).then(|| self.rows.logical_scroll_top());
         replace_rows(&self.rows, self.albums.len(), None, top);
         self.estimated = false;
     }
 
-    fn play(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            bar.player.play(TrackSource::View, index);
-            cx.notify();
-        });
-    }
-
     pub fn selected(&self, cx: &gpui::App) -> Selected {
-        track_menu::selected(TrackSource::View, &self.selection, &self.player, cx)
-    }
-
-    /// Opens the track menu for the selected rows at `at`, with the
-    /// playlist's own items when a playlist shows.
-    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let rows: Vec<usize> = self.selection.rows().rows().collect();
-        let mut entries =
-            track_menu::entries(TrackSource::View, &rows, &self.player, &self.filters, cx);
-        let browser = &self.filters.read(cx).browser;
-        if browser.shows_playlists() {
-            let reorderable = browser.reorderable();
-            let last = browser.track_count();
-            let (top, bottom) = (rows.clone(), rows.clone());
-            entries.extend([
-                Entry::Separator,
-                Entry::item("Remove from Playlist", move |_, _| {
-                    playlists::remove_tracks(&rows);
-                }),
-                Entry::item("Move to Top", move |_, _| {
-                    playlists::move_tracks(&top, 0);
-                })
-                .disabled(!reorderable),
-                Entry::item("Move to Bottom", move |_, _| {
-                    playlists::move_tracks(&bottom, last);
-                })
-                .disabled(!reorderable),
-            ]);
-        }
-        self.menu = ContextMenu::open(entries, at, |list: &mut Self| &mut list.menu, window, cx);
-        cx.notify();
+        track_menu::selected(
+            TrackSource::View,
+            &self.track_rows.selection,
+            &self.player,
+            cx,
+        )
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -413,66 +379,17 @@ impl TrackList {
         let browser = &self.filters.read(cx).browser;
         let reorderable = !panel && browser.reorderable();
         let last_row = browser.track_count().checked_sub(1);
-        let drop_row = self
-            .drop_row
-            .filter(|_| DraggedRows::active(TrackSource::View, cx).is_some());
         let tracks = (0..count).map(|i| {
             let index = first + i;
             let now = playing == Some(i);
-            let selected = self.selection.rows().contains(index);
-            let hover = theme.hover();
-            let line = div()
-                .id(index)
-                .relative()
-                .w_full()
+            let selected = self.track_rows.is_selected(index);
+            let line = self
+                .track_rows
+                .row(index, i % 2 == 1, reorderable, last_row, theme, cx)
                 .h(px(ROW_HEIGHT))
-                .flex()
-                .items_center()
                 .gap(px(SPACING as f32))
                 .px(px(CELL_INSET))
-                .when(i % 2 == 1, |line| line.bg(theme.stripe()))
-                .when(!selected, |line| line.hover(move |s| s.bg(hover)))
-                .when(now, |line| line.text_color(theme.accent()))
-                .when(selected, |line| {
-                    line.bg(theme.highlight).text_color(theme.highlighted_text)
-                })
-                .on_click(cx.listener(move |list, event: &ClickEvent, _, cx| {
-                    if event.click_count() == 2 {
-                        list.play(index, cx);
-                    } else {
-                        let keys = event.modifiers();
-                        list.selection
-                            .edit(|rows| rows.click(index, keys.shift, keys.secondary()));
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                        list.selection.edit(|rows| rows.keep(index));
-                        list.open_menu(event.position, window, cx);
-                    }),
-                )
-                .when(reorderable, |line| {
-                    line.on_drag(
-                        DraggedRows {
-                            source: TrackSource::View,
-                            rows: self.selection.rows().dragged(index),
-                        },
-                        reorder::preview,
-                    )
-                    .on_drag_move(cx.listener(
-                        move |list, event: &DragMoveEvent<DraggedRows>, _, cx| {
-                            if let Some(to) = reorder::target(TrackSource::View, index, event, cx)
-                                && list.drop_row != Some(to)
-                            {
-                                list.drop_row = Some(to);
-                                cx.notify();
-                            }
-                        },
-                    ))
-                })
-                .children(reorder::line(index, last_row, drop_row, theme));
+                .when(now && !selected, |line| line.text_color(theme.accent()));
             line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
@@ -505,7 +422,8 @@ impl TrackList {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                        list.selection
+                        list.track_rows
+                            .selection
                             .edit(|rows| rows.select_range(first, album_tracks));
                         list.open_menu(event.position, window, cx);
                     }),
@@ -662,6 +580,55 @@ fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {
     }
 }
 
+impl RowList for TrackList {
+    const SOURCE: TrackSource = TrackSource::View;
+
+    fn track_rows(&mut self) -> &mut TrackRows {
+        &mut self.track_rows
+    }
+
+    fn play(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.player.update(cx, |bar, cx| {
+            bar.player.play(TrackSource::View, index);
+            cx.notify();
+        });
+    }
+
+    /// Opens the track menu for the selected rows at `at`, with the
+    /// playlist's own items when a playlist shows.
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let rows: Vec<usize> = self.track_rows.selection.rows().rows().collect();
+        let mut entries =
+            track_menu::entries(TrackSource::View, &rows, &self.player, &self.filters, cx);
+        let browser = &self.filters.read(cx).browser;
+        if browser.shows_playlists() {
+            let reorderable = browser.reorderable();
+            let last = browser.track_count();
+            let (top, bottom) = (rows.clone(), rows.clone());
+            entries.extend([
+                Entry::Separator,
+                Entry::item("Remove from Playlist", move |_, _| {
+                    playlists::remove_tracks(&rows);
+                }),
+                Entry::item("Move to Top", move |_, _| {
+                    playlists::move_tracks(&top, 0);
+                })
+                .disabled(!reorderable),
+                Entry::item("Move to Bottom", move |_, _| {
+                    playlists::move_tracks(&bottom, last);
+                })
+                .disabled(!reorderable),
+            ]);
+        }
+        self.menu = ContextMenu::open(entries, at, |list: &mut Self| &mut list.menu, window, cx);
+        cx.notify();
+    }
+
+    fn move_rows(&mut self, rows: &[usize], to: usize, _: &mut Context<Self>) {
+        playlists::move_tracks(rows, to);
+    }
+}
+
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
@@ -713,14 +680,7 @@ impl Render for TrackList {
                     )
                     .size_full(),
                 )
-                .on_drop(cx.listener(|list, dragged: &DraggedRows, _, cx| {
-                    if dragged.source == TrackSource::View
-                        && let Some(to) = list.drop_row.take()
-                    {
-                        playlists::move_tracks(&dragged.rows, to);
-                        cx.notify();
-                    }
-                }))
+                .on_drop(track_rows::on_drop(cx))
         };
         let empty = self.filters.read(cx).browser.empty_pane();
         let body = match empty {

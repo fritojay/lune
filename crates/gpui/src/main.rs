@@ -31,6 +31,7 @@ mod ticker;
 mod tooltip;
 mod track_list;
 mod track_menu;
+mod track_rows;
 mod ui_thread;
 mod window;
 
