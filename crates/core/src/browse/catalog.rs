@@ -195,8 +195,7 @@ impl Catalog {
         self.by_id(track_id).map(|t| FilterValue::Album(t.album_id))
     }
 
-    /// Whether album `album_id` has more than one disc, so its track numbers
-    /// show the disc.
+    /// Whether album `album_id` has more than one disc.
     pub fn is_multi_disc(&self, album_id: i64) -> bool {
         self.multi_disc.contains(&album_id)
     }

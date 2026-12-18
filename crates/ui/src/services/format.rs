@@ -41,9 +41,8 @@ pub fn clock(seconds: f64) -> String {
     long_duration(ms)
 }
 
-/// The disc is shown only for albums with more than one disc.
-pub fn track_number(disc: Option<u32>, track: Option<u32>, multi_disc: bool) -> String {
-    match (track, multi_disc) {
+pub fn track_number(disc: Option<u32>, track: Option<u32>, show_disc: bool) -> String {
+    match (track, show_disc) {
         (None, _) => String::new(),
         (Some(no), true) => format!("{}.{no}", disc.unwrap_or(1)),
         (Some(no), false) => no.to_string(),

@@ -325,7 +325,7 @@ impl TrackList {
 
     /// The average height of the rows, as [`Self::album_row`] lays them
     /// out: a header and padding where an album starts, the cover's height at
-    /// least, padding where it ends.
+    /// least, a heading where a disc starts, padding where the album ends.
     fn row_estimate(&self, flat: bool) -> f32 {
         let count = self.albums.len();
         if count == 0 {
@@ -334,7 +334,8 @@ impl TrackList {
         let total: f32 = (0..count)
             .filter_map(|row| self.albums.get(row))
             .map(|album| {
-                let tracks = album.track_count() as f32 * ROW_HEIGHT;
+                let lines = album.track_count() + album.disc_starts().len();
+                let tracks = lines as f32 * ROW_HEIGHT;
                 if flat {
                     return tracks;
                 }
@@ -374,12 +375,15 @@ impl TrackList {
         let first = album.first_index();
         let playing = album.playing_index();
         let columns = album.track_columns();
+        let discs = album.disc_starts();
         let widths = self.widths();
         let count = album.track_count();
         let browser = &self.filters.read(cx).browser;
         let reorderable = !panel && browser.reorderable();
         let last_row = browser.track_count().checked_sub(1);
-        let tracks = (0..count).map(|i| {
+        let tracks = (0..count).flat_map(|i| {
+            let disc = discs.iter().find(|(start, _)| *start == i);
+            let heading = disc.map(|&(_, disc)| disc_heading(disc, theme).into_any_element());
             let index = first + i;
             let now = playing == Some(i);
             let selected = self.track_rows.is_selected(index);
@@ -395,7 +399,7 @@ impl TrackList {
             } else {
                 theme.accent()
             };
-            line.children(widths.iter().map(|&(column, width)| {
+            let line = line.children(widths.iter().map(|&(column, width)| {
                 let text = columns
                     .iter()
                     .find(|(c, _)| *c == column)
@@ -415,7 +419,8 @@ impl TrackList {
                 } else {
                     cell.text_color(theme.muted()).child(text)
                 }
-            }))
+            }));
+            heading.into_iter().chain([line.into_any_element()])
         });
         let tracks = div().flex().flex_col().children(tracks);
         if flat {
@@ -578,6 +583,17 @@ fn album_header(album: &Album<'_>, theme: &Theme) -> impl IntoElement {
                 .child(album.title()),
         )
         .child(div().text_color(theme.muted()).truncate().child(details))
+}
+
+fn disc_heading(disc: u32, theme: &Theme) -> impl IntoElement {
+    div()
+        .h(px(ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .px(px(CELL_INSET))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme.muted())
+        .child(format!("Disc {disc}"))
 }
 
 fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {

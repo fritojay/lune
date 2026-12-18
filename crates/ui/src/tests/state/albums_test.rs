@@ -219,9 +219,8 @@ fn a_track_without_an_artist_shows_the_album_artist_or_unknown() {
 
 fn assert_column_texts(track: &ListTrack, texts: [(SortColumn, &str); SortColumn::ALL.len()]) {
     assert_eq!(texts.map(|(column, _)| column), SortColumn::ALL);
-    let catalog = Catalog::new(vec![track.clone()]);
     for (column, text) in texts {
-        assert_eq!(column_text(column, track, &catalog), text, "{column:?}");
+        assert_eq!(column_text(column, track, true), text, "{column:?}");
     }
 }
 
@@ -326,6 +325,75 @@ proptest! {
             }
         }
     }
+}
+
+proptest! {
+    #[test]
+    fn each_disc_of_a_multi_disc_album_has_one_heading_and_a_flat_view_numbers_discs_instead(
+        albums in prop::collection::vec(
+            prop::collection::vec(prop::option::of(1..4u32), 1..=2 * MAX_ROW_TRACKS),
+            1..4,
+        ),
+    ) {
+        let mut tracks = Vec::new();
+        for (mut discs, album) in albums.into_iter().zip(1..) {
+            discs.sort_by_key(|disc| disc.unwrap_or(1));
+            for (disc_no, no) in discs.into_iter().zip(1..) {
+                tracks.push(ListTrack {
+                    disc_no,
+                    track_no: Some(no),
+                    ..track(tracks.len() as i64 + 1, album, None)
+                });
+            }
+        }
+        let catalog = Catalog::new(tracks);
+        let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
+        let numbers = |view: &View, row: &Row| {
+            let album = row_at(Some(&catalog), view, row, None, &[SortColumn::TrackNumber]).unwrap();
+            (album.disc_starts(), album.track_columns().remove(0).1)
+        };
+
+        let mut headings = vec![Vec::new(); view.albums.len()];
+        for row in &shown_rows(Some(&catalog), &view, false, None) {
+            let (starts, texts) = numbers(&view, row);
+            let shown = catalog_tracks(&catalog, &view, row);
+            let multi_disc = catalog.is_multi_disc(shown[0].album_id);
+            for (i, track) in shown.iter().enumerate() {
+                if let Some((_, disc)) = starts.iter().find(|(start, _)| *start == i) {
+                    headings[row.album].push(*disc);
+                }
+                let under = multi_disc.then(|| track.disc_no.unwrap_or(1));
+                prop_assert_eq!(headings[row.album].last().copied(), under);
+                prop_assert_eq!(&texts[i], &track.track_no.unwrap().to_string());
+            }
+        }
+        for discs in headings {
+            prop_assert!(discs.is_sorted_by(|a, b| a < b), "{:?}", discs);
+        }
+
+        let sort = Sort { column: SortColumn::Title, descending: false };
+        let flat = catalog.sorted(view, sort);
+        for row in &shown_rows(Some(&catalog), &flat, false, None) {
+            let (starts, texts) = numbers(&flat, row);
+            prop_assert!(starts.is_empty());
+            for (track, text) in catalog_tracks(&catalog, &flat, row).iter().zip(texts) {
+                let no = track.track_no.unwrap();
+                let expected = if catalog.is_multi_disc(track.album_id) {
+                    format!("{}.{no}", track.disc_no.unwrap_or(1))
+                } else {
+                    no.to_string()
+                };
+                prop_assert_eq!(text, expected);
+            }
+        }
+    }
+}
+
+fn catalog_tracks<'a>(catalog: &'a Catalog, view: &View, row: &Row) -> Vec<&'a ListTrack> {
+    view.tracks[row.tracks.clone()]
+        .iter()
+        .map(|&i| catalog.track(i).unwrap())
+        .collect()
 }
 
 #[test]

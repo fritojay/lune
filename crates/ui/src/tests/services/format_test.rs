@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use super::*;
 
 #[test]
-fn track_numbers_show_the_disc_only_on_multi_disc_albums() {
+fn track_numbers_show_the_disc_only_when_asked_to() {
     assert_eq!(track_number(None, None, false), "");
     assert_eq!(track_number(Some(2), None, true), "");
     assert_eq!(track_number(Some(1), Some(7), false), "7");

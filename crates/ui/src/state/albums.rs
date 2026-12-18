@@ -113,15 +113,34 @@ impl Album<'_> {
         self.range.len()
     }
 
+    /// The tracks shown that start a disc, with its number. Empty for an
+    /// album of one disc, and in a flat view, which can mix albums.
+    pub fn disc_starts(&self) -> Vec<(usize, u32)> {
+        if self.view.flat || !self.catalog.is_multi_disc(self.first.album_id) {
+            return Vec::new();
+        }
+        let disc = |index: usize| {
+            let track = self.catalog.track(*self.view.tracks.get(index)?)?;
+            Some(track.disc_no.unwrap_or(1))
+        };
+        self.part
+            .clone()
+            .enumerate()
+            .filter(|&(_, index)| index == self.range.start || disc(index) != disc(index - 1))
+            .filter_map(|(i, index)| Some((i, disc(index)?)))
+            .collect()
+    }
+
     /// Each shown column's text for each track shown.
     pub fn track_columns(&self) -> Vec<(SortColumn, Vec<String>)> {
         let tracks = self.shown();
+        let show_disc = |t: &ListTrack| self.view.flat && self.catalog.is_multi_disc(t.album_id);
         self.columns
             .iter()
             .map(|&column| {
                 let texts = tracks
                     .iter()
-                    .map(|t| column_text(column, t, self.catalog))
+                    .map(|t| column_text(column, t, show_disc(t)))
                     .collect();
                 (column, texts)
             })
@@ -322,13 +341,9 @@ fn first_track<'a>(catalog: Option<&'a Catalog>, view: &View, row: usize) -> Opt
     catalog?.track(*view.tracks.get(start)?)
 }
 
-fn column_text(column: SortColumn, track: &ListTrack, catalog: &Catalog) -> String {
+fn column_text(column: SortColumn, track: &ListTrack, show_disc: bool) -> String {
     match column {
-        SortColumn::TrackNumber => format::track_number(
-            track.disc_no,
-            track.track_no,
-            catalog.is_multi_disc(track.album_id),
-        ),
+        SortColumn::TrackNumber => format::track_number(track.disc_no, track.track_no, show_disc),
         SortColumn::Title => track.title.clone(),
         SortColumn::Artist => track_artist(track),
         SortColumn::Duration => format::duration(track.duration_ms),
