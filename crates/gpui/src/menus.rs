@@ -16,7 +16,10 @@ gpui::actions!(
         ImportPlaylist,
         AlbumsAsList,
         AlbumsAsGrid,
-        ShowPreferences
+        ShowPreferences,
+        ShowUnavailable,
+        ShowLeftOut,
+        ShowLog
     ]
 );
 
@@ -59,6 +62,9 @@ pub struct Shown {
     pub hidden: BTreeSet<SortColumn>,
     pub playlists_loaded: bool,
     pub album_grid: bool,
+    /// For the Errors menu.
+    pub missing_count: usize,
+    pub left_out_count: usize,
 }
 
 pub fn menus(shown: &Shown) -> Vec<Menu> {
@@ -67,7 +73,17 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         hidden,
         playlists_loaded,
         album_grid,
+        missing_count,
+        left_out_count,
     } = shown;
+    let errors = MenuItem::submenu(Menu::new("Errors").items([
+        MenuItem::action(
+            format!("Unavailable Tracks ({missing_count})…"),
+            ShowUnavailable,
+        ),
+        MenuItem::action(format!("Files Not Added ({left_out_count})…"), ShowLeftOut),
+        MenuItem::action("Log…", ShowLog),
+    ]));
     let import = MenuItem::action("Import Playlist…", ImportPlaylist).disabled(!playlists_loaded);
     let quit = MenuItem::action("Quit", Quit);
     let preferences = MenuItem::action("Preferences…", ShowPreferences);
@@ -76,13 +92,14 @@ pub fn menus(shown: &Shown) -> Vec<Menu> {
         // the app.
         vec![
             Menu::new("Lune").items([preferences, MenuItem::separator(), quit]),
-            Menu::new("File").items([import]),
+            Menu::new("File").items([import, MenuItem::separator(), errors]),
         ]
     } else {
         vec![Menu::new("File").items([
             import,
             MenuItem::separator(),
             preferences,
+            errors,
             MenuItem::separator(),
             quit,
         ])]

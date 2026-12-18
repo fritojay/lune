@@ -119,3 +119,21 @@ pub fn explanation(text: impl Into<SharedString>, theme: &Theme) -> Div {
 pub fn divider(theme: &Theme) -> Div {
     div().h(px(1.)).my(px(8.)).bg(theme.tint(0.45))
 }
+
+/// A borderless button, as Qt's `flat` ones.
+pub fn flat_button(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover = theme.hover();
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(8.))
+        .py(px(3.))
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(text.into())
+}

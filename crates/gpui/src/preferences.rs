@@ -14,9 +14,10 @@ use lune_core::{ColorScheme, PREAMP_DB, ReplayGainMode, SortOrder, UNTAGGED_DB};
 use lune_ui::state::library::{scan_times, shown_path};
 use lune_ui::state::preferences::{Preferences, mode_label};
 
-use crate::controls::{checkbox, divider, dropdown, explanation, heading, radio};
+use crate::controls::{checkbox, divider, dropdown, explanation, flat_button, heading, radio};
 use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
+use crate::error_lists;
 use crate::library::{self, LibraryState};
 use crate::menu::{ContextMenu, Entry};
 use crate::slider::slider;
@@ -220,8 +221,14 @@ impl PreferencesDialog {
             self.folders(theme, cx).into_any_element(),
             div()
                 .when(left_out.is_empty(), |row| row.hidden())
-                .text_color(theme.muted())
-                .child(left_out)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().text_color(theme.muted()).child(left_out))
+                .child(
+                    flat_button("show-left-out", "Show Files…", theme)
+                        .on_click(|_, window, cx| error_lists::show_left_out(window, cx)),
+                )
                 .into_any_element(),
             div()
                 .flex()
@@ -559,24 +566,6 @@ fn confirm_remove(library: &Entity<LibraryState>, path: String, window: &mut Win
         window,
         cx,
     );
-}
-
-/// A borderless button, as Qt's `flat` ones.
-pub fn flat_button(
-    id: impl Into<gpui::ElementId>,
-    text: impl Into<SharedString>,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let hover = theme.hover();
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(8.))
-        .py(px(3.))
-        .rounded_sm()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(text.into())
 }
 
 /// Records where its parent was drawn in `bounds`.

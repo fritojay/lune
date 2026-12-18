@@ -4,6 +4,7 @@
 mod controls;
 mod dates;
 mod dialog;
+mod error_lists;
 mod filter_pane;
 mod grouping_bar;
 mod icons;

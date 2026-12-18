@@ -12,12 +12,14 @@ use lune_ui::state::player::Player;
 use lune_ui::state::window_layout;
 
 use crate::dialog;
+use crate::error_lists;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
 use crate::library::LibraryState;
 use crate::menu_bar::{self, MenuBar};
 use crate::menus::{
-    self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn, ShowPreferences,
+    self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowColumn, ShowLeftOut, ShowLog,
+    ShowPreferences, ShowUnavailable,
 };
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
@@ -113,6 +115,8 @@ impl MainWindow {
             hidden: session::hidden_columns(),
             playlists_loaded: session::playlists_loaded(),
             album_grid: self.tracks.read(cx).album_grid,
+            missing_count: self.library.read(cx).library.missing_count(),
+            left_out_count: self.library.read(cx).library.left_out_count(),
         };
         if self.menus_built.as_ref() == Some(&shown) {
             return;
@@ -250,6 +254,11 @@ impl Render for MainWindow {
                 this.on_player(cx, |player| player.next());
             }))
             .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
+            .on_action(cx.listener(|this, _: &ShowUnavailable, window, cx| {
+                error_lists::show_unavailable(this.library.clone(), window, cx);
+            }))
+            .on_action(|_: &ShowLeftOut, window, cx| error_lists::show_left_out(window, cx))
+            .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
             .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
                 let view = this.tracks.read(cx).selected_track(cx);
                 let queue = if this.queue_shown {
