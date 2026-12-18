@@ -27,6 +27,7 @@ futures = "0.3.34"
 tracing = "0.1.44"
 gpui = { package = "gpui-ce", version = "=0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "=0.3.0", features = ["wayland", "x11"] }
+gpui_elements = { version = "=0.3.0", package = "gpui_ce_elements" }
 
 [dev-dependencies]
 gpui = { package = "gpui-ce", version = "=0.3.0", features = ["test-support"] }

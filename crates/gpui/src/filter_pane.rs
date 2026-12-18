@@ -71,6 +71,15 @@ impl FilterPane {
         cx.notify();
     }
 
+    /// The search field's text. A blank one is applied here at once; the
+    /// rest comes back from the search thread.
+    pub fn set_search(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.browser.set_search(text) {
+            self.rebuild(true);
+        }
+        cx.notify();
+    }
+
     /// A click on a column heading, by `SortColumn::name`.
     pub fn sort_by(&mut self, column: &str, cx: &mut Context<Self>) {
         self.browser.sort_by(column);

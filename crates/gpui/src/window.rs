@@ -2,7 +2,10 @@
 //! over the filter pane, the track pane with the now-playing bar, and the
 //! queue.
 
-use gpui::{Context, Entity, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Window, div,
+    prelude::*, px,
+};
 
 use lune_ui::state::library::Library;
 
@@ -11,11 +14,17 @@ use crate::grouping_bar::GroupingBar;
 use crate::now_playing_cover::NowPlayingCover;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::queue_pane::QueuePane;
+use crate::search_field::SearchField;
 use crate::theme::{TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
 use crate::ui_thread::GpuiThread;
 
+gpui::actions!(lune, [FocusSearch]);
+
 pub struct MainWindow {
+    /// Focused when nothing else is, so the window's shortcuts work.
+    focus: FocusHandle,
+    search: Entity<SearchField>,
     library: Library,
     grouping: Entity<GroupingBar>,
     filters: Entity<FilterPane>,
@@ -39,6 +48,7 @@ impl MainWindow {
         let player = cx.new(PlayerBar::new);
         let filters = cx.new(FilterPane::new);
         let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
+        let search = cx.new(|cx| SearchField::new(filters.clone(), cx));
         let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), cx));
         let tracks = cx.new(|cx| TrackList::new(filters.clone(), player.clone(), cx));
         let queue = cx.new(|cx| QueuePane::new(player.clone(), cx));
@@ -48,6 +58,8 @@ impl MainWindow {
         })
         .detach();
         Self {
+            focus: cx.focus_handle(),
+            search,
             library,
             grouping,
             filters,
@@ -106,6 +118,12 @@ impl MainWindow {
     }
 }
 
+impl Focusable for MainWindow {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
@@ -117,7 +135,14 @@ impl Render for MainWindow {
             .flex_col()
             .border_r_1()
             .border_color(theme.border)
-            .child(div().flex_1().min_h_0().child(self.filters.clone()))
+            .child(self.search.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pt(px(6.))
+                    .child(self.filters.clone()),
+            )
             .child(self.cover.clone());
         let center = div()
             .flex_1()
@@ -131,6 +156,10 @@ impl Render for MainWindow {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search.focus_handle(cx).focus(window, cx);
+            }))
             .bg(theme.window)
             .text_color(theme.text)
             .text_size(px(TEXT_SIZE))

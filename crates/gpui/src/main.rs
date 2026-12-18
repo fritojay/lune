@@ -7,6 +7,7 @@ mod icons;
 mod now_playing_cover;
 mod player_bar;
 mod queue_pane;
+mod search_field;
 mod slider;
 mod theme;
 mod track_list;
@@ -17,7 +18,8 @@ use std::time::Instant;
 
 use anyhow::bail;
 use gpui::{
-    App, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+    App, Bounds, Focusable, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px,
+    size,
 };
 
 use lune_ui::services::session;
@@ -59,6 +61,16 @@ fn run(started: Instant) -> anyhow::Result<()> {
                 async {}
             })
             .detach();
+            cx.bind_keys(
+                gpui_elements::editable_text::actions::default_bindings().as_keybindings(Some(
+                    gpui_elements::editable_text::actions::DEFAULT_INPUT_CONTEXT,
+                )),
+            );
+            cx.bind_keys([gpui::KeyBinding::new(
+                "secondary-f",
+                window::FocusSearch,
+                None,
+            )]);
             // Not from this callback: gpui-ce 0.3.0 on macOS calls it while
             // holding its platform lock, which opening a window takes too, so
             // it would wait forever (gpui-ce/gpui-ce#432). This runs just
@@ -79,7 +91,11 @@ fn open_main_window(cx: &mut App) {
         app_id: Some("lune-gpui".into()),
         ..Default::default()
     };
-    if let Err(err) = cx.open_window(options, |_, cx| cx.new(MainWindow::new)) {
+    if let Err(err) = cx.open_window(options, |window, cx| {
+        let main = cx.new(MainWindow::new);
+        window.focus(&main.focus_handle(cx), cx);
+        main
+    }) {
         tracing::error!(%err, "couldn't open the window");
         cx.quit();
     }
