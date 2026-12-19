@@ -111,6 +111,13 @@ impl PopupMenu {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        let shortcuts: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item { shortcut, .. } => shortcut.clone(),
+                _ => None,
+            })
+            .collect();
         let mut panel = div()
             .min_w(px(180.))
             .py(px(4.))
@@ -145,6 +152,7 @@ impl PopupMenu {
                         name.clone(),
                         *checked,
                         shortcut.clone(),
+                        &shortcuts,
                         *disabled,
                         theme,
                     );
@@ -172,7 +180,7 @@ impl PopupMenu {
                     entries,
                 } => {
                     let open = top_level && !disabled && self.submenu == Some(i);
-                    let row = row(i, name.clone(), false, None, *disabled, theme)
+                    let row = row(i, name.clone(), false, None, &[], *disabled, theme)
                         .relative()
                         .when(open, |row| row.bg(theme.hover()))
                         .child(div().absolute().right(px(8.)).child("›"))
@@ -207,6 +215,7 @@ fn row(
     name: SharedString,
     checked: bool,
     shortcut: Option<String>,
+    shortcuts: &[String],
     disabled: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
@@ -227,7 +236,20 @@ fn row(
         })
         .child(div().w(px(18.)).child(if checked { "✓" } else { "" }))
         .child(div().flex_1().child(name))
-        .children(shortcut.map(|text| div().pl(px(24.)).opacity(0.7).child(text)))
+        .children(shortcut.map(|text| {
+            div()
+                .debug_selector(|| format!("shortcut {text}"))
+                .pl(px(24.))
+                .opacity(0.7)
+                .child(text)
+                // Takes the width of the menu's widest shortcut, so they all
+                // start at the same place.
+                .children(
+                    shortcuts
+                        .iter()
+                        .map(|text| div().h_0().invisible().child(text.clone())),
+                )
+        }))
 }
 
 impl Render for PopupMenu {
@@ -326,3 +348,7 @@ pub fn restore_focus(
         window.focus(previous, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/menu_test.rs"]
+mod tests;
