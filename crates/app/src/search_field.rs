@@ -19,7 +19,8 @@ pub struct SearchField {
 
 impl SearchField {
     pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| EditableTextState::new(StringStorage::default(), cx));
+        let saved = StringStorage::from(filters.read(cx).browser.search_text());
+        let text = cx.new(|cx| EditableTextState::new(saved, cx));
         let searched = filters.clone();
         cx.subscribe(&text, move |_, text, _: &TextChanged, cx| {
             let search = text.read(cx).as_str().to_owned();

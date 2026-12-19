@@ -33,6 +33,10 @@ pub struct WindowState {
     pub hidden_columns: BTreeSet<SortColumn>,
     /// The main pane shows albums as a grid of covers rather than a list.
     pub album_grid: bool,
+    /// The album whose tracks are open in the grid.
+    pub open_album: Option<i64>,
+    /// The search field's text.
+    pub search: String,
     pub browse: BrowseState,
     /// The output volume, up to [`MAX_VOLUME_PERCENT`].
     pub volume_percent: u32,
@@ -89,6 +93,8 @@ impl Default for WindowState {
             queue_shown: true,
             hidden_columns: BTreeSet::new(),
             album_grid: false,
+            open_album: None,
+            search: String::new(),
             browse: BrowseState::default(),
             volume_percent: MAX_VOLUME_PERCENT,
             muted: false,

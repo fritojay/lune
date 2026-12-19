@@ -14,6 +14,8 @@ fn custom() -> WindowState {
         queue_shown: false,
         hidden_columns: [SortColumn::FileType, SortColumn::BitRate].into(),
         album_grid: true,
+        open_album: Some(42),
+        search: "björk \"live\"".into(),
         browse: BrowseState {
             source: Source::Library(Grouping::Artist),
             selected: FilterValue::Text("radiohead".into()),
@@ -307,7 +309,7 @@ fn arb_window_state() -> impl Strategy<Value = WindowState> {
         (arb_size(), arb_size(), arb_size(), arb_size()),
         (any::<bool>(), any::<bool>(), any::<bool>()),
         prop::collection::btree_set(arb_sort_column(), 0..=SortColumn::ALL.len()),
-        browse,
+        (browse, proptest::option::of(any::<i64>()), any::<String>()),
         // Mostly in range, sometimes past it (a hand edit).
         (
             prop_oneof![3 => 0..=MAX_VOLUME_PERCENT, 1 => any::<u32>()],
@@ -319,7 +321,7 @@ fn arb_window_state() -> impl Strategy<Value = WindowState> {
                 (width, height, filter_pane_width, queue_pane_width),
                 (maximized, queue_shown, album_grid),
                 hidden_columns,
-                browse,
+                (browse, open_album, search),
                 (volume_percent, muted),
             )| {
                 WindowState {
@@ -331,6 +333,8 @@ fn arb_window_state() -> impl Strategy<Value = WindowState> {
                     queue_shown,
                     hidden_columns,
                     album_grid,
+                    open_album,
+                    search,
                     browse,
                     volume_percent,
                     muted,
@@ -384,6 +388,8 @@ proptest! {
         key in prop::sample::select(table(&WindowState::default()).keys().cloned().collect::<Vec<_>>()),
         unreadable in arb_unreadable(),
     ) {
+        // Any text is a search.
+        prop_assume!(key != "search" || !unreadable.is_str());
         let dir = TempDir::new();
         let load = |name: &str, table: &toml::Table| {
             let path = dir.write(name, toml::to_string(table).unwrap().as_bytes());

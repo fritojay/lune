@@ -176,6 +176,56 @@ fn an_album_opened_in_the_grid_scrolls_its_tracks_into_view() {
     );
 }
 
+#[test]
+fn the_album_the_last_run_left_open_opens_until_the_user_goes_elsewhere() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    let catalog = synthetic_catalog(2_000);
+    let album = catalog.track(1_000).unwrap().album_id;
+    list.update(cx, |list, cx| {
+        list.saved_album = Some(album);
+        list.set_album_grid(true, cx);
+    });
+    frame(cx);
+    let open = |cx: &mut VisualTestContext| {
+        list.read_with(cx, |list, _| {
+            (list.grid.open_album_id(), list.album_to_save())
+        })
+    };
+    assert_eq!(
+        open(cx),
+        (None, Some(album)),
+        "forgotten before the library loads"
+    );
+
+    rescan(&catalog, cx);
+    assert_eq!(open(cx), (Some(album), Some(album)));
+    let shown = list.read_with(cx, |list, _| {
+        let top = list.grid_rows.logical_scroll_top().item_ix;
+        let pane = list.grid_rows.viewport_bounds();
+        (top..list.grid.row_count())
+            .take_while(|&row| {
+                list.grid_rows
+                    .bounds_for_item(row)
+                    .is_some_and(|bounds| bounds.top() < pane.bottom())
+            })
+            .any(|row| list.grid.row(row).unwrap().open_tile.is_some())
+    });
+    assert!(shown, "the open album is out of view");
+
+    // As when the saved search's matches arrive after the library.
+    session::set_view((*session::view()).clone(), true);
+    cx.run_until_parked();
+    frame(cx);
+    assert_eq!(open(cx), (Some(album), Some(album)));
+
+    let filters = list.read_with(cx, |list, _| list.filters.clone());
+    filters.update(cx, |filters, _| filters.browser.select(1));
+    cx.run_until_parked();
+    frame(cx);
+    assert_eq!(open(cx), (None, None));
+}
+
 /// The middle of a cover, from the top of its grid row.
 const COVER_CENTER: Pixels = px(ALBUM_PADDING + COVER_SIZE / 2.);
 

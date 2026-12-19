@@ -36,3 +36,27 @@ fn panes_keep_their_minimums_in_a_window_too_narrow_for_them() {
         MIN_QUEUE_WIDTH
     );
 }
+
+struct Empty;
+
+impl Render for Empty {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[gpui::test]
+fn a_window_closed_before_the_app_quits_is_still_saved(cx: &mut gpui::TestAppContext) {
+    thread_local!(static SAVED: Cell<u32> = const { Cell::new(0) });
+    let window = cx.add_window(|_, _| Empty);
+    window
+        .update(cx, |_, window, cx| {
+            at_quit(cx.entity(), cx, |_, _| SAVED.set(SAVED.get() + 1));
+            window.remove_window();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+    cx.quit();
+    assert_eq!(SAVED.get(), 1);
+}

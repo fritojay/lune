@@ -156,6 +156,7 @@ fn open_main_window(cx: &mut App) {
             main.update_menus(cx);
             main.follow_bounds(window, cx);
         });
+        window::at_quit(main.clone(), cx, MainWindow::save_layout);
         window.focus(&main.focus_handle(cx), cx);
         main
     }) {

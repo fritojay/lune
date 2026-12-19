@@ -69,6 +69,8 @@ pub struct TrackList {
     reveal: Rc<Cell<Option<usize>>>,
     /// The album open in the grid, for its panel.
     open_album: AlbumList,
+    /// The album the last run left open, to open while its view still shows.
+    saved_album: Option<i64>,
 }
 
 /// An album header's height, as drawn: its title and details lines.
@@ -104,10 +106,11 @@ impl TrackList {
         let rows = ListState::new(albums.len(), ListAlignment::Top, px(400.));
         // A finished cover only needs a redraw, which every call makes.
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
-        on_change(Change::View, cx, |list: &mut Self, _| {
+        on_change(Change::View, cx, |list: &mut Self, cx| {
             list.refresh(true);
             if list.grid_shown {
                 list.reload_grid(true);
+                list.restore_album(cx);
             }
         })
         .detach();
@@ -157,6 +160,7 @@ impl TrackList {
                 open.set_shown(true, None);
                 open
             },
+            saved_album: session::saved_window().open_album,
         }
     }
 
@@ -675,6 +679,7 @@ impl Render for TrackList {
         if grid_shown != self.grid_shown {
             self.grid_shown = grid_shown;
             self.reload_grid(true);
+            self.restore_album(cx);
         } else if grid_shown && self.grid.columns() != self.grid_columns() {
             self.reload_grid(false);
         }

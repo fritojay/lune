@@ -54,6 +54,31 @@ impl TrackList {
         );
     }
 
+    /// The album to open in the next run.
+    pub fn album_to_save(&self) -> Option<i64> {
+        self.grid.open_album_id().or(self.saved_album)
+    }
+
+    /// Opens the album the last run left open. The view can reset more than
+    /// once as the library and then the saved search's matches load, so it
+    /// opens again after each, until the user goes elsewhere.
+    pub(super) fn restore_album(&mut self, cx: &Context<Self>) {
+        self.saved_album = self
+            .saved_album
+            .filter(|_| self.filters.read(cx).browser.as_saved());
+        let Some(rows) = self.saved_album.and_then(|id| self.grid.toggle_album(id)) else {
+            return;
+        };
+        self.follow_open_album();
+        self.grid_rows_changed(&rows);
+        if let Some(&row) = rows.first() {
+            self.grid_rows.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
     /// Loads the open album's tracks for its panel.
     fn follow_open_album(&mut self) {
         self.open_album.set_shown(true, self.grid.open_album_id());
@@ -68,6 +93,7 @@ impl TrackList {
     }
 
     fn toggle_album(&mut self, album_id: i64, row: usize, cx: &mut Context<Self>) {
+        self.saved_album = None;
         self.track_rows
             .selection
             .edit(lune_ui::state::track_selection::Rows::clear);
@@ -97,6 +123,7 @@ impl TrackList {
     }
 
     fn close_album(&mut self, cx: &mut Context<Self>) {
+        self.saved_album = None;
         self.track_rows
             .selection
             .edit(lune_ui::state::track_selection::Rows::clear);

@@ -67,6 +67,10 @@ impl FilterPane {
             let first = pane.browser.loading();
             pane.rebuild(first);
             pane.browser.loaded();
+            if first && let Some(row) = pane.current_row() {
+                pane.scroll
+                    .scroll_to_item(row, gpui::ScrollStrategy::Center);
+            }
         })
         .detach();
         on_change(Change::Played, cx, |pane: &mut Self, _| {
@@ -130,6 +134,14 @@ impl FilterPane {
         }
     }
 
+    fn current_row(&self) -> Option<usize> {
+        if self.browser.shows_playlists() {
+            self.playlists.current_row()
+        } else {
+            Some(self.browser.current_row())
+        }
+    }
+
     fn open_menu(
         &mut self,
         row: usize,
@@ -190,11 +202,7 @@ impl FilterPane {
 
     /// Up or Down: the entry before or after the current one.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let current = if self.browser.shows_playlists() {
-            self.playlists.current_row()
-        } else {
-            Some(self.browser.current_row())
-        };
+        let current = self.current_row();
         let row = match (current, forward) {
             (None, _) => 0,
             (Some(row), true) => (row + 1).min(self.len().saturating_sub(1)),
@@ -225,11 +233,7 @@ impl FilterPane {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let playlists = self.browser.shows_playlists();
-        let current = if playlists {
-            self.playlists.current_row()
-        } else {
-            Some(self.browser.current_row())
-        };
+        let current = self.current_row();
         range
             .filter_map(|row| {
                 let (label, count, all) = if playlists {

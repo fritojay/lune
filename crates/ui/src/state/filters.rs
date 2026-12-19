@@ -45,6 +45,8 @@ pub struct Browser {
     state: BrowseState,
     rows: Vec<Filter>,
     last_playlist: Option<ListId>,
+    /// As typed. Until the first search, the last run's.
+    search_text: String,
     /// Tracks matching the search; `All` without a search.
     search: TrackFilter,
     search_generation: u64,
@@ -66,6 +68,7 @@ impl Default for Browser {
             state,
             rows: Vec::new(),
             last_playlist: None,
+            search_text: session::saved_window().search.clone(),
             search: TrackFilter::All,
             search_generation: 0,
             searches: None,
@@ -119,6 +122,17 @@ impl Browser {
         self.empty_pane
     }
 
+    pub fn search_text(&self) -> &str {
+        &self.search_text
+    }
+
+    /// Whether the last run's view still shows: the same source, selection,
+    /// sort and search.
+    pub fn as_saved(&self) -> bool {
+        let saved = session::saved_window();
+        self.state == saved.browse && self.search_text == saved.search
+    }
+
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -132,13 +146,14 @@ impl Browser {
     }
 
     /// Starts the search thread, which calls `matched` on `ui`'s object with
-    /// each search's generation and matches.
+    /// each search's generation and matches, and runs the last run's search.
     pub fn start_search<T: 'static>(
         &mut self,
         ui: impl UiThread<T>,
         matched: fn(&mut T, u64, HashSet<i64>),
     ) {
         self.searches = start_search(ui, matched);
+        self.set_search(self.search_text.clone());
     }
 
     /// The library loaded.
@@ -249,6 +264,7 @@ impl Browser {
         if text.trim().is_empty() {
             return self.drop_search();
         }
+        self.search_text.clone_from(&text);
         let generation = self.search_generation + 1;
         self.search_generation = generation;
         if let Some(searches) = &self.searches {
@@ -260,6 +276,7 @@ impl Browser {
     /// Forgets the search and any still running. Returns whether it had
     /// matches, so the view needs a rebuild.
     fn drop_search(&mut self) -> bool {
+        self.search_text.clear();
         self.search_generation += 1;
         !matches!(std::mem::take(&mut self.search), TrackFilter::All)
     }

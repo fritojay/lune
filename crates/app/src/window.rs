@@ -80,6 +80,17 @@ fn pane_width(
     }
 }
 
+/// Calls `quit` on `entity` as the app quits, and keeps it until then:
+/// closing the last window quits the app only after dropping the window,
+/// which would take its view along (as `Context::on_app_quit` allows).
+pub fn at_quit<T: 'static>(entity: Entity<T>, cx: &App, quit: fn(&T, &App)) {
+    cx.on_app_quit(move |cx| {
+        quit(entity.read(cx), cx);
+        async {}
+    })
+    .detach();
+}
+
 pub struct MainWindow {
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
@@ -137,11 +148,6 @@ impl MainWindow {
         }
         cx.subscribe(&player, |_, _, _: &QueueToggled, cx| cx.notify())
             .detach();
-        cx.on_app_quit(|window, cx| {
-            window.save_layout(cx);
-            async {}
-        })
-        .detach();
         Self {
             focus: cx.focus_handle(),
             search,
@@ -174,7 +180,7 @@ impl MainWindow {
     }
 
     /// Saves the layout for the next launch, as the app quits.
-    fn save_layout(&self, cx: &App) {
+    pub fn save_layout(&self, cx: &App) {
         let (bounds, maximized) = match self.window_bounds {
             Some(WindowBounds::Maximized(bounds)) => (bounds, true),
             Some(WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds)) => {
@@ -189,8 +195,11 @@ impl MainWindow {
             filter_pane_width: f64::from(self.filter_width),
             queue_pane_width: f64::from(self.queue_width),
             queue_shown: self.queue_shown(cx),
+            album_grid: self.tracks.read(cx).album_grid,
+            open_album: self.tracks.read(cx).album_to_save(),
+            search: self.filters.read(cx).browser.search_text().to_owned(),
         };
-        window_layout::save(&layout, self.tracks.read(cx).album_grid);
+        window_layout::save(layout);
     }
 
     fn queue_shown(&self, cx: &App) -> bool {

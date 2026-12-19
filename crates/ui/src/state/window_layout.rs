@@ -17,6 +17,9 @@ pub struct Window {
     pub filter_pane_width: f64,
     pub queue_pane_width: f64,
     pub queue_shown: bool,
+    pub album_grid: bool,
+    pub open_album: Option<i64>,
+    pub search: String,
 }
 
 /// The saved layout fitted to the screen (`WindowState::fitted`).
@@ -29,7 +32,7 @@ pub fn fitted(available_width: u32, available_height: u32, main_pane_width: f64)
 }
 
 /// Saves the layout for the next run.
-pub fn save(window: &Window, album_grid: bool) {
+pub fn save(window: Window) {
     let (volume, muted) = session::volume();
     let state = WindowState {
         width: pixels(window.width),
@@ -39,7 +42,9 @@ pub fn save(window: &Window, album_grid: bool) {
         queue_pane_width: pixels(window.queue_pane_width),
         queue_shown: window.queue_shown,
         hidden_columns: session::hidden_columns(),
-        album_grid,
+        album_grid: window.album_grid,
+        open_album: window.open_album,
+        search: window.search,
         browse: session::browse(),
         volume_percent: percent(volume),
         muted,
