@@ -11,6 +11,7 @@ use lune_ui::state::albums::Album;
 
 use super::TrackList;
 use crate::icons::icon;
+use crate::layout::on_layout;
 use crate::theme::{ALBUM_PADDING, COVER_SIZE, ROW_HEIGHT, Theme};
 use crate::tooltip;
 use crate::track_rows::RowList;
@@ -74,10 +75,25 @@ impl TrackList {
             self.follow_open_album();
             self.grid_rows_changed(&rows);
             if self.grid.open_album_id().is_some() {
-                self.grid_rows.scroll_to_reveal_item(row);
+                self.reveal.set(Some(row));
             }
         }
         cx.notify();
+    }
+
+    /// Scrolls a just opened album's row into view, from its top if it is
+    /// taller than the pane.
+    pub(super) fn reveal_opened(&self) -> impl IntoElement + use<> {
+        let (rows, reveal) = (self.grid_rows.clone(), self.reveal.clone());
+        on_layout(move |_, window| {
+            let Some(row) = reveal.take().and_then(|row| rows.bounds_for_item(row)) else {
+                return;
+            };
+            let pane = rows.viewport_bounds();
+            let below = (row.bottom() - pane.bottom()).max(px(0.));
+            rows.scroll_by(below.min(row.top() - pane.top()));
+            window.on_next_frame(|window, _| window.refresh());
+        })
     }
 
     fn close_album(&mut self, cx: &mut Context<Self>) {

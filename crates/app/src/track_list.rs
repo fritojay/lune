@@ -65,6 +65,8 @@ pub struct TrackList {
     grid_rows: ListState,
     /// The grid's width at the last frame, which decides its columns.
     grid_width: Rc<Cell<Pixels>>,
+    /// The grid row to scroll into view once it is measured.
+    reveal: Rc<Cell<Option<usize>>>,
     /// The album open in the grid, for its panel.
     open_album: AlbumList,
 }
@@ -149,6 +151,7 @@ impl TrackList {
             grid: AlbumGrid::default(),
             grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_width: Rc::default(),
+            reveal: Rc::default(),
             open_album: {
                 let mut open = AlbumList::default();
                 open.set_shown(true, None);
@@ -689,6 +692,8 @@ impl Render for TrackList {
                     )
                     .size_full(),
                 )
+                // After the list, so the rows are measured by then.
+                .child(self.reveal_opened())
                 .child(record_width(self.grid_width.clone()))
                 .child(scroll_bar("grid-bar", &self.grid_rows, &theme, window, cx))
         } else {

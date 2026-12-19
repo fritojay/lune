@@ -111,6 +111,87 @@ fn a_resized_grid_keeps_its_first_album_in_view() {
 }
 
 #[test]
+fn an_album_opened_in_the_grid_scrolls_its_tracks_into_view() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    rescan(&synthetic_catalog(2_000), cx);
+    list.update(cx, |list, cx| list.set_album_grid(true, cx));
+    frame(cx);
+    frame(cx);
+
+    click_cover(&list, 0, cx);
+    let top = list.read_with(cx, |list, _| list.grid_rows.logical_scroll_top());
+    assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
+
+    let (mut fitted, mut too_tall) = (0, 0);
+    // No row twice: a click on the open album closes it.
+    for (height, starts) in [(900., [5, 11, 2]), (400., [20, 24, 17])] {
+        cx.simulate_resize(size(px(1280.), px(height)));
+        for start in starts {
+            list.read_with(cx, |list, _| {
+                list.grid_rows.scroll_to(ListOffset {
+                    item_ix: start,
+                    offset_in_item: px(0.),
+                });
+            });
+            frame(cx);
+            let row = list.read_with(cx, |list, _| {
+                let bottom = list.grid_rows.viewport_bounds().bottom();
+                (start..list.grid.row_count())
+                    .take_while(|&row| {
+                        list.grid_rows
+                            .bounds_for_item(row)
+                            .is_some_and(|bounds| bounds.top() + COVER_CENTER < bottom)
+                    })
+                    .last()
+                    .unwrap()
+            });
+            click_cover(&list, row, cx);
+            let (opened, pane) = list.read_with(cx, |list, _| {
+                assert!(list.grid.open_album_id().is_some());
+                (
+                    list.grid_rows.bounds_for_item(row).unwrap(),
+                    list.grid_rows.viewport_bounds(),
+                )
+            });
+            let slack = px(0.5);
+            if opened.size.height <= pane.size.height {
+                fitted += 1;
+                assert!(
+                    opened.top() >= pane.top() - slack && opened.bottom() <= pane.bottom() + slack,
+                    "row {row} at {opened:?} is cut off by {pane:?}"
+                );
+            } else {
+                too_tall += 1;
+                assert!(
+                    (opened.top() - pane.top()).abs() <= slack,
+                    "row {row} at {opened:?} doesn't start {pane:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        fitted > 0 && too_tall > 0,
+        "{fitted} fit, {too_tall} didn't"
+    );
+}
+
+/// The middle of a cover, from the top of its grid row.
+const COVER_CENTER: Pixels = px(ALBUM_PADDING + COVER_SIZE / 2.);
+
+/// Clicks the first cover of grid row `row`, and draws until it settles.
+fn click_cover(list: &Entity<TrackList>, row: usize, cx: &mut VisualTestContext) {
+    let at = list.read_with(cx, |list, _| {
+        let bounds = list.grid_rows.bounds_for_item(row).unwrap();
+        let tile = bounds.size.width / list.grid.columns() as f32;
+        point(bounds.left() + tile / 2., bounds.top() + COVER_CENTER)
+    });
+    cx.simulate_click(at, Modifiers::none());
+    frame(cx);
+    frame(cx);
+}
+
+#[test]
 fn the_scroll_bar_over_the_rows_takes_the_pointer() {
     let mut app = app();
     let (list, cx) = pane(&mut app);
