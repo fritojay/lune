@@ -100,6 +100,36 @@ fn an_empty_folder_list_is_listed_and_saved() {
 }
 
 #[test]
+fn restoring_the_defaults_keeps_only_the_folders_and_unknown_keys() {
+    let dir = TempDir::new();
+    for folders in ["", "library_folders = [\"/a\"]\n"] {
+        let load = |rest: &str| {
+            let path = dir.write("config.toml", format!("{folders}{rest}").as_bytes());
+            Settings::load(&path).unwrap().unwrap()
+        };
+        let defaults = load("future = 1\n");
+        let mut settings = load(
+            r#"
+            scroll_speed = 7
+            output_device = "alsa:usb"
+            gapless = false
+            replaygain = "album"
+            replaygain_preamp_db = -3.5
+            replaygain_untagged_db = -2.0
+            startup_scan = "thorough"
+            daily_thorough_scan = false
+            color_scheme = "dark"
+            sort_order = "natural"
+            future = 1
+            "#,
+        );
+        assert!(settings.restore_defaults());
+        assert_eq!(settings, defaults, "{folders:?}");
+        assert!(!settings.restore_defaults(), "nothing left to change");
+    }
+}
+
+#[test]
 fn setting_the_folders_reports_whether_they_changed() {
     let mut settings = Settings {
         library_folders: vec![PathBuf::from("/a")],

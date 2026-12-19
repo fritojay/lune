@@ -180,6 +180,20 @@ impl Settings {
         crate::paths::write_own_file(path, text.as_bytes())
     }
 
+    /// Sets every setting but the library folders to its default, and keeps
+    /// the keys this version doesn't know. Returns whether any changed.
+    pub fn restore_defaults(&mut self) -> bool {
+        let defaults = Self {
+            library_folders: self.library_folders.clone(),
+            folders_listed: self.folders_listed,
+            extra: self.extra.clone(),
+            ..Self::default()
+        };
+        let changed = *self != defaults;
+        *self = defaults;
+        changed
+    }
+
     /// Returns whether they changed.
     pub fn set_library_folders(&mut self, folders: &[PathBuf]) -> bool {
         if self.library_folders == folders {

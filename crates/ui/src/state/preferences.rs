@@ -2,7 +2,7 @@
 //! audio outputs to choose from.
 
 use lune_core::{ColorScheme, ReplayGainMode, ScanMode, SortOrder, clamp_db, clamp_scroll_speed};
-use lune_core::{PREAMP_DB, UNTAGGED_DB};
+use lune_core::{PREAMP_DB, Settings, UNTAGGED_DB};
 use lune_engine::OutputDevice;
 
 use crate::services::session;
@@ -161,6 +161,35 @@ impl Preferences {
 
     pub fn set_sort_order(&mut self, sort_order: SortOrder) {
         let saved = save_setting(sort_order, |s| &mut s.sort_order);
+        self.show_save_error(saved);
+    }
+
+    /// Every setting but the library folders. The UI must apply the color
+    /// scheme and the sort order.
+    pub fn restore_defaults(&mut self) {
+        let (before, after, saved) = with_store(|store| {
+            let before = store.settings().clone();
+            let saved = store.update(Settings::restore_defaults);
+            (before, store.settings().clone(), saved)
+        });
+        // The system default is always listed first.
+        self.output_device = 0;
+        if before.output_device != after.output_device {
+            session::output_device_changed();
+        }
+        if before.gapless != after.gapless {
+            session::gapless_changed();
+        }
+        let gain = |s: &Settings| {
+            (
+                s.replaygain,
+                s.replaygain_preamp_db,
+                s.replaygain_untagged_db,
+            )
+        };
+        if gain(&before) != gain(&after) {
+            session::replaygain_changed();
+        }
         self.show_save_error(saved);
     }
 

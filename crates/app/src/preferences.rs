@@ -587,6 +587,35 @@ fn confirm_remove(
     );
 }
 
+fn confirm_restore_defaults(
+    state: &Entity<PreferencesState>,
+    library: &Entity<LibraryState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (state, library) = (state.clone(), library.clone());
+    Dialog::confirm(
+        "Restore Defaults",
+        "Set all preferences back to their defaults? Your library folders are kept.",
+        "Restore",
+        move |window, cx| {
+            let sort = state.read(cx).preferences.sort_order();
+            state.update(cx, |state, cx| {
+                state.preferences.restore_defaults();
+                cx.notify();
+            });
+            let preferences = &state.read(cx).preferences;
+            theme::set_scheme(preferences.color_scheme());
+            if preferences.sort_order() != sort {
+                library.read(cx).library.resort();
+            }
+            window.refresh();
+        },
+        window,
+        cx,
+    );
+}
+
 impl Render for PreferencesDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
@@ -625,6 +654,11 @@ impl Render for PreferencesDialog {
             .min_h_0()
             .flex()
             .flex_col();
+        let defaults = button("restore-defaults", "Restore Defaults…", false, true, &theme)
+            .on_click(cx.listener(|dialog, _, window, cx| {
+                confirm_restore_defaults(&dialog.state, &dialog.library, window, cx);
+            }))
+            .into_any_element();
         let close = button("close-preferences", "Close", true, true, &theme)
             .on_click(|_, window, cx| dialog::close(window, cx))
             .into_any_element();
@@ -634,7 +668,7 @@ impl Render for PreferencesDialog {
                 560.,
                 &theme,
                 body,
-                vec![close],
+                vec![defaults, close],
             ))
             .children(self.menu.render())
     }
