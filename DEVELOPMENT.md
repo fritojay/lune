@@ -127,7 +127,7 @@ The database lives in the platform data directory (`~/.local/share/lune/` on Lin
 
 ## Package the app
 
-Packaging files live in `packaging/`. CI builds all three packages on a `v*` tag (and on a manual run of the Release workflow) and attaches them to a draft GitHub release.
+Packaging files live in `packaging/`. CI builds all four packages on a `v*` tag (and on a manual run of the Release workflow) and attaches them to a draft GitHub release.
 
 ### macOS `.app` and `.dmg`
 
@@ -168,9 +168,17 @@ flatpak override --user --filesystem=/data/music:ro io.github.fritojay.Lune
 
 A symlink in `~/Music` doesn't help: its target is still outside the sandbox.
 
+### Linux AppImage
+
+Only CI builds this one: the Release workflow makes `Lune-<version>-x86_64.AppImage`, a single file that runs without installing. To try one without tagging, run the workflow by hand and download its `appimage` artifact. Make the file executable (`chmod +x`), then run it. It needs a desktop with a Vulkan driver and glibc 2.39 or newer, that of the Ubuntu 24.04 it is built on (Debian 13 is new enough; Debian 12 isn't, and can use the Flatpak). If FUSE isn't available, run it with `--appimage-extract-and-run`.
+
+It isn't sandboxed: it reads any folder you can, and its library and settings are in the usual folders (see [The library](#the-library)), shared with a release build from source but not with the Flatpak. It doesn't add itself to the app launcher; a tool such as Gear Lever does that. There is no automatic update: download the new file and delete the old one.
+
+`packaging/linux/build-appimage.sh` puts the binary, the few libraries a desktop may not have (`BUNDLED_LIBS`), and their licenses in a squashfs image behind the [AppImage runtime](https://github.com/AppImage/type2-runtime), which it downloads at a pinned version and checksum.
+
 ### Third-party notices
 
-Every package ships `packaging/THIRD-PARTY-NOTICES.txt`: in `Lune.app/Contents/Resources/`, beside `lune.exe`, and in the Flatpak's `/app/share/licenses/io.github.fritojay.Lune/`. It lists the crates compiled into the app with their licenses. After any change to `Cargo.lock`, regenerate it with `just notices` (`packaging/third-party/notices.sh`, which needs network access; CI checks the file). It runs `cargo-about` at the version the script pins: install it with `cargo install --locked --features cli cargo-about --version <that version>`. The text around the license list is `packaging/third-party/notices.hbs`.
+Every package ships `packaging/THIRD-PARTY-NOTICES.txt`: in `Lune.app/Contents/Resources/`, beside `lune.exe`, in the Flatpak's `/app/share/licenses/io.github.fritojay.Lune/`, and in the AppImage's `usr/share/licenses/io.github.fritojay.Lune/`. It lists the crates compiled into the app with their licenses. After any change to `Cargo.lock`, regenerate it with `just notices` (`packaging/third-party/notices.sh`, which needs network access; CI checks the file). It runs `cargo-about` at the version the script pins: install it with `cargo install --locked --features cli cargo-about --version <that version>`. The text around the license list is `packaging/third-party/notices.hbs`.
 
 ### Releasing
 

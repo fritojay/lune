@@ -5,7 +5,7 @@
 # Local scratch notes
 /tmp/
 
-# Packaging output (packaging/macos/build-app.sh, flatpak-builder)
+# Packaging output (the packaging scripts, flatpak-builder)
 /dist/
 /.flatpak-builder/
 /build-dir/

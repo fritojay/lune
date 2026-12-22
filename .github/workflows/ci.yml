@@ -102,7 +102,7 @@ jobs:
           desktop-file-validate packaging/linux/io.github.fritojay.Lune.desktop
           appstreamcli validate --no-net packaging/linux/io.github.fritojay.Lune.metainfo.xml
       - name: Shell scripts
-        run: shellcheck packaging/macos/build-app.sh packaging/linux/build-flatpak.sh packaging/linux/cargo-sources.sh packaging/third-party/notices.sh
+        run: shellcheck packaging/macos/build-app.sh packaging/linux/build-flatpak.sh packaging/linux/build-appimage.sh packaging/linux/cargo-sources.sh packaging/third-party/notices.sh
 
   # The workspace's rust-version (Cargo.toml) must stay true.
   msrv:

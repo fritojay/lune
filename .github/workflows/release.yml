@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the macOS .dmg, the Fedora Flatpak, and the Windows .zip. A `v*` tag
-# also gets a draft GitHub release with all three attached.
+# Builds the macOS .dmg, the Fedora Flatpak, the Linux AppImage, and the
+# Windows .zip. A `v*` tag also gets a draft GitHub release with all four attached.
 on:
   push:
     tags: ["v*"]
@@ -91,10 +91,35 @@ jobs:
           artifact-name: flatpak
           cache-key: flatpak-builder-${{ hashFiles('Cargo.lock', 'packaging/linux/*.yml') }}
 
+  appimage:
+    name: AppImage
+    needs: version
+    runs-on: ubuntu-latest
+    # ubuntu:24.04, pinned by digest. The AppImage needs this glibc (2.39) or
+    # newer, so a newer image drops support for older distributions.
+    container: ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+    steps:
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git pkg-config squashfs-tools \
+            libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - name: Build the AppImage
+        run: packaging/linux/build-appimage.sh ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, flatpak, windows]
+    needs: [macos, flatpak, appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
