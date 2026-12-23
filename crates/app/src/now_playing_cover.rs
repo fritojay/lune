@@ -46,7 +46,7 @@ fn shown(player: &Entity<PlayerBar>, cx: &gpui::App) -> (Option<PathBuf>, String
 
 impl Render for NowPlayingCover {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (cover, album) = self.shown.clone();
+        let cover = self.shown.0.clone();
         // Square and as wide as the pane: an automatic height would be the
         // file's own, not the shown width's.
         div().px(px(6.)).pb(px(6.)).children(cover.map(|path| {
@@ -56,7 +56,9 @@ impl Render for NowPlayingCover {
                 .w_full()
                 .aspect_square()
                 .cursor_pointer()
-                .tooltip(tooltip::text(format!("Go to the album “{album}”")))
+                .tooltip(tooltip::live(cx, |this: &Self| {
+                    format!("Go to the album “{}”", this.shown.1).into()
+                }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let track = this.player.read(cx).player.current_track_id();
                     if let Some(track) = track {

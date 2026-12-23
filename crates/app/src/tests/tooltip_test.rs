@@ -43,3 +43,44 @@ fn a_tip_never_covers_the_pointer_and_stays_in_the_window(cx: &mut TestAppContex
         }
     }
 }
+
+struct Toggle(bool);
+
+impl Toggle {
+    fn tip(&self) -> SharedString {
+        if self.0 { "Shuffle is on" } else { "Off" }.into()
+    }
+}
+
+impl Render for Toggle {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().id("toggle").size_full().tooltip(live(cx, Self::tip))
+    }
+}
+
+#[gpui::test]
+fn a_live_tip_shows_a_change_made_before_or_after_it_opens(cx: &mut TestAppContext) {
+    let pointer = point(px(400.), px(300.));
+    let off = shown_at("Off", pointer, cx);
+    let on = shown_at("Shuffle is on", pointer, cx);
+    assert_ne!(on, off);
+
+    let (toggle, cx) = cx.add_window_view(|_, _| Toggle(false));
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.simulate_mouse_move(pointer, None, Modifiers::default());
+    let set = |on, cx: &mut gpui::VisualTestContext| {
+        toggle.update(cx, |toggle, cx| {
+            toggle.0 = on;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    set(true, cx);
+    assert_eq!(cx.debug_bounds("tooltip"), None, "not open yet");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("tooltip"), Some(on));
+    set(false, cx);
+    assert_eq!(cx.debug_bounds("tooltip"), Some(off));
+}

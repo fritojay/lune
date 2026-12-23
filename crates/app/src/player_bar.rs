@@ -103,10 +103,13 @@ impl PlayerBar {
                 px(20.),
                 theme.highlighted_text,
             ));
-        let play = play.tooltip(tooltip::text(if player.playing() {
-            "Pause"
-        } else {
-            "Play"
+        let play = play.tooltip(tooltip::live(cx, |bar: &Self| {
+            if bar.player.playing() {
+                "Pause"
+            } else {
+                "Play"
+            }
+            .into()
         }));
         let play = if play_enabled {
             play.bg(theme.highlight)
@@ -130,10 +133,13 @@ impl PlayerBar {
                     toggled(player.shuffle(), theme),
                     theme,
                 )
-                .tooltip(tooltip::text(if player.shuffle() {
-                    "Shuffle is on"
-                } else {
-                    "Shuffle is off"
+                .tooltip(tooltip::live(cx, |bar: &Self| {
+                    if bar.player.shuffle() {
+                        "Shuffle is on"
+                    } else {
+                        "Shuffle is off"
+                    }
+                    .into()
                 }))
                 .on_click(cx.listener(|bar, _, _, cx| {
                     let on = !bar.player.shuffle();
@@ -169,10 +175,13 @@ impl PlayerBar {
                     toggled(repeat != Repeat::Off, theme),
                     theme,
                 )
-                .tooltip(tooltip::text(match repeat {
-                    Repeat::Off => "Repeat is off",
-                    Repeat::All => "Repeating the queue",
-                    Repeat::One => "Repeating this track",
+                .tooltip(tooltip::live(cx, |bar: &Self| {
+                    match bar.player.repeat() {
+                        Repeat::Off => "Repeat is off",
+                        Repeat::All => "Repeating the queue",
+                        Repeat::One => "Repeating this track",
+                    }
+                    .into()
                 }))
                 .on_click(cx.listener(|bar, _, _, cx| {
                     bar.player.cycle_repeat();
@@ -381,10 +390,13 @@ impl Render for PlayerBar {
         let queue_shown = self.queue_shown;
         let queue = tool_button("queue", "queue", theme.text, &theme)
             .when(queue_shown, |b| b.bg(theme.hover()))
-            .tooltip(tooltip::text(if queue_shown {
-                "Hide Queue"
-            } else {
-                "Show Queue"
+            .tooltip(tooltip::live(cx, |bar: &Self| {
+                if bar.queue_shown {
+                    "Hide Queue"
+                } else {
+                    "Show Queue"
+                }
+                .into()
             }))
             .on_click(cx.listener(|bar, _, _, cx| {
                 bar.queue_shown = !bar.queue_shown;
