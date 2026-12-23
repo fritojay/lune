@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use lune_core::{Catalog, View};
 
-use crate::services::covers::{self, CoverRows};
 use crate::services::session;
 use crate::state::albums::{self, Album, album_at};
 
@@ -27,7 +26,6 @@ pub struct AlbumGrid {
     active: bool,
     catalog: Option<Rc<Catalog>>,
     view: Rc<View>,
-    cover_rows: CoverRows,
     /// The open album, of the view's albums.
     open: Option<usize>,
     open_album_id: Option<i64>,
@@ -44,7 +42,6 @@ impl Default for AlbumGrid {
             playing: session::now_playing(),
             catalog: None,
             view: Rc::default(),
-            cover_rows: CoverRows::new(),
         }
     }
 }
@@ -73,10 +70,6 @@ impl AlbumGrid {
         } else {
             (Rc::default(), None)
         };
-        let cover_rows = catalog
-            .as_deref()
-            .map(|catalog| grid_cover_rows(catalog, &view, columns))
-            .unwrap_or_default();
         let open = still_open(catalog.as_deref(), &view, self.open_album_id, reset);
         let open_album_id = open.and_then(|album| album_id(catalog.as_deref()?, &view, album));
         Self {
@@ -84,7 +77,6 @@ impl AlbumGrid {
             active,
             catalog,
             view,
-            cover_rows,
             open,
             open_album_id,
             playing: self.playing,
@@ -105,10 +97,6 @@ impl AlbumGrid {
                 })
                 .collect(),
         })
-    }
-
-    pub fn cover_rows(&self) -> &CoverRows {
-        &self.cover_rows
     }
 
     /// Follows the track playing. Returns the rows that hold the new one's
@@ -206,19 +194,6 @@ fn row_holding(row: usize, old_columns: usize, new_columns: usize) -> usize {
 fn grid_row(albums: usize, columns: usize, row: usize) -> Option<GridRow> {
     let start = row.checked_mul(columns)?;
     (start < albums).then(|| start..albums.min(start + columns))
-}
-
-fn grid_cover_rows(catalog: &Catalog, view: &View, columns: usize) -> CoverRows {
-    let mut rows = covers::rows_by_cover(
-        (0..view.albums.len()).map(|album| albums::album_cover(catalog, view, album)),
-    );
-    for grid_rows in rows.values_mut() {
-        for row in grid_rows.iter_mut() {
-            *row /= columns;
-        }
-        grid_rows.dedup();
-    }
-    rows
 }
 
 #[cfg(test)]

@@ -53,8 +53,7 @@ pub struct TrackList {
     /// By the view's track index.
     pub track_rows: TrackRows,
     menu: ContextMenu,
-    /// The track a dragged track would land before, in a playlist.
-    /// Albums as a grid rather than a list, as `WindowLayout.albumGrid`.
+    /// Albums as a grid rather than a list.
     pub album_grid: bool,
     /// Whether the grid shows: it does for albums, not a flat list.
     grid_shown: bool,
@@ -77,8 +76,8 @@ pub struct TrackList {
 const HEADER_HEIGHT: f32 = 52.;
 
 impl TrackList {
-    /// Each shown column's width, as `WindowLayout.columnWidths`: hideable
-    /// columns shrink, then drop out (0 wide) when the pane is narrow.
+    /// Each shown column's width: hideable columns shrink, then drop out when
+    /// the pane is narrow.
     fn widths(&self) -> Vec<(SortColumn, f32)> {
         let available = if self.grid_shown {
             self.panel_cells_width()

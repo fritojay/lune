@@ -47,7 +47,7 @@ pub enum Change {
     /// [`left_out`] changed.
     LeftOut,
     Playlists,
-    /// Its contents, order, or shuffle. The current item is `Player.queueIndex`.
+    /// Its contents, order, or shuffle. Not the item playing.
     Queue,
     /// [`forget_tracks`] took tracks out of the queue: the player tells the
     /// engine and saves it, as after its own edits.

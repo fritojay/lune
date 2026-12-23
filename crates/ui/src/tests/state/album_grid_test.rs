@@ -11,21 +11,6 @@ fn relaying_a_huge_row_does_not_overflow() {
     assert_eq!(row_holding(usize::MAX, 2, 2), usize::MAX / 2);
 }
 
-#[test]
-fn a_cover_is_listed_once_per_grid_row_showing_it() {
-    // Albums 1, 2, and 4 share cover 7; album 3 has cover 8.
-    let catalog = Catalog::new(vec![
-        track(1, 1, Some(7)),
-        track(2, 2, Some(7)),
-        track(3, 3, Some(8)),
-        track(4, 4, Some(7)),
-    ]);
-    let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
-    let rows = grid_cover_rows(&catalog, &view, 2);
-    assert_eq!(rows[&7], [0, 1]);
-    assert_eq!(rows[&8], [1]);
-}
-
 proptest! {
     #[test]
     fn rows_of_full_width_hold_every_album_once_in_order(albums in 0..50usize, columns in 1..8usize) {

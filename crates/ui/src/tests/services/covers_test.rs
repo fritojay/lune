@@ -206,19 +206,6 @@ fn a_listener_can_ask_for_the_cover_it_heard_of() {
 }
 
 #[test]
-fn rows_by_cover_lists_the_rows_of_each_cover_and_skips_rows_without_one() {
-    let rows = rows_by_cover([Some(7), None, Some(7), Some(8)]);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[&7], [0, 2]);
-    assert_eq!(rows[&8], [3]);
-}
-
-#[test]
-fn rows_by_cover_of_no_rows_is_empty() {
-    assert!(rows_by_cover([]).is_empty());
-}
-
-#[test]
 fn a_dropped_subscription_hears_of_no_more_covers() {
     let covers = Covers::start(1, || |id| Some(PathBuf::from(format!("{id}.jpg"))));
     let (tx, rx) = mpsc::channel();

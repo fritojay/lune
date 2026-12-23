@@ -8,13 +8,11 @@ use std::rc::Rc;
 
 use lune_core::{Catalog, ListTrack, SortColumn, View, file_type};
 
-use crate::services::covers::{self, CoverRows};
 use crate::services::format;
 use crate::services::session;
 use crate::state::columns;
 
-/// Most tracks one row shows. An album is one delegate with a row per
-/// track, so a huge one (such as untagged files, which all share one album)
+/// Most tracks one row shows. A row draws all of its tracks at once, so a huge one (such as untagged files, which all share one album)
 /// would be built whole, and kept, as soon as any of it scrolls into view.
 /// Even, so stripes carry on across an album's rows.
 pub const MAX_ROW_TRACKS: usize = 64;
@@ -37,7 +35,7 @@ pub struct Album<'a> {
     first: &'a ListTrack,
     /// The track playing, wherever it is.
     playing: Option<i64>,
-    /// The columns `trackColumns` holds.
+    /// The columns [`Self::track_columns`] gives texts for.
     columns: &'a [SortColumn],
 }
 
@@ -154,8 +152,6 @@ pub struct AlbumList {
     catalog: Option<Rc<Catalog>>,
     view: Rc<View>,
     rows: Vec<Row>,
-    /// The rows showing each cover, so a finished cover doesn't scan every album.
-    cover_rows: CoverRows,
     playing: Option<i64>,
     shown_columns: Vec<SortColumn>,
 }
@@ -170,7 +166,6 @@ impl Default for AlbumList {
             catalog: None,
             view: Rc::default(),
             rows: Vec::new(),
-            cover_rows: CoverRows::new(),
         }
     }
 }
@@ -197,17 +192,12 @@ impl AlbumList {
         let view = session::view();
         let catalog = session::catalog();
         let rows = shown_rows(catalog.as_deref(), &view, one_album, album_id);
-        let cover_rows = catalog
-            .as_deref()
-            .map(|catalog| cover_rows(catalog, &view, &rows))
-            .unwrap_or_default();
         Self {
             one_album,
             album_id,
             catalog,
             view,
             rows,
-            cover_rows,
             playing: self.playing,
             shown_columns: self.shown_columns.clone(),
         }
@@ -243,18 +233,9 @@ impl AlbumList {
         )
     }
 
-    pub fn cover_rows(&self) -> &CoverRows {
-        &self.cover_rows
-    }
-
-    /// Follows the track playing. Returns the rows that show the new one or
-    /// the old.
-    pub fn now_playing(&mut self) -> Vec<usize> {
-        let playing = session::now_playing();
-        let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
-        let rows = rows_showing(self.catalog.as_deref(), &self.view, &self.rows, &ids);
-        self.playing = playing;
-        rows
+    /// Follows the track playing.
+    pub fn now_playing(&mut self) {
+        self.playing = session::now_playing();
     }
 
     /// Follows the columns shown; every row changes.
@@ -263,7 +244,7 @@ impl AlbumList {
     }
 }
 
-/// Album `album` of `view` whole, with no `trackColumns`.
+/// Album `album` of `view` whole, with no columns.
 pub fn album_at<'a>(
     catalog: Option<&'a Catalog>,
     view: &'a View,
@@ -300,17 +281,6 @@ pub fn row_at<'a>(
         playing,
         columns,
     })
-}
-
-pub fn rows_showing(
-    catalog: Option<&Catalog>,
-    view: &View,
-    rows: &[Row],
-    ids: &[i64],
-) -> Vec<usize> {
-    (0..rows.len())
-        .filter(|&row| shows(catalog, view, &rows[row].tracks, ids))
-        .collect()
 }
 
 pub fn albums_showing(catalog: Option<&Catalog>, view: &View, ids: &[i64]) -> Vec<usize> {
@@ -413,19 +383,6 @@ fn shown_rows(
             })
         })
         .collect()
-}
-
-pub fn album_cover(catalog: &Catalog, view: &View, album: usize) -> Option<i64> {
-    first_track(Some(catalog), view, album).and_then(|t| shown_cover(view, t))
-}
-
-/// For each cover, the `rows` that show it: the first of each album's.
-fn cover_rows(catalog: &Catalog, view: &View, rows: &[Row]) -> CoverRows {
-    covers::rows_by_cover(rows.iter().map(|row| {
-        is_header(view, row)
-            .then(|| album_cover(catalog, view, row.album))
-            .flatten()
-    }))
 }
 
 #[cfg(test)]

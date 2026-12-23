@@ -170,21 +170,6 @@ impl Covers {
     }
 }
 
-/// The rows of a model showing each cover, so a finished cover updates only
-/// those.
-pub type CoverRows = HashMap<i64, Vec<usize>>;
-
-/// For each cover in `covers` (one entry per model row), the rows showing it.
-pub fn rows_by_cover(covers: impl IntoIterator<Item = Option<i64>>) -> CoverRows {
-    let mut rows: CoverRows = HashMap::new();
-    for (row, art_id) in covers.into_iter().enumerate() {
-        if let Some(art_id) = art_id {
-            rows.entry(art_id).or_default().push(row);
-        }
-    }
-    rows
-}
-
 /// Calls `ready` with the object behind `ui` and each finished cover id.
 pub fn on_ready<T: 'static>(
     ui: impl UiThread<T>,

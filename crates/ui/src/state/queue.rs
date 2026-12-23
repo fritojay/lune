@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use lune_core::{Catalog, ListTrack, MissingTrack};
 
-use crate::services::covers::{self, CoverRows};
 use crate::services::format;
 use crate::services::session;
 
@@ -63,8 +62,6 @@ pub struct QueueList {
     catalog: Option<Rc<Catalog>>,
     /// The queued tracks whose files are missing (not in the catalog).
     missing: HashMap<i64, MissingTrack>,
-    /// The rows showing each cover, so a finished cover doesn't scan the queue.
-    cover_rows: CoverRows,
     total_duration: String,
 }
 
@@ -85,7 +82,6 @@ impl QueueList {
                 .sum()
         });
         Self {
-            cover_rows: cover_rows(catalog.as_deref(), &track_ids),
             missing: queued_missing(&session::missing(), &track_ids),
             total_duration: format::long_duration(total),
             track_ids,
@@ -114,18 +110,10 @@ impl QueueList {
         )
     }
 
-    pub fn cover_rows(&self) -> &CoverRows {
-        &self.cover_rows
-    }
-
     /// Of the tracks still in the library.
     pub fn total_duration(&self) -> &str {
         &self.total_duration
     }
-}
-
-fn cover_rows(catalog: Option<&Catalog>, track_ids: &[i64]) -> CoverRows {
-    covers::rows_by_cover(track_ids.iter().map(|&id| catalog?.by_id(id)?.art_id))
 }
 
 fn queued_missing(missing: &[MissingTrack], track_ids: &[i64]) -> HashMap<i64, MissingTrack> {

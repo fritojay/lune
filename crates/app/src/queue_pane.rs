@@ -36,7 +36,6 @@ pub struct QueuePane {
     filters: Entity<FilterPane>,
     track_rows: TrackRows,
     menu: ContextMenu,
-    /// The row a dragged row would land before.
     /// The row playing, as last drawn.
     playing: Option<usize>,
     scroll: UniformListScrollHandle,

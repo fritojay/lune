@@ -5,57 +5,6 @@ use super::*;
 
 use crate::test_util::{arb_hidden_columns, list_track as track};
 
-#[test]
-fn cover_rows_lists_every_album_showing_each_cover() {
-    // Albums 1 and 3 share cover 7; album 2 has none; album 4 has cover 8.
-    let catalog = Catalog::new(vec![
-        track(1, 1, Some(7)),
-        track(2, 1, Some(7)),
-        track(3, 2, None),
-        track(4, 3, Some(7)),
-        track(5, 4, Some(8)),
-    ]);
-    let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
-    let rows = cover_rows(
-        &catalog,
-        &view,
-        &shown_rows(Some(&catalog), &view, false, None),
-    );
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[&7], [0, 2]);
-    assert_eq!(rows[&8], [3]);
-}
-
-#[test]
-fn cover_rows_numbers_only_the_albums_shown() {
-    let catalog = Catalog::new(vec![
-        track(1, 1, Some(7)),
-        track(2, 2, Some(8)),
-        track(3, 3, Some(9)),
-    ]);
-    let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
-    let rows = cover_rows(
-        &catalog,
-        &view,
-        &shown_rows(Some(&catalog), &view, true, Some(3)),
-    );
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[&9], [0]);
-}
-
-#[test]
-fn cover_rows_of_an_empty_view_is_empty() {
-    let catalog = Catalog::new(Vec::new());
-    assert!(
-        cover_rows(
-            &catalog,
-            &View::default(),
-            &shown_rows(Some(&catalog), &View::default(), false, None)
-        )
-        .is_empty()
-    );
-}
-
 fn albums(rows: &[Row]) -> Vec<usize> {
     rows.iter().map(|row| row.album).collect()
 }
@@ -90,8 +39,11 @@ proptest! {
         let headers: Vec<usize> =
             rows.iter().filter(|row| is_header(&view, row)).map(|row| row.album).collect();
         prop_assert_eq!(headers, (0..view.albums.len()).collect::<Vec<_>>());
-        let covers = cover_rows(&catalog, &view, &rows);
-        prop_assert_eq!(covers.values().map(Vec::len).sum::<usize>(), view.albums.len());
+        for row in &rows {
+            let cover = row_at(Some(&catalog), &view, row, None, &[]).unwrap().cover();
+            let album = row.album as i64 + 1;
+            prop_assert_eq!(cover, is_header(&view, row).then_some(album));
+        }
         for album in 0..view.albums.len() {
             let album_id = catalog.track(view.tracks[view.albums[album].start]).unwrap().album_id;
             let whole = shown_rows(Some(&catalog), &view, true, Some(album_id));
@@ -153,7 +105,11 @@ fn a_sorted_view_shows_no_covers() {
     };
     let view = catalog.sorted(view, sort);
     let rows = shown_rows(Some(&catalog), &view, false, None);
-    assert!(cover_rows(&catalog, &view, &rows).is_empty());
+    assert!(!rows.is_empty());
+    for row in &rows {
+        let album = row_at(Some(&catalog), &view, row, None, &[]).unwrap();
+        assert_eq!(album.cover(), None);
+    }
 }
 
 #[test]
@@ -279,7 +235,7 @@ fn catalog_of(sizes: &[usize]) -> Catalog {
 
 proptest! {
     #[test]
-    fn only_the_row_holding_the_playing_track_marks_it_and_only_that_row_changes(
+    fn only_the_row_holding_the_playing_track_marks_it(
         sizes in prop::collection::vec(1..=2 * MAX_ROW_TRACKS, 0..5),
         playing in prop::option::of(0..400i64),
     ) {
@@ -300,7 +256,6 @@ proptest! {
         }
         let in_library = playing.is_some_and(|id| (1..=catalog.len() as i64).contains(&id));
         prop_assert_eq!(marked.len(), usize::from(in_library));
-        prop_assert_eq!(rows_showing(Some(&catalog), &view, &rows, &ids), marked.clone());
         let albums: Vec<usize> = marked.iter().map(|&row| rows[row].album).collect();
         prop_assert_eq!(albums_showing(Some(&catalog), &view, &ids), albums);
     }
@@ -397,12 +352,10 @@ fn catalog_tracks<'a>(catalog: &'a Catalog, view: &View, row: &Row) -> Vec<&'a L
 }
 
 #[test]
-fn nothing_is_marked_without_a_catalog_or_a_track() {
+fn no_album_shows_a_track_without_a_catalog_or_a_track() {
     let catalog = catalog_of(&[2, 3]);
     let view = catalog.view(Grouping::AlbumArtist, &TrackFilter::All);
-    let rows = shown_rows(Some(&catalog), &view, false, None);
-    assert!(rows_showing(None, &view, &rows, &[1]).is_empty());
-    assert!(rows_showing(Some(&catalog), &view, &rows, &[]).is_empty());
-    assert_eq!(rows_showing(Some(&catalog), &view, &rows, &[1, 5]), [0, 1]);
+    assert!(albums_showing(Some(&catalog), &view, &[]).is_empty());
+    assert_eq!(albums_showing(Some(&catalog), &view, &[1, 5]), [0, 1]);
     assert!(albums_showing(None, &view, &[1]).is_empty());
 }

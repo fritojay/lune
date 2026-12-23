@@ -157,8 +157,7 @@ impl FilterPane {
         }
     }
 
-    /// Shows the album of track `track_id`, clearing the search, as
-    /// `Filters.showAlbum`.
+    /// Shows the album of track `track_id`, clearing the search.
     pub fn show_album(&mut self, track_id: i64, cx: &mut Context<Self>) {
         if self.browser.show_album(track_id) {
             self.rebuild(true);
