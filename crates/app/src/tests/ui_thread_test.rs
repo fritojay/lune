@@ -51,7 +51,18 @@ fn a_call_that_changes_nothing_shown_redraws_nothing(cx: &mut TestAppContext) {
         cx.run_until_parked();
         redraws.push(notified.replace(0));
     }
-    assert_eq!(redraws, [1, 0, 0, 1, 0, 1], "the first always redraws");
+    assert_eq!(redraws, [0, 0, 0, 1, 0, 1]);
+
+    // A click changes and redraws the entity itself.
+    counter.update(cx, |counter, cx| {
+        counter.count = 8;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    notified.set(0);
+    ui.invoke(|counter| counter.count = 5);
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 1, "a call that undoes a click");
 }
 
 #[gpui::test]

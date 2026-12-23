@@ -23,34 +23,35 @@ impl<T> Clone for GpuiThread<T> {
 
 impl<T: 'static> GpuiThread<T> {
     pub fn new(cx: &mut Context<T>) -> Self {
-        Self::redrawing_if(cx, |_| true)
+        Self::running(cx, |object, call, cx| {
+            call(object);
+            cx.notify();
+        })
     }
 
-    /// One whose calls redraw the entity only when they leave `shown`
-    /// different from the last call, for calls that often change nothing.
+    /// One whose calls redraw the entity only when they change `shown`, for
+    /// calls that often change nothing.
     pub fn redrawing_changes<S: PartialEq + 'static>(
         cx: &mut Context<T>,
         shown: fn(&T) -> S,
     ) -> Self {
-        let mut last = None;
-        Self::redrawing_if(cx, move |object| {
-            let now = Some(shown(object));
-            let changed = now != last;
-            last = now;
-            changed
+        Self::running(cx, move |object, call, cx| {
+            let before = shown(object);
+            call(object);
+            if shown(object) != before {
+                cx.notify();
+            }
         })
     }
 
-    fn redrawing_if(cx: &mut Context<T>, mut changed: impl FnMut(&T) -> bool + 'static) -> Self {
+    fn running(
+        cx: &mut Context<T>,
+        run: impl Fn(&mut T, Call<T>, &mut Context<T>) + 'static,
+    ) -> Self {
         let (sender, mut calls) = unbounded::<Call<T>>();
         cx.spawn(async move |entity, cx| {
             while let Some(call) = calls.next().await {
-                let ran = entity.update(cx, |object, cx| {
-                    call(object);
-                    if changed(object) {
-                        cx.notify();
-                    }
-                });
+                let ran = entity.update(cx, |object, cx| run(object, call, cx));
                 if ran.is_err() {
                     break;
                 }
