@@ -107,7 +107,7 @@ impl Library {
     pub fn apply(&mut self, update: Update) {
         match update {
             Update::Loaded(catalog, queue, playlists) => {
-                *session::lock_queue() = queue;
+                session::queue().load(queue);
                 if let Some(saved) = playlists {
                     session::load_playlists(saved.playlists, saved.unused_id);
                 }

@@ -1,3 +1,8 @@
+#![expect(
+    unused_must_use,
+    reason = "each edit is checked against the model, not by what it says changed"
+)]
+
 use proptest::prelude::*;
 use proptest::sample::Index;
 
@@ -125,11 +130,12 @@ fn refreshed_gains_reach_every_queued_slot_of_a_track_the_library_still_lists() 
         2 => Some(Gains::default()),
         _ => None,
     };
-    assert!(queue.refresh_gains(lookup));
+    assert_eq!(queue.refresh_gains(lookup), QueueChange::Gains);
     let gains: Vec<Gains> = queue.items().iter().map(|item| item.replaygain).collect();
     assert_eq!(gains, [tagged, Gains::default(), tagged, Gains::default()]);
-    assert!(
-        !queue.refresh_gains(lookup),
+    assert_eq!(
+        queue.refresh_gains(lookup),
+        QueueChange::None,
         "nothing changed the second time"
     );
     assert_eq!(ids(&queue), [1, 2, 1, 3]);
@@ -244,9 +250,8 @@ impl Model {
         };
         match op {
             Op::Replace(ids, start) => {
-                let started = queue
-                    .replace(tracks(ids.clone()), *start)
-                    .map(|i| i.track_id);
+                queue.replace(tracks(ids.clone()), *start);
+                let started = queue.current().map(|i| i.track_id);
                 assert_eq!(started, ids.get(*start).copied());
                 let mut items = queue.items().to_vec();
                 // Shuffle may have reordered them; slots count up as items are added.
@@ -386,33 +391,18 @@ impl Model {
         };
         assert_eq!(queue.resume_position(), resume);
         let never_handed_out = SlotId(u64::MAX);
-        assert!(queue.next_after(never_handed_out).is_none());
-        assert!(queue.previous_before(never_handed_out).is_none());
-        assert!(queue.follow_after(never_handed_out).is_none());
-        assert!(queue.skip_after(never_handed_out).is_none());
-        assert!(queue.skip_before(never_handed_out).is_none());
+        assert!(queue.after(never_handed_out).next().is_none());
+        assert!(queue.before(never_handed_out).next().is_none());
+        assert!(!queue.repeats(never_handed_out));
         assert_eq!(queue.repeat(), self.repeat);
+        assert_eq!(queue.current_slot(), self.current);
         self.check_repeat(queue);
-        let Some(current) = self.current else { return };
-        let (next, previous) = match self.current_index() {
-            Some(i) => (i + 1, i.checked_sub(1)),
-            None => (self.place, self.place.checked_sub(1)),
-        };
-        let track = |i: Option<usize>| i.and_then(|i| self.items.get(i)).map(|&(_, t)| t);
-        assert_eq!(
-            queue.next_after(current).map(|i| i.track_id),
-            track(Some(next))
-        );
-        assert_eq!(
-            queue.previous_before(current).map(|i| i.track_id),
-            track(previous)
-        );
     }
 }
 
 impl Model {
-    /// What follows and what a skip reaches from each item, and from the
-    /// current one once removed, as the repeat mode has it.
+    /// What a skip either way reaches from each item, and from the current
+    /// one once removed, as the repeat mode has it, for longer than a lap.
     fn check_repeat(&self, queue: &Queue) {
         let removed_current = self
             .current
@@ -424,35 +414,87 @@ impl Model {
             .enumerate()
             .map(|(i, &(s, _))| (s, Some(i)));
         for (slot, index) in present.chain(removed_current) {
-            let at = |i: Option<usize>| i.and_then(|i| self.items.get(i)).map(|&(s, _)| s);
+            let slots = || self.items.iter().map(|&(s, _)| s);
             // A removed current item's neighbours are those around its place.
-            let (next, previous) = match index {
-                Some(i) => (at(Some(i + 1)), at(i.checked_sub(1))),
-                None => (at(Some(self.place)), at(self.place.checked_sub(1))),
+            let (next, place) = match index {
+                Some(i) => (i + 1, i),
+                None => (self.place, self.place),
             };
-            let first = self.items.first().map(|&(s, _)| s);
-            let last = self.items.last().map(|&(s, _)| s);
-            let (follow, skip_after, skip_before) = match self.repeat {
-                Repeat::Off => (next, next, previous),
-                Repeat::All => (next.or(first), next.or(first), previous.or(last)),
-                Repeat::One => (
-                    index.map_or(next.or(first), |_| Some(slot)),
-                    next.or(first),
-                    previous.or(last),
-                ),
+            let laps = if self.repeat == Repeat::Off { 0 } else { 3 };
+            let mut after: Vec<SlotId> = slots().skip(next).collect();
+            let mut before: Vec<SlotId> = slots().take(place).collect();
+            before.reverse();
+            for _ in 0..laps {
+                after.extend(slots());
+                before.extend(slots().rev());
+            }
+            // One more than a queue without repeat has.
+            let most = self.items.len() * 2 + 1;
+            after.truncate(most);
+            before.truncate(most);
+            let found = |items: &mut dyn Iterator<Item = &QueueItem>| -> Vec<SlotId> {
+                items.take(most).map(|item| item.slot).collect()
             };
-            let slot_of = |item: Option<&QueueItem>| item.map(|item| item.slot);
-            assert_eq!(slot_of(queue.follow_after(slot)), follow, "follow {slot:?}");
+            assert_eq!(found(&mut queue.after(slot)), after, "after {slot:?}");
+            assert_eq!(found(&mut queue.before(slot)), before, "before {slot:?}");
             assert_eq!(
-                slot_of(queue.skip_after(slot)),
-                skip_after,
-                "skip after {slot:?}"
+                queue.repeats(slot),
+                self.repeat == Repeat::One && index.is_some()
             );
-            assert_eq!(
-                slot_of(queue.skip_before(slot)),
-                skip_before,
-                "skip before {slot:?}"
-            );
+        }
+    }
+}
+
+/// What `op` says it changed covers what it did change.
+fn check_change(op: &Op, change: QueueChange, before: &Queue, after: &Queue) {
+    let order = |queue: &Queue| (queue.items().to_vec(), queue.unshuffled_track_ids());
+    let modes = |queue: &Queue| (queue.shuffle(), queue.repeat());
+    let current = |queue: &Queue| (queue.current_slot(), queue.resume_position());
+    if change == QueueChange::Items {
+        return;
+    }
+    assert_eq!(
+        before.unshuffled_track_ids(),
+        after.unshuffled_track_ids(),
+        "{op:?}"
+    );
+    if change == QueueChange::Modes {
+        return;
+    }
+    assert_eq!(order(before), order(after), "{op:?}");
+    assert_eq!(modes(before), modes(after), "{op:?}");
+    if change != QueueChange::Current {
+        assert_eq!(current(before), current(after), "{op:?}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn an_edit_says_what_it_changed(ops in prop::collection::vec(arb_op(), 0..30)) {
+        let mut queue = Queue::default();
+        for op in &ops {
+            let before = queue.clone();
+            let slots = |picks: &[Index]| -> Vec<SlotId> {
+                let items = before.items();
+                let pick = |p: &Index| items[p.index(items.len())].slot;
+                if items.is_empty() { Vec::new() } else { picks.iter().map(pick).collect() }
+            };
+            let change = match op {
+                Op::Replace(ids, start) => queue.replace(tracks(ids.clone()), *start),
+                Op::PlayNext(ids) => queue.play_next(tracks(ids.clone())),
+                Op::Add(ids) => queue.add(tracks(ids.clone())),
+                Op::Remove(picks) => queue.remove(&slots(picks)),
+                Op::MoveTo(picks, to) => queue.move_to(&slots(picks), *to),
+                Op::SetCurrent(pick) => match slots(&[*pick]).first() {
+                    Some(&slot) => queue.set_current(slot),
+                    None => continue,
+                },
+                Op::Clear => queue.clear(),
+                Op::Shuffle(on) => queue.set_shuffle(*on),
+                Op::SetRepeat(repeat) => queue.set_repeat(*repeat),
+                Op::SetResume(..) => continue,
+            };
+            check_change(op, change, &before, &queue);
         }
     }
 }

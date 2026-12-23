@@ -68,7 +68,8 @@ pub struct QueueList {
 impl QueueList {
     /// The session's queue as it is now.
     pub fn current() -> Self {
-        let track_ids: Vec<i64> = session::lock_queue()
+        let track_ids: Vec<i64> = session::queue()
+            .get()
             .items()
             .iter()
             .map(|item| item.track_id)

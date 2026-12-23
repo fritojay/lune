@@ -1,7 +1,6 @@
-//! The real queue lives in `core`/`app`; the engine only needs
-//! [`PlayQueue`]. Whenever the queue is edited, call
-//! [`Player::queue_changed`](crate::Player::queue_changed) so a pre-buffered
-//! next track that is no longer next gets dropped.
+//! What the engine is told to play, and what it tells back. The queue itself
+//! lives in the app: the engine is given the entry to play and an
+//! [`Upcoming`] list of what follows, so it can go on without asking.
 
 use std::path::PathBuf;
 
@@ -28,18 +27,40 @@ impl QueueEntry {
     }
 }
 
-pub trait PlayQueue: Send + Sync {
-    /// `id` as the queue makes it now, or `None` once it is no longer in it.
-    fn entry(&self, id: EntryId) -> Option<QueueEntry>;
+/// What plays after an entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Upcoming {
+    pub after: EntryId,
+    /// The gain `after` plays at, or `None` once it is no longer in the
+    /// queue and keeps the one it has.
+    pub gain: Option<f32>,
+    /// `after` plays again and again. The `entries` follow only if it can't.
+    pub repeat: bool,
+    /// In play order. The ones that can't be opened are skipped.
+    pub entries: Vec<QueueEntry>,
+    /// Playback ends after `entries`. If not, the engine asks for the rest
+    /// with [`Event::NeedsMore`] once it gets there.
+    pub complete: bool,
+}
 
-    /// The entry that plays when `id` ends (`id` itself to repeat it), or
-    /// `None` at the end of the queue (or if `id` is no longer in the queue).
-    fn next_after(&self, id: EntryId) -> Option<QueueEntry>;
-    fn previous_before(&self, id: EntryId) -> Option<QueueEntry>;
+/// Numbers what the engine was last told to play or stop, chosen by the
+/// caller, so it can drop an [`Event`] of something it has since replaced.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlayId(pub u64);
 
-    /// The entry skipping forward from `id` goes to, which is never `id`
-    /// repeated.
-    fn skip_after(&self, id: EntryId) -> Option<QueueEntry> {
-        self.next_after(id)
-    }
+/// Sent from the engine's own thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// `entry` is heard from now on. `playthrough` goes up each time an entry
+    /// starts over, but not when it seeks (see `Status::playthrough`).
+    Started {
+        play: PlayId,
+        entry: EntryId,
+        playthrough: u64,
+    },
+    /// Nothing is heard any longer: the last entry ended, playback was
+    /// stopped, or nothing could be played. Sent once for each [`PlayId`].
+    Ended { play: PlayId },
+    /// The [`Upcoming`] list ran out. Answer with the one after this entry.
+    NeedsMore { after: EntryId },
 }

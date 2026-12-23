@@ -36,7 +36,8 @@ impl Render for OverQueue {
 const STRIP: f32 = 30.;
 
 fn queue_ids() -> Vec<i64> {
-    session::lock_queue()
+    session::queue()
+        .get()
         .items()
         .iter()
         .map(|item| item.track_id)
@@ -45,14 +46,14 @@ fn queue_ids() -> Vec<i64> {
 
 /// The queue pane, holding tracks 1 to 6, under a strip of `source` rows.
 fn queue_window(source: TrackSource, cx: &mut TestAppContext) -> &mut VisualTestContext {
-    let mut queue = session::lock_queue();
-    queue.clear();
-    queue.add((1..=6).map(|id| TrackRef {
+    let track = |id| TrackRef {
         id,
         path: format!("/music/{id}.flac").into(),
         replaygain: Default::default(),
-    }));
-    drop(queue);
+    };
+    let queue = session::queue();
+    queue.clear();
+    queue.add((1..=6).map(track).collect());
     let (_, cx) = cx.add_window_view(|_, cx| {
         let player = cx.new(PlayerBar::unopened);
         let filters = cx.new(FilterPane::new);
@@ -107,7 +108,6 @@ fn cancel_then_drop_at_once(cx: &mut TestAppContext) {
     release(cx, over_row(160.));
 }
 
-// One test: the queue is the process's, which tests running at once share.
 #[gpui::test]
 fn only_queue_rows_dropped_on_the_queue_move(cx: &mut TestAppContext) {
     drop_on_queue(TrackSource::View, cx);

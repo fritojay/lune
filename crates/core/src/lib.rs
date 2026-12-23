@@ -40,7 +40,9 @@ pub use paths::{
     instance_name, lock_library, thumbnail_dir, window_state_path,
 };
 pub use query::{AlbumRow, LibraryStats, ListTrack, MissingTrack, TrackProperties};
-pub use queue::{Queue, QueueCursor, QueueItem, QueueSnapshot, Repeat, SlotId, TrackRef};
+pub use queue::{
+    Queue, QueueChange, QueueCursor, QueueItem, QueueSnapshot, Repeat, SlotId, TrackRef,
+};
 pub use replaygain::{
     GainSource, Gains, PREAMP_DB, PreferredGain, ReplayGain, ReplayGainMode, UNTAGGED_DB, Unity,
     clamp_db, gain_source,

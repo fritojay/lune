@@ -13,7 +13,7 @@ use rtrb::RingBuffer;
 
 use crate::decode::{AudioOutputBufferHandler, Command};
 use crate::output::{self, Output, OutputKind, OutputSpec, Renderer, Shared};
-use crate::queue::{EntryId, PlayQueue, QueueEntry};
+use crate::queue::{EntryId, Event, PlayId, QueueEntry, Upcoming};
 use crate::timeline::{Timeline, lock};
 use crate::units::frames_to_duration;
 use crate::{EngineError, Result};
@@ -79,7 +79,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(config: PlayerConfig, queue: Arc<dyn PlayQueue>) -> Result<Self> {
+    /// `events` is called on the output buffer handler's thread, which fills
+    /// the buffer, so it must not take long.
+    pub fn new(config: PlayerConfig, events: impl FnMut(Event) + Send + 'static) -> Result<Self> {
         let shared = Arc::new(Shared::new());
         let (rings_tx, rings_rx) = mpsc::channel();
         let buffer = config.buffer;
@@ -105,7 +107,6 @@ impl Player {
         let timeline = Arc::new(Mutex::new(Timeline::new()));
         let (commands, command_rx) = mpsc::channel();
         let handler = AudioOutputBufferHandler::new(
-            queue,
             Arc::clone(&shared),
             Arc::clone(&timeline),
             spec,
@@ -113,6 +114,7 @@ impl Player {
             discards,
             command_rx,
             output.waker(),
+            Box::new(events),
             config.gapless,
         );
         let handler = std::thread::Builder::new()
@@ -135,14 +137,35 @@ impl Player {
             .map_err(|_| EngineError::EngineStopped)
     }
 
-    pub fn play(&self, entry: QueueEntry) -> Result<()> {
-        self.play_from(entry, Duration::ZERO)
-    }
-
-    pub fn play_from(&self, entry: QueueEntry, position: Duration) -> Result<()> {
+    /// Plays `entry` from `position`, then what `upcoming` lists.
+    pub fn play(
+        &self,
+        play: PlayId,
+        entry: QueueEntry,
+        position: Duration,
+        upcoming: Upcoming,
+    ) -> Result<()> {
         self.shared.unpause_on_play();
         self.shared.starting.store(true, Ordering::Release);
-        self.send(Command::Play(entry, position))
+        self.send(Command::Play {
+            play,
+            entry,
+            position,
+            upcoming,
+            unpause: true,
+        })
+    }
+
+    /// Goes to `entry` in place of the playing one. Paused playback stays
+    /// paused, unlike with [`Self::play`].
+    pub fn skip_to(&self, play: PlayId, entry: QueueEntry, upcoming: Upcoming) -> Result<()> {
+        self.send(Command::Play {
+            play,
+            entry,
+            position: Duration::ZERO,
+            upcoming,
+            unpause: false,
+        })
     }
 
     pub fn pause(&self) {
@@ -172,36 +195,26 @@ impl Player {
         }
     }
 
-    pub fn stop(&self) -> Result<()> {
-        self.send(Command::Stop)
+    pub fn stop(&self, play: PlayId) -> Result<()> {
+        self.send(Command::Stop(play))
     }
 
     pub fn seek(&self, position: Duration) -> Result<()> {
         self.send(Command::Seek(position))
     }
 
-    pub fn next(&self) -> Result<()> {
-        self.send(Command::Next)
+    /// Plays the first of `entries`, the ones before the playing one from the
+    /// nearest on, that can be opened, or the playing one from its start if
+    /// none can. It plays on until then.
+    pub fn previous(&self, play: PlayId, entries: Vec<QueueEntry>) -> Result<()> {
+        self.send(Command::Previous { play, entries })
     }
 
-    /// Restarts the current track if more than a few seconds have played,
-    /// otherwise goes to the previous entry.
-    pub fn previous(&self) -> Result<()> {
-        self.send(Command::Previous)
-    }
-
-    /// Call after any queue edit. If the pre-buffered next track is no longer
-    /// next, it is dropped and the new next track is decoded instead.
-    pub fn queue_changed(&self) -> Result<()> {
-        self.send(Command::QueueChanged)
-    }
-
-    /// Call when the queue makes its entries with other gains. If the playing
-    /// entry's gain changed, it is decoded again from where it is heard, as a
-    /// seek does, with what follows it; otherwise only pre-buffered entries
-    /// whose gain changed are.
-    pub fn regain(&self) -> Result<()> {
-        self.send(Command::Regain)
+    /// Call when what plays after the playing entry changes, or its gain
+    /// does, and to answer [`Event::Started`] and [`Event::NeedsMore`]. Only
+    /// what is buffered and no longer right is decoded again.
+    pub fn set_upcoming(&self, upcoming: Upcoming) -> Result<()> {
+        self.send(Command::SetUpcoming(upcoming))
     }
 
     /// Changes [`PlayerConfig::gapless`]. Takes effect from the next track

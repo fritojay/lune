@@ -185,7 +185,7 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 fn save_on_quit() {
     // Before the library loads, the queue in memory is empty, not the saved one.
     if session::catalog().is_some() {
-        session::save(session::Save::Cursor);
+        session::queue().save_position();
     }
     session::finish_saving();
 }

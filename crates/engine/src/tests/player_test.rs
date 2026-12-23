@@ -1,9 +1,9 @@
 use std::time::Instant;
 
 use super::*;
-use crate::EntryId;
 use crate::test_util::{
-    TempDir, VecQueue, capture, play_to_end, play_to_end_with, wait_stopped, write_wav,
+    PlayQueue, TempDir, VecQueue, capture, play, play_to_end, play_to_end_with, upcoming_after,
+    wait_stopped, write_wav,
 };
 
 #[test]
@@ -13,9 +13,8 @@ fn a_decoder_panic_skips_to_the_next_track() {
     let good = dir.join("good.wav");
     write_wav(&bad, 48_000, 2, 0, 1000);
     write_wav(&good, 48_000, 2, 0, 12_345);
-    let queue = Arc::new(VecQueue::from_paths([bad, good]));
-    let first = queue.first().unwrap();
-    let frames = play_to_end(&dir, 48_000, queue, first);
+    let queue = VecQueue::from_paths([bad, good]);
+    let frames = play_to_end(&dir, 48_000, &queue);
     assert_eq!(frames, 12_345);
 }
 
@@ -26,9 +25,8 @@ fn a_track_with_an_absurd_sample_rate_is_skipped() {
     let good = dir.join("good.wav");
     write_wav(&bad, 4_294_967_291, 2, 0, 1000);
     write_wav(&good, 48_000, 2, 0, 12_345);
-    let queue = Arc::new(VecQueue::from_paths([bad, good]));
-    let first = queue.first().unwrap();
-    assert_eq!(play_to_end(&dir, 48_000, queue, first), 12_345);
+    let queue = VecQueue::from_paths([bad, good]);
+    assert_eq!(play_to_end(&dir, 48_000, &queue), 12_345);
 }
 
 #[test]
@@ -38,9 +36,8 @@ fn a_resampler_panic_skips_to_the_next_track() {
     let good = dir.join("good.wav");
     write_wav(&bad, crate::decode::PANIC_TEST_RATE, 2, 0, 1000);
     write_wav(&good, 48_000, 2, 0, 12_345);
-    let queue = Arc::new(VecQueue::from_paths([bad, good]));
-    let first = queue.first().unwrap();
-    assert_eq!(play_to_end(&dir, 48_000, queue, first), 12_345);
+    let queue = VecQueue::from_paths([bad, good]);
+    assert_eq!(play_to_end(&dir, 48_000, &queue), 12_345);
 }
 
 #[test]
@@ -50,9 +47,8 @@ fn same_format_tracks_play_back_to_back_at_exact_length() {
     let b = dir.join("b.wav");
     write_wav(&a, 48_000, 2, 0, 30_000);
     write_wav(&b, 48_000, 2, 30_000, 20_001);
-    let queue = Arc::new(VecQueue::from_paths([a, b]));
-    let first = queue.first().unwrap();
-    assert_eq!(play_to_end(&dir, 48_000, queue, first), 50_001);
+    let queue = VecQueue::from_paths([a, b]);
+    assert_eq!(play_to_end(&dir, 48_000, &queue), 50_001);
 }
 
 #[test]
@@ -61,13 +57,12 @@ fn without_gapless_every_frame_of_each_track_plays() {
     let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
     write_wav(&a, 44_100, 2, 0, 30_000);
     write_wav(&b, 48_000, 2, 0, 20_001);
-    let queue = Arc::new(VecQueue::from_paths([a, b]));
-    let first = queue.first().unwrap();
+    let queue = VecQueue::from_paths([a, b]);
     let config = |out: &std::path::Path| PlayerConfig {
         gapless: false,
         ..capture(out, 48_000)
     };
-    let frames = play_to_end_with(&dir, config, queue, first);
+    let frames = play_to_end_with(&dir, config, &queue);
     assert_eq!(frames, 32_653 + 20_001);
 }
 
@@ -80,8 +75,7 @@ fn without_gapless_a_resume_while_a_track_plays_out_goes_on_to_the_next() {
     let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
     write_wav(&a, 48_000, 2, 0, 24_000);
     write_wav(&b, 48_000, 2, 0, 4_800);
-    let queue = Arc::new(VecQueue::from_paths([a, b]));
-    let first = queue.first().unwrap();
+    let queue = VecQueue::from_paths([a, b]);
     let player = Player::new(
         PlayerConfig {
             output: OutputKind::Capture {
@@ -93,12 +87,12 @@ fn without_gapless_a_resume_while_a_track_plays_out_goes_on_to_the_next() {
             gapless: false,
             ..PlayerConfig::default()
         },
-        queue,
+        |_| {},
     )
     .unwrap();
-    player.play(first.clone()).unwrap();
+    play(&player, &queue, EntryId(0));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while player.status().entry != Some(first.id) {
+    while player.status().entry != Some(EntryId(0)) {
         assert!(Instant::now() < deadline, "A never played");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -111,78 +105,77 @@ fn without_gapless_a_resume_while_a_track_plays_out_goes_on_to_the_next() {
     assert_eq!(player.shared.underruns.load(Ordering::Relaxed), 0);
 }
 
-/// A queue whose first `next_after` tells `reached`, then waits for
-/// `release`, keeping the output buffer handler busy.
-struct Blocking {
-    queue: VecQueue,
-    reached: mpsc::Sender<()>,
-    release: Mutex<mpsc::Receiver<()>>,
-}
-
-impl PlayQueue for Blocking {
-    fn entry(&self, id: EntryId) -> Option<QueueEntry> {
-        self.queue.entry(id)
-    }
-
-    fn next_after(&self, id: EntryId) -> Option<QueueEntry> {
-        let _ = self.reached.send(());
-        // Fails at once after the first call, as the test drops its end.
-        let _ = self
-            .release
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(10));
-        self.queue.next_after(id)
-    }
-
-    fn previous_before(&self, id: EntryId) -> Option<QueueEntry> {
-        self.queue.previous_before(id)
-    }
+fn skip_to(player: &Player, queue: &VecQueue, id: EntryId) {
+    let entry = queue.entry(id).unwrap();
+    let upcoming = upcoming_after(queue, id, 1);
+    player.skip_to(PlayId::default(), entry, upcoming).unwrap();
 }
 
 #[test]
-fn the_last_of_a_play_and_a_pause_wins_while_the_handler_is_busy() {
-    type Controls = fn(&Player, QueueEntry);
-    let cases: [(&str, Controls, PlaybackState); 5] = [
+fn a_play_lifts_an_earlier_pause_and_a_skip_keeps_it_while_the_handler_is_busy() {
+    type Controls = fn(&Player, &VecQueue);
+    let cases: [(&str, Controls, PlaybackState); 8] = [
         (
             "play, pause",
-            |player, b| {
-                player.play(b).unwrap();
+            |player, queue| {
+                play(player, queue, EntryId(1));
                 player.pause();
             },
             PlaybackState::Paused,
         ),
         (
             "pause, play",
-            |player, b| {
+            |player, queue| {
                 player.pause();
-                player.play(b).unwrap();
+                play(player, queue, EntryId(1));
             },
             PlaybackState::Playing,
         ),
         (
             "pause, play, pause",
-            |player, b| {
+            |player, queue| {
                 player.pause();
-                player.play(b).unwrap();
+                play(player, queue, EntryId(1));
                 player.pause();
             },
             PlaybackState::Paused,
         ),
         (
             "pause, play, toggle",
-            |player, b| {
+            |player, queue| {
                 player.pause();
-                player.play(b).unwrap();
+                play(player, queue, EntryId(1));
                 player.toggle_pause();
             },
             PlaybackState::Paused,
         ),
         (
+            "skip",
+            |player, queue| skip_to(player, queue, EntryId(1)),
+            PlaybackState::Playing,
+        ),
+        (
+            "pause, skip",
+            |player, queue| {
+                player.pause();
+                skip_to(player, queue, EntryId(1));
+            },
+            PlaybackState::Paused,
+        ),
+        (
+            "pause, skip, toggle",
+            |player, queue| {
+                player.pause();
+                skip_to(player, queue, EntryId(1));
+                player.toggle_pause();
+            },
+            PlaybackState::Playing,
+        ),
+        (
             "stop, play, pause",
-            |player, b| {
-                player.stop().unwrap();
-                player.play(b).unwrap();
+            |player, queue| {
+                player.stop(PlayId::default()).unwrap();
+                play(player, queue, EntryId(1));
                 player.pause();
             },
             PlaybackState::Paused,
@@ -194,14 +187,8 @@ fn the_last_of_a_play_and_a_pause_wins_while_the_handler_is_busy() {
         write_wav(&a, 48_000, 2, 0, 4_800);
         write_wav(&b, 48_000, 2, 0, 480_000);
         let (reached_tx, reached) = mpsc::channel();
-        let (release, release_rx) = mpsc::channel();
-        let queue = Arc::new(Blocking {
-            queue: VecQueue::from_paths([a, b]),
-            reached: reached_tx,
-            release: Mutex::new(release_rx),
-        });
-        let first = queue.queue.first().unwrap();
-        let second = queue.queue.next_after(first.id).unwrap();
+        let (release, released) = mpsc::channel::<()>();
+        let queue = VecQueue::from_paths([a, b]);
         let config = PlayerConfig {
             output: OutputKind::Capture {
                 path: None,
@@ -211,18 +198,59 @@ fn the_last_of_a_play_and_a_pause_wins_while_the_handler_is_busy() {
             },
             ..PlayerConfig::default()
         };
-        let player = Player::new(config, queue).unwrap();
-        player.play(first).unwrap();
+        // The first event keeps the output buffer handler busy until
+        // `release` drops; the later ones return at once.
+        let events = move |_| {
+            let _ = reached_tx.send(());
+            let _ = released.recv_timeout(Duration::from_secs(10));
+        };
+        let player = Player::new(config, events).unwrap();
+        play(&player, &queue, EntryId(0));
         reached.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        controls(&player, second.clone());
+        controls(&player, &queue);
         assert_eq!(player.status().state, want, "{name}: before it is handled");
         drop(release);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while player.status().entry != Some(second.id) {
+        while player.status().entry != Some(EntryId(1)) {
             assert!(Instant::now() < deadline, "{name}: B never started");
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(player.status().state, want, "{name}");
+    }
+}
+
+#[test]
+fn the_engine_says_what_is_heard_and_when_playback_ends() {
+    let dir = TempDir::new();
+    let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+    write_wav(&a, 48_000, 2, 0, 9_600);
+    write_wav(&b, 48_000, 2, 0, 9_600);
+    let queue = VecQueue::from_paths([a, b]);
+    let (events_tx, events) = mpsc::channel();
+    let config = PlayerConfig {
+        output: OutputKind::Capture {
+            path: None,
+            rate: 48_000,
+            channels: 2,
+            realtime: true,
+        },
+        ..PlayerConfig::default()
+    };
+    let player = Player::new(config, move |event| {
+        let _ = events_tx.send(event);
+    })
+    .unwrap();
+    play(&player, &queue, EntryId(0));
+    let play = PlayId::default();
+    let started = |entry, playthrough| Event::Started {
+        play,
+        entry: EntryId(entry),
+        playthrough,
+    };
+    // Both are decoded at once, so the handler has nothing else to wake for.
+    for expected in [started(0, 1), started(1, 2), Event::Ended { play }] {
+        let event = events.recv_timeout(Duration::from_secs(5));
+        assert_eq!(event, Ok(expected));
     }
 }

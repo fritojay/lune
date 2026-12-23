@@ -1,10 +1,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::{EntryId, OutputKind, PlayQueue, PlaybackState, Player, PlayerConfig, QueueEntry};
+use crate::{
+    EntryId, OutputKind, PlayId, PlaybackState, Player, PlayerConfig, QueueEntry, Upcoming,
+};
 
 /// Each test gets a name no earlier one had: Windows can't create a
 /// directory where a dropped one is still pending deletion.
@@ -95,24 +97,32 @@ pub fn wait_stopped(player: &Player) {
     }
 }
 
-pub fn play_to_end(dir: &TempDir, rate: u32, queue: Arc<dyn PlayQueue>, first: QueueEntry) -> u64 {
-    play_to_end_with(dir, |out| capture(out, rate), queue, first)
+pub fn play_to_end(dir: &TempDir, rate: u32, queue: &VecQueue) -> u64 {
+    play_to_end_with(dir, |out| capture(out, rate), queue)
 }
 
 /// [`play_to_end`] with the config `config` makes for the capture file.
 pub fn play_to_end_with(
     dir: &TempDir,
     config: impl FnOnce(&Path) -> PlayerConfig,
-    queue: Arc<dyn PlayQueue>,
-    first: QueueEntry,
+    queue: &VecQueue,
 ) -> u64 {
     let out = dir.join("capture.wav");
     {
-        let player = Player::new(config(&out), queue).unwrap();
-        player.play(first).unwrap();
+        let player = Player::new(config(&out), |_| {}).unwrap();
+        play(&player, queue, EntryId(0));
         wait_stopped(&player);
     }
     capture_frames(&out, 2)
+}
+
+/// Plays `id`, then all that follows it in `queue`.
+pub fn play(player: &Player, queue: &VecQueue, id: EntryId) {
+    let entry = queue.entry(id).unwrap();
+    let upcoming = upcoming_after(queue, id, usize::MAX);
+    player
+        .play(PlayId::default(), entry, Duration::ZERO, upcoming)
+        .unwrap();
 }
 
 /// A new directory `<prefix>-<pid>-<n>` in `parent`. `create_dir` fails on
@@ -127,6 +137,31 @@ pub fn create_fresh_dir(parent: &Path, prefix: &str) -> PathBuf {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
             Err(err) => panic!("could not create {}: {err}", path.display()),
         }
+    }
+}
+
+/// The app's queue, as far as the engine is told about it.
+pub trait PlayQueue {
+    fn entry(&self, id: EntryId) -> Option<QueueEntry>;
+    fn next_after(&self, id: EntryId) -> Option<QueueEntry>;
+    fn previous_before(&self, id: EntryId) -> Option<QueueEntry>;
+    fn repeats(&self) -> bool {
+        false
+    }
+}
+
+/// The list after `id`, of up to `limit` entries.
+pub fn upcoming_after(queue: &dyn PlayQueue, id: EntryId, limit: usize) -> Upcoming {
+    let after = |entry: &QueueEntry| queue.next_after(entry.id);
+    let mut rest = std::iter::successors(queue.next_after(id), after);
+    let entries: Vec<_> = rest.by_ref().take(limit).collect();
+    let entry = queue.entry(id);
+    Upcoming {
+        after: id,
+        gain: entry.as_ref().map(|entry| entry.gain),
+        repeat: queue.repeats() && entry.is_some(),
+        complete: entries.len() < limit,
+        entries,
     }
 }
 
@@ -156,7 +191,6 @@ impl VecQueue {
         self.lock().first().cloned()
     }
 
-    /// Call `Player::queue_changed` afterwards.
     pub fn set(&self, entries: Vec<QueueEntry>) {
         *self.lock() = entries;
     }

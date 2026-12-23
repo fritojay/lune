@@ -20,11 +20,11 @@ use std::time::Duration;
 use rtrb::Producer;
 
 use self::ring_writer::RingWriter;
-use self::sequencer::{Mismatch, Opening, Sequencer};
+use self::sequencer::{Opening, Sequencer, open_first};
 use self::source::Source;
 use self::track_decoder::TrackDecoder;
 use crate::output::{DiscardRange, OutputSpec, Shared, Waker};
-use crate::queue::{EntryId, PlayQueue, QueueEntry};
+use crate::queue::{EntryId, Event, PlayId, QueueEntry, Upcoming};
 use crate::timeline::{Timeline, lock};
 use crate::units::frames_to_duration;
 
@@ -36,16 +36,28 @@ pub(crate) use self::convert::PANIC_TEST_RATE;
 /// end of a track playing out, so a capture faster than real time isn't
 /// kept waiting.
 const RING_FULL_WAIT: Duration = Duration::from_millis(100);
-const PREVIOUS_RESTART_AFTER: Duration = Duration::from_secs(3);
+/// The shortest timed wait for the next track to be heard: the output plays
+/// about this much at a time, so checking more often finds nothing new.
+const SHORTEST_WAIT: Duration = Duration::from_millis(5);
 
 pub(crate) enum Command {
-    Play(QueueEntry, Duration),
-    Stop,
+    Play {
+        play: PlayId,
+        entry: QueueEntry,
+        position: Duration,
+        upcoming: Upcoming,
+        /// Whether it lifts a pause, once the handler takes it.
+        unpause: bool,
+    },
+    /// Plays the first of these that can be opened, or the playing entry from
+    /// its start if none can.
+    Previous {
+        play: PlayId,
+        entries: Vec<QueueEntry>,
+    },
+    Stop(PlayId),
     Seek(Duration),
-    Next,
-    Previous,
-    QueueChanged,
-    Regain,
+    SetUpcoming(Upcoming),
     SetGapless(bool),
     /// Playback was unpaused: a track playing out, waited on without a
     /// timeout while paused, can end now.
@@ -58,8 +70,8 @@ pub(crate) enum Command {
 enum Wait {
     /// It has work: only takes a command already sent.
     Poll,
-    /// A track plays out of the ring: up to this long, as it may be done
-    /// by then.
+    /// A track plays out of the ring: up to this long, as it may be done, or
+    /// the next one heard, by then.
     For(Duration),
     /// The ring is full: up to [`RING_FULL_WAIT`], for room in it.
     ForRoom,
@@ -81,12 +93,17 @@ pub(crate) struct AudioOutputBufferHandler {
     timeline: Arc<Mutex<Timeline>>,
     spec: OutputSpec,
     commands: Receiver<Command>,
+    events: Box<dyn FnMut(Event) + Send>,
+    /// Of the last command to play or stop.
+    play: PlayId,
+    /// What the last event said is heard.
+    reported: (PlayId, Option<(EntryId, u64)>),
     /// Playthroughs started so far; each new one gets the next number.
     playthroughs: u64,
     gapless: bool,
     /// With gapless off, the entry whose audio is all decoded: the next one
     /// opens once the ring has played it out.
-    ended: Option<EntryId>,
+    ended: Option<QueueEntry>,
     /// Of [`Shared::underruns`], those logged.
     logged_underruns: u64,
 }
@@ -97,7 +114,6 @@ impl AudioOutputBufferHandler {
         reason = "independent handles, each set up by the player"
     )]
     pub(crate) fn new(
-        queue: Arc<dyn PlayQueue>,
         shared: Arc<Shared>,
         timeline: Arc<Mutex<Timeline>>,
         spec: OutputSpec,
@@ -105,16 +121,20 @@ impl AudioOutputBufferHandler {
         discard_ring: Producer<DiscardRange>,
         commands: Receiver<Command>,
         wake: Waker,
+        events: Box<dyn FnMut(Event) + Send>,
         gapless: bool,
     ) -> Self {
         Self {
-            sequencer: Sequencer::new(queue),
+            sequencer: Sequencer::new(),
             decoder: TrackDecoder::new(spec),
             ring: RingWriter::new(spec.channels, Arc::clone(&shared), ring, discard_ring, wake),
             shared,
             timeline,
             spec,
             commands,
+            events,
+            play: PlayId::default(),
+            reported: (PlayId::default(), None),
             playthroughs: 0,
             gapless,
             ended: None,
@@ -138,7 +158,7 @@ impl AudioOutputBufferHandler {
         let timeout = match wait {
             Wait::Poll => Duration::ZERO,
             Wait::For(wait) => wait,
-            Wait::ForRoom => RING_FULL_WAIT,
+            Wait::ForRoom => self.until_next_heard().unwrap_or(RING_FULL_WAIT),
             Wait::UntilCommand => return self.commands.recv().map(Some),
         };
         match self.commands.recv_timeout(timeout) {
@@ -162,6 +182,7 @@ impl AudioOutputBufferHandler {
             None => self.fill_ring(),
         };
         self.update_expecting_data();
+        self.report_heard();
         let wait = if has_room { self.wait() } else { Wait::ForRoom };
         // Once it has caught up, so a dropout is logged once, not for each
         // callback it lasts.
@@ -215,11 +236,62 @@ impl AudioOutputBufferHandler {
         }
     }
 
+    /// Sends an event if what is heard has changed. While a track loads,
+    /// what is heard isn't known yet.
+    fn report_heard(&mut self) {
+        let heard = {
+            let consumed = self.shared.consumed.load(Ordering::Acquire);
+            let timeline = lock(&self.timeline);
+            if timeline.end.is_some_and(|end| consumed >= end) {
+                None
+            } else {
+                let Some(playing) = timeline.playing(consumed) else {
+                    return;
+                };
+                let boundary = &timeline.boundaries[playing];
+                Some((boundary.entry.id, boundary.playthrough))
+            }
+        };
+        let play = self.play;
+        if (play, heard) == self.reported {
+            return;
+        }
+        self.reported = (play, heard);
+        (self.events)(match heard {
+            Some((entry, playthrough)) => Event::Started {
+                play,
+                entry,
+                playthrough,
+            },
+            None => Event::Ended { play },
+        });
+    }
+
+    /// How long until another track may be heard, or playback ends, up to
+    /// [`RING_FULL_WAIT`]. `None` while neither is coming.
+    fn until_next_heard(&self) -> Option<Duration> {
+        if self.shared.holding() {
+            return None;
+        }
+        let consumed = self.shared.consumed.load(Ordering::Acquire);
+        let timeline = lock(&self.timeline);
+        let next = timeline
+            .boundaries
+            .iter()
+            .map(|boundary| boundary.start)
+            .chain(timeline.end)
+            .find(|&at| at > consumed)?;
+        let left = frames_to_duration(next - consumed, self.spec.rate);
+        Some(left.clamp(SHORTEST_WAIT, RING_FULL_WAIT))
+    }
+
     /// While paused, a track playing out can't end before
     /// [`Command::Resumed`].
     fn wait(&self) -> Wait {
         if !self.has_work() {
-            return Wait::UntilCommand;
+            return self
+                .until_next_heard()
+                .map_or(Wait::UntilCommand, Wait::For);
         }
         let left = self.ring.unplayed_frames();
         if !self.playing_out() || left == 0 {
@@ -232,12 +304,12 @@ impl AudioOutputBufferHandler {
     }
 
     fn work(&mut self) {
-        if let Some(ended) = self.ended {
-            if self.ring.unplayed_frames() == 0 {
-                self.ended = None;
+        if self.ended.is_some() {
+            if self.ring.unplayed_frames() == 0
+                && let Some(ended) = self.ended.take()
+            {
                 self.ring.expect_gap();
-                let next = self.sequencer.next_after(ended);
-                self.start_entry(next);
+                self.start_after(&ended);
             }
             return;
         }
@@ -251,18 +323,32 @@ impl AudioOutputBufferHandler {
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Shutdown => return false,
-            Command::Play(entry, position) => {
+            Command::Play {
+                play,
+                entry,
+                position,
+                upcoming,
+                unpause,
+            } => {
+                self.play = play;
                 self.discard_all();
-                self.shared.play_taken();
+                self.sequencer.follow(upcoming);
+                if unpause {
+                    self.shared.play_taken();
+                }
                 if position.is_zero() {
-                    self.start_entry(Some(entry));
+                    let opening = self.sequencer.open(entry);
+                    self.start(opening);
                 } else {
                     let playthrough = self.new_playthrough();
                     self.seek(entry, position, playthrough);
                 }
-                self.shared.starting.store(false, Ordering::Release);
+                if unpause {
+                    self.shared.starting.store(false, Ordering::Release);
+                }
             }
-            Command::Stop => {
+            Command::Stop(play) => {
+                self.play = play;
                 self.discard_all();
                 lock(&self.timeline).end = Some(self.ring.end());
             }
@@ -271,55 +357,21 @@ impl AudioOutputBufferHandler {
                     self.seek(playing.entry, position, playing.playthrough);
                 }
             }
-            Command::Next => {
-                if let Some(Playing { entry, .. }) = self.playing() {
-                    match self.sequencer.skip_after(entry.id) {
-                        Some(next) => {
-                            self.discard_all();
-                            self.start_entry(Some(next));
-                        }
-                        None => {
-                            self.discard_all();
-                            lock(&self.timeline).end = Some(self.ring.end());
-                        }
-                    }
-                }
-            }
-            Command::Previous => {
+            Command::Previous { play, entries } => {
+                self.play = play;
                 if let Some(playing) = self.playing() {
-                    let previous = (playing.position <= PREVIOUS_RESTART_AFTER)
-                        .then(|| self.sequencer.open_previous(playing.entry.id))
-                        .flatten();
-                    match previous {
-                        Some((prev, source)) => {
+                    // Opened first, so the playing one goes on meanwhile.
+                    match open_first(entries) {
+                        Some((previous, source)) => {
                             self.discard_all();
-                            self.begin(prev, source);
+                            self.sequencer.rewind(previous.id);
+                            self.begin(previous, source);
                         }
                         None => self.seek(playing.entry, Duration::ZERO, playing.playthrough),
                     }
                 }
             }
-            Command::QueueChanged => {
-                self.sequencer.restart_lap();
-                self.revalidate_next();
-            }
-            Command::Regain => {
-                let regained = self.playing().and_then(|playing| {
-                    self.sequencer
-                        .entry(playing.entry.id)
-                        .filter(|entry| *entry != playing.entry)
-                        .map(|entry| (entry, playing))
-                });
-                match regained {
-                    Some((entry, playing)) => {
-                        self.seek(entry, playing.position, playing.playthrough);
-                    }
-                    None => {
-                        self.sequencer.restart_lap();
-                        self.revalidate_next();
-                    }
-                }
-            }
+            Command::SetUpcoming(upcoming) => self.set_upcoming(upcoming),
             Command::SetGapless(gapless) => self.gapless = gapless,
             Command::Resumed => {}
         }
@@ -360,6 +412,7 @@ impl AudioOutputBufferHandler {
     fn seek(&mut self, entry: QueueEntry, position: Duration, playthrough: u64) {
         let reuse = self.decoder.take_source(entry.id);
         self.discard_all();
+        self.sequencer.rewind(entry.id);
         let source = match reuse {
             Some(source) => Ok(source),
             None => Source::open(&entry.path),
@@ -368,8 +421,8 @@ impl AudioOutputBufferHandler {
             Ok((source, offset)) => self.decoder.begin(entry, source, offset, playthrough),
             Err(err) => {
                 tracing::warn!(err = %err, "seek failed; skipping to the next track");
-                let next = self.sequencer.skip_after(entry.id);
-                self.start_entry(next);
+                let opening = self.sequencer.open_next();
+                self.start(opening);
             }
         }
     }
@@ -391,8 +444,8 @@ impl AudioOutputBufferHandler {
         lock(&self.timeline).end = None;
     }
 
-    fn start_entry(&mut self, entry: Option<QueueEntry>) {
-        let opening = self.sequencer.open(entry);
+    fn start_after(&mut self, ended: &QueueEntry) {
+        let opening = self.sequencer.open_after(ended);
         self.start(opening);
     }
 
@@ -400,6 +453,7 @@ impl AudioOutputBufferHandler {
         match opening {
             Opening::Opened(entry, source) => self.begin(entry, source),
             Opening::Unfinished => {}
+            Opening::NeedsMore(after) => (self.events)(Event::NeedsMore { after }),
             // Playback ends once everything decoded has played.
             Opening::NoneLeft => {
                 self.decoder.finish(&mut self.ring);
@@ -426,69 +480,88 @@ impl AudioOutputBufferHandler {
 
     /// Doesn't discard anything: the transition at the end of a track.
     fn advance(&mut self) {
-        let ended = self.decoder.end_track();
-        match ended {
-            Some(id) if !self.gapless => {
-                // Each track gets its own resampler stream, so its tail
-                // plays out with it.
-                self.decoder.finish(&mut self.ring);
-                self.ended = Some(id);
-            }
-            _ => {
-                let next = ended.and_then(|id| self.sequencer.next_after(id));
-                self.start_entry(next);
-            }
+        let Some(ended) = self.decoder.end_track() else {
+            return;
+        };
+        if !ended.started {
+            self.sequencer.unplayable(ended.entry.id);
+        }
+        if self.gapless {
+            self.start_after(&ended.entry);
+        } else {
+            // Each track gets its own resampler stream, so its tail plays
+            // out with it.
+            self.decoder.finish(&mut self.ring);
+            self.ended = Some(ended.entry);
         }
     }
 
-    /// After a queue edit: checks that every track buffered after the playing
-    /// one (and the one being decoded) is still what the queue says comes
-    /// next. At the first mismatch, discards from there and decodes the
-    /// correct next track instead.
-    fn revalidate_next(&mut self) {
-        let consumed = self.shared.consumed.load(Ordering::Acquire);
-        let (playing, buffered) = {
+    /// Checks that every track buffered after the playing one (and the one
+    /// being decoded) is still what comes next. At the first that isn't,
+    /// discards from there and decodes the right one instead. A playing entry
+    /// whose gain changed is decoded again from where it is heard.
+    ///
+    /// A list after an entry that isn't playing is out of date, as the event
+    /// that says so is on its way and is answered with a new one; unless it
+    /// is the list asked for.
+    fn set_upcoming(&mut self, upcoming: Upcoming) {
+        let playing = self.playing().filter(|p| p.entry.id == upcoming.after);
+        let Some(playing) = playing else {
+            if self.sequencer.asked_for(upcoming.after) {
+                self.sequencer.follow(upcoming);
+                let opening = self.sequencer.open_next();
+                self.start(opening);
+            } else {
+                self.sequencer.restart_lap();
+            }
+            return;
+        };
+        self.sequencer.restart_lap();
+        let gain = upcoming.gain.unwrap_or(playing.entry.gain);
+        self.sequencer.follow(upcoming);
+        if gain != playing.entry.gain {
+            let entry = QueueEntry {
+                gain,
+                ..playing.entry
+            };
+            self.seek(entry, playing.position, playing.playthrough);
+            return;
+        }
+        let buffered: Vec<(u64, QueueEntry)> = {
+            let consumed = self.shared.consumed.load(Ordering::Acquire);
             let timeline = lock(&self.timeline);
             let Some(p) = timeline.playing(consumed) else {
-                return;
+                return; // still loading, with nothing buffered after it
             };
-            let buffered: Vec<(u64, QueueEntry)> = timeline
+            timeline
                 .boundaries
                 .iter()
                 .skip(p + 1)
                 .map(|b| (b.start, b.entry.clone()))
-                .collect();
-            (timeline.boundaries[p].entry.id, buffered)
+                .collect()
         };
-        if let Some(Mismatch { from, next }) = self.sequencer.mismatch(playing, &buffered) {
-            self.truncate_from(from, next);
+        let checked = self.sequencer.check(playing.entry, buffered);
+        if let Some(from) = checked.wrong_from {
+            self.truncate_from(from, &checked.last);
             return;
         }
-        let last = buffered.last().map_or(playing, |(_, entry)| entry.id);
-        let expected = self.sequencer.next_after(last);
         match self.decoder.current() {
-            Some(c) if c.started => {} // it's the last boundary, already checked
+            Some(c) if c.started => {} // it's the last one buffered
             Some(c) => {
-                if expected.as_ref() != Some(&c.entry) {
+                if !self.sequencer.goes_on_with(&checked.last, &c.entry) {
                     self.decoder.end_track();
-                    self.start_entry(expected);
+                    self.start_after(&checked.last);
                 }
             }
-            // The next one is asked for once the ended track has played out.
+            // The next one is opened once the ended track has played out.
             None if self.ended.is_some() => {}
-            None => {
-                // Decoding had reached the end of the queue; resume if the
-                // queue now has more.
-                if expected.is_some() {
-                    self.start_entry(expected);
-                }
-            }
+            None => self.start_after(&checked.last),
         }
     }
 
     /// Drops the tracks from the one that starts at `from` on, and decodes
-    /// `next` in their place.
-    fn truncate_from(&mut self, from: u64, next: Option<QueueEntry>) {
+    /// what plays after `last` in their place.
+    fn truncate_from(&mut self, from: u64, last: &QueueEntry) {
         self.decoder.cut(from, &mut self.ring);
         {
             let mut timeline = lock(&self.timeline);
@@ -496,7 +569,7 @@ impl AudioOutputBufferHandler {
             timeline.end = None;
         }
         self.ended = None;
-        self.start_entry(next);
+        self.start_after(last);
     }
 }
 

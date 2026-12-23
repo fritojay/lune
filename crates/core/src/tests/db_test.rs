@@ -427,7 +427,7 @@ fn a_v11_database_keeps_its_queue_unshuffled_with_its_cursor_and_resume_position
     assert!(queue.shuffle());
     assert_eq!(queue.current_index(), Some(0));
     assert_eq!(queue.resume_position(), Duration::from_millis(1234));
-    queue.set_shuffle(false);
+    let _ = queue.set_shuffle(false);
     let ids: Vec<i64> = queue.items().iter().map(|item| item.track_id).collect();
     assert_eq!(ids, [1, 2, 2, 3]);
     assert_eq!(queue.current_index(), Some(1), "the first of the two 2s");

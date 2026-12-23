@@ -6,7 +6,7 @@ use lune_core::{Gains, Grouping, Library, Queue, SortColumn, TrackFilter, TrackR
 
 use crate::test_util::{QueuedCalls, list_track};
 
-const ALL: [Change; 15] = [
+const ALL: [Change; 14] = [
     Change::Catalog,
     Change::View,
     Change::ViewRefreshed,
@@ -14,7 +14,6 @@ const ALL: [Change; 15] = [
     Change::LeftOut,
     Change::Playlists,
     Change::Queue,
-    Change::QueueForgot,
     Change::Played,
     Change::Browse,
     Change::Columns,
@@ -43,7 +42,7 @@ fn each_setter_sends_its_change() {
     set_missing(Vec::new());
     set_left_out(Arc::default());
     load_playlists(Vec::new(), id("2"));
-    queue_edited();
+    notify(Change::Queue);
     set_browse(BrowseState::default());
     set_browse(BrowseState::default());
     set_hidden_columns(BTreeSet::from([SortColumn::Artist]));
@@ -83,8 +82,8 @@ fn only_the_listeners_of_a_change_hear_it_in_the_order_they_subscribed() {
         let order = Rc::clone(&order);
         subscribe(change, move || order.borrow_mut().push(listener)).detach();
     }
-    queue_edited();
-    queue_edited();
+    notify(Change::Queue);
+    notify(Change::Queue);
     assert_eq!(*order.borrow(), [0, 2, 0, 2]);
 }
 
@@ -117,9 +116,9 @@ fn a_dropped_subscription_hears_nothing_more_and_is_forgotten() {
     let heard = Rc::new(RefCell::new(0));
     let sink = Rc::clone(&heard);
     let subscription = subscribe(Change::Queue, move || *sink.borrow_mut() += 1);
-    queue_edited();
+    notify(Change::Queue);
     drop(subscription);
-    queue_edited();
+    notify(Change::Queue);
     assert_eq!(*heard.borrow(), 1);
     assert_eq!(Rc::strong_count(&heard), 1);
 }
@@ -191,7 +190,9 @@ fn deleted_tracks_leave_the_playlists_and_the_queue_and_the_rest_keep_their_orde
         path: PathBuf::from(format!("{id}.flac")),
         replaygain: Gains::default(),
     };
-    lock_queue().replace([5, 1, 5, 2].map(track), 2);
+    let mut saved = Queue::default();
+    let _ = saved.replace([5, 1, 5, 2].map(track), 2);
+    queue().load(saved);
     let changes = recorded();
 
     forget_tracks(&[5, 3, 9]);
@@ -200,9 +201,9 @@ fn deleted_tracks_leave_the_playlists_and_the_queue_and_the_rest_keep_their_orde
         *playlists(),
         [playlist("2", vec![1, 2]), playlist("3", vec![2])]
     );
-    let queued: Vec<i64> = lock_queue().items().iter().map(|i| i.track_id).collect();
+    let queued: Vec<i64> = queue().get().items().iter().map(|i| i.track_id).collect();
     assert_eq!(queued, [1, 2]);
-    assert_eq!(*changes.borrow(), [Change::Playlists, Change::QueueForgot]);
+    assert_eq!(*changes.borrow(), [Change::Playlists, Change::Queue]);
 
     changes.borrow_mut().clear();
     forget_tracks(&[5, 7]);
@@ -212,7 +213,7 @@ fn deleted_tracks_leave_the_playlists_and_the_queue_and_the_rest_keep_their_orde
 #[test]
 fn listed_counts_each_track_once_and_says_what_deleting_takes_out() {
     let mut queue = Queue::default();
-    queue.add([1, 1, 4].map(|id| TrackRef {
+    let _ = queue.add([1, 1, 4].map(|id| TrackRef {
         id,
         path: PathBuf::from(format!("{id}.flac")),
         replaygain: Gains::default(),

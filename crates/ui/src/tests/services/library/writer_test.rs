@@ -1,5 +1,7 @@
 use std::sync::mpsc;
 
+use lune_core::Queue;
+
 use super::*;
 
 use crate::test_util::TempDir;
@@ -17,6 +19,18 @@ fn name(write: &Write) -> &'static str {
     }
 }
 
+fn queue_save() -> Save {
+    Save::Queue(Queue::default().snapshot())
+}
+
+fn cursor_save() -> Save {
+    Save::Cursor(Queue::default().cursor_state())
+}
+
+fn track_change() -> Save {
+    Save::TrackChanged(Queue::default().cursor_state())
+}
+
 #[test]
 fn urgent_writes_go_ahead_of_bulk_ones_and_each_lane_keeps_its_order() {
     let writes = Writes::default();
@@ -26,7 +40,7 @@ fn urgent_writes_go_ahead_of_bulk_ones_and_each_lane_keeps_its_order() {
     });
     writes.send(Write::Prune(None));
     writes.send(Write::ForgetMissing(None));
-    writes.send(Write::Save(Save::Queue));
+    writes.send(Write::Save(queue_save()));
     let order: Vec<&str> = (0..4).map(|_| name(&writes.next().unwrap())).collect();
     assert_eq!(order, ["forget", "save", "folders", "prune"]);
 }
@@ -35,17 +49,17 @@ fn urgent_writes_go_ahead_of_bulk_ones_and_each_lane_keeps_its_order() {
 fn a_burst_of_saves_is_taken_together_up_to_another_urgent_write() {
     let writes = Writes::default();
     for write in [
-        Write::Save(Save::Queue),
-        Write::Save(Save::Cursor),
+        Write::Save(queue_save()),
+        Write::Save(cursor_save()),
         Write::Prune(None),
-        Write::Save(Save::TrackChanged),
+        Write::Save(track_change()),
         Write::ForgetMissing(None),
-        Write::Save(Save::Queue),
+        Write::Save(queue_save()),
     ] {
         writes.send(write);
     }
-    assert!(matches!(writes.next(), Some(Write::Save(Save::Queue))));
-    assert_eq!(writes.saves(), [Save::Cursor, Save::TrackChanged]);
+    assert!(matches!(writes.next(), Some(Write::Save(Save::Queue(_)))));
+    assert_eq!(writes.saves(), [cursor_save(), track_change()]);
     assert_eq!(name(&writes.next().unwrap()), "forget");
 }
 
@@ -54,7 +68,7 @@ fn closed_writes_drop_what_waits_and_what_comes_later() {
     let writes = Writes::default();
     writes.send(Write::Prune(None));
     writes.close();
-    writes.send(Write::Save(Save::Queue));
+    writes.send(Write::Save(queue_save()));
     assert!(writes.next().is_none());
 }
 

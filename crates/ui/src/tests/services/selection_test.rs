@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use lune_core::{Gains, Grouping, ListTrack};
+use lune_core::{Gains, Grouping, ListTrack, SlotId};
 use proptest::prelude::*;
 
 use super::*;

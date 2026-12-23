@@ -4,9 +4,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use lune_core::{ListId, Playlist, Queue, SlotId};
+use lune_core::{ListId, Playlist, Queue};
 
-use super::queue::lock_queue;
+use super::queue::queue;
 use super::saves::{Save, save};
 use super::{Change, UI, notify};
 
@@ -77,20 +77,7 @@ pub fn forget_tracks(track_ids: &[i64]) {
             }
         });
     }
-    let forgot = {
-        let mut queue = lock_queue();
-        let slots: Vec<SlotId> = queue
-            .items()
-            .iter()
-            .filter(|item| deleted.contains(&item.track_id))
-            .map(|item| item.slot)
-            .collect();
-        queue.remove(&slots);
-        !slots.is_empty()
-    };
-    if forgot {
-        notify(Change::QueueForgot);
-    }
+    queue().forget_tracks(&deleted);
 }
 
 /// Where some tracks are listed, to say what deleting them takes out.
@@ -156,5 +143,5 @@ impl Listed {
 
 /// [`Listed::of`] the playlists and queue as they are now.
 pub fn listed(track_ids: &[i64]) -> Listed {
-    Listed::of(track_ids, &playlists(), &lock_queue())
+    Listed::of(track_ids, &playlists(), &queue().get())
 }

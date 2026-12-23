@@ -2,6 +2,7 @@
 //! and the renderer step by step, so ring-full and mid-transition states
 //! happen deterministically instead of by timing.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
 use rtrb::RingBuffer;
@@ -10,10 +11,12 @@ use super::sequencer::MAX_OPEN_ATTEMPTS;
 use super::*;
 use crate::output::Renderer;
 use crate::output::Signal;
-use crate::test_util::{TempDir, VecQueue, write_wav};
+use crate::test_util::{PlayQueue, TempDir, VecQueue, upcoming_after, write_wav};
 use crate::units::duration_to_frames;
 
 const OUT_RATE: u32 = 48_000;
+/// Upcoming entries told of at a time: so few that most tests run out.
+const UPCOMING: usize = 3;
 
 struct Sim {
     handler: AudioOutputBufferHandler,
@@ -25,6 +28,15 @@ struct Sim {
     captured: u64,
     /// Frames rendered silent between the first audio and the end.
     silence: u64,
+    /// What the handler follows, told of it as the app does.
+    queue: Arc<dyn PlayQueue>,
+    /// The entry last played, or heard since.
+    playing: EntryId,
+    plays: u64,
+    upcoming: usize,
+    events: mpsc::Receiver<Event>,
+    /// All of the events, in order.
+    sent: Vec<Event>,
     _commands: mpsc::Sender<Command>,
     wakes: mpsc::Receiver<Signal>,
 }
@@ -45,9 +57,9 @@ impl Sim {
         };
         let timeline = Arc::new(Mutex::new(Timeline::new()));
         let (wake, wakes) = Waker::detached();
+        let (events_tx, events) = mpsc::channel();
         Self {
             handler: AudioOutputBufferHandler::new(
-                queue,
                 Arc::clone(&shared),
                 timeline,
                 spec,
@@ -55,6 +67,7 @@ impl Sim {
                 discards_tx,
                 command_rx,
                 wake,
+                Box::new(move |event| events_tx.send(event).unwrap()),
                 gapless,
             ),
             wait: Wait::UntilCommand,
@@ -62,8 +75,76 @@ impl Sim {
             renderer: Renderer::new(samples, discards_rx, 2, shared),
             captured: 0,
             silence: 0,
+            queue,
+            playing: EntryId(0),
+            plays: 0,
+            upcoming: UPCOMING,
+            events,
+            sent: Vec::new(),
             _commands: commands,
             wakes,
+        }
+    }
+
+    fn next_play(&mut self) -> PlayId {
+        self.plays += 1;
+        PlayId(self.plays)
+    }
+
+    fn play(&mut self, id: u64) {
+        self.play_from(id, Duration::ZERO);
+    }
+
+    fn play_from(&mut self, id: u64, position: Duration) {
+        self.playing = EntryId(id);
+        let command = Command::Play {
+            play: self.next_play(),
+            entry: self.queue.entry(self.playing).unwrap(),
+            position,
+            upcoming: self.upcoming(self.playing),
+            unpause: true,
+        };
+        self.command(command);
+    }
+
+    fn stop(&mut self) {
+        let play = self.next_play();
+        self.command(Command::Stop(play));
+    }
+
+    fn previous(&mut self) {
+        let before = |entry: &QueueEntry| self.queue.previous_before(entry.id);
+        let entries = std::iter::successors(self.queue.previous_before(self.playing), before)
+            .take(MAX_OPEN_ATTEMPTS)
+            .collect();
+        let play = self.next_play();
+        self.command(Command::Previous { play, entries });
+    }
+
+    fn upcoming(&self, after: EntryId) -> Upcoming {
+        upcoming_after(&*self.queue, after, self.upcoming)
+    }
+
+    /// After an edit of the queue.
+    fn queue_changed(&mut self) {
+        let upcoming = self.upcoming(self.playing);
+        self.command(Command::SetUpcoming(upcoming));
+    }
+
+    fn answer_events(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.sent.push(event);
+            match event {
+                Event::Started { play, entry, .. } if play == PlayId(self.plays) => {
+                    self.playing = entry;
+                    self.queue_changed();
+                }
+                Event::NeedsMore { after } => {
+                    let upcoming = self.upcoming(after);
+                    self.command(Command::SetUpcoming(upcoming));
+                }
+                Event::Started { .. } | Event::Ended { .. } => {}
+            }
         }
     }
 
@@ -89,6 +170,7 @@ impl Sim {
     fn step(&mut self, command: Option<Command>) {
         self.wait = self.handler.step(command).expect("not a shutdown");
         self.waited = 0;
+        self.answer_events();
     }
 
     /// Returns the frames that came from the ring.
@@ -139,7 +221,7 @@ fn a_queue_edit_keeps_the_end_of_the_playing_track() {
         let queue = Arc::new(VecQueue::from_paths([a, b, c.clone()]));
         let mut sim = Sim::new(queue.clone(), 4096);
         let first = queue.first().unwrap();
-        sim.command(Command::Play(first.clone(), Duration::ZERO));
+        sim.play(0);
 
         // Advance until B has a boundary, rendering only a trickle so the
         // ring stays nearly full.
@@ -159,7 +241,7 @@ fn a_queue_edit_keeps_the_end_of_the_playing_track() {
         assert!(reached, "setup ({a_len}): A's tail was already in the ring");
 
         queue.set(vec![first, QueueEntry::new(EntryId(2), c)]);
-        sim.command(Command::QueueChanged);
+        sim.queue_changed();
         sim.run_to_end();
 
         let want = out_frames(a_len) + out_frames(7_000);
@@ -190,7 +272,7 @@ fn mixed_rates_play_at_the_exact_total_length() {
         .collect();
     let queue = Arc::new(VecQueue::from_paths(paths));
     let mut sim = Sim::new(queue.clone(), 8192);
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.play(0);
     sim.run_to_end();
     // Same-rate neighbours share a stream, so round per stream.
     let stream = |rate: u64, frames: u64| (frames * u64::from(OUT_RATE) + rate / 2) / rate;
@@ -209,7 +291,8 @@ fn skipping_many_unplayable_entries_yields_between_batches() {
     paths.push(good);
     let queue = Arc::new(VecQueue::from_paths(paths));
     let mut sim = Sim::new(queue.clone(), 8192);
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.upcoming = MAX_OPEN_ATTEMPTS + 1;
+    sim.play(0);
     assert!(sim.handler.sequencer.is_unfinished());
     sim.run_to_end();
     assert_eq!(sim.captured, 1000);
@@ -233,9 +316,8 @@ fn previous_skips_unplayable_entries_back_to_a_playable_one() {
         last,
     ]));
     let mut sim = Sim::new(queue.clone(), 8192);
-    let last_entry = queue.next_after(EntryId(2)).unwrap();
-    sim.command(Command::Play(last_entry, Duration::ZERO));
-    sim.command(Command::Previous);
+    sim.play(3);
+    sim.previous();
     assert_eq!(current_id(&sim), Some(EntryId(0)));
 }
 
@@ -246,9 +328,8 @@ fn previous_restarts_the_track_when_only_unplayable_entries_precede_it() {
     write_wav(&last, OUT_RATE, 2, 0, 1000);
     let queue = Arc::new(VecQueue::from_paths([dir.join("missing.wav"), last]));
     let mut sim = Sim::new(queue.clone(), 8192);
-    let last_entry = queue.next_after(EntryId(0)).unwrap();
-    sim.command(Command::Play(last_entry, Duration::ZERO));
-    sim.command(Command::Previous);
+    sim.play(1);
+    sim.previous();
     assert_eq!(current_id(&sim), Some(EntryId(1)));
     sim.run_to_end();
     assert_eq!(sim.captured, 1000);
@@ -261,7 +342,7 @@ fn a_discard_wakes_the_output_so_a_sleeping_stream_still_applies_it() {
     write_wav(&a, 48_000, 2, 0, 48_000);
     let queue = Arc::new(VecQueue::from_paths([a]));
     let mut sim = Sim::new(queue.clone(), 8192);
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.play(0);
     for _ in 0..100 {
         sim.pump();
     }
@@ -283,7 +364,7 @@ fn audio_arriving_after_a_discard_wakes_the_output() {
     write_wav(&a, 48_000, 2, 0, 48_000);
     let queue = Arc::new(VecQueue::from_paths([a]));
     let mut sim = Sim::new(queue.clone(), 8192);
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.play(0);
     sim.command(Command::Seek(Duration::from_millis(500)));
     while sim.wakes.try_recv().is_ok() {}
 
@@ -308,7 +389,7 @@ fn an_empty_ring_is_an_underrun_only_while_more_audio_is_coming() {
     sim.render(256);
     assert_eq!(underruns(), 0, "nothing requested yet");
 
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.play(0);
     sim.render(256);
     assert_eq!(underruns(), 0, "still loading");
     while sim.wait != Wait::ForRoom {
@@ -337,10 +418,7 @@ fn play_from_a_position_plays_only_the_rest_of_the_track() {
     write_wav(&b, OUT_RATE, 2, 0, 1000);
     let queue = Arc::new(VecQueue::from_paths([a, b]));
     let mut sim = Sim::new(queue.clone(), 8192);
-    sim.command(Command::Play(
-        queue.first().unwrap(),
-        Duration::from_millis(500),
-    ));
+    sim.play_from(0, Duration::from_millis(500));
     assert_eq!(
         sim.handler.playing().map(|p| (p.entry.id, p.position)),
         Some((EntryId(0), Duration::from_millis(500)))
@@ -349,30 +427,25 @@ fn play_from_a_position_plays_only_the_rest_of_the_track() {
     assert_eq!(sim.captured, 24_000 + 1000);
 }
 
-/// Entries in order. `repeats` times, an entry is followed by itself
-/// (repeat one); after that, by the next one, wrapping past the last when
-/// `wrap` (repeat all). Skips never repeat.
+/// Entries in order, wrapping past the last when `wrap` (repeat all) and,
+/// while `one`, each followed by itself (repeat one).
 struct Repeating {
     entries: Mutex<Vec<QueueEntry>>,
-    repeats: Mutex<usize>,
+    one: AtomicBool,
     wrap: bool,
 }
 
 impl Repeating {
-    fn new(paths: Vec<std::path::PathBuf>, repeats: usize, wrap: bool) -> Arc<Self> {
+    fn new(paths: Vec<std::path::PathBuf>, one: bool, wrap: bool) -> Arc<Self> {
         let entries = (0u64..)
             .zip(paths)
             .map(|(i, p)| QueueEntry::new(EntryId(i), p))
             .collect();
         Arc::new(Self {
             entries: Mutex::new(entries),
-            repeats: Mutex::new(repeats),
+            one: AtomicBool::new(one),
             wrap,
         })
-    }
-
-    fn entry(&self, index: usize) -> QueueEntry {
-        self.entries.lock().unwrap()[index].clone()
     }
 
     fn remove(&self, id: EntryId) {
@@ -382,13 +455,10 @@ impl Repeating {
     fn neighbour(&self, id: EntryId, step: isize) -> Option<QueueEntry> {
         let entries = self.entries.lock().unwrap();
         let i = entries.iter().position(|e| e.id == id)?;
-        let len = entries.len() as isize;
         let j = i as isize + step;
+        let len = entries.len() as isize;
         let j = if self.wrap { j.rem_euclid(len) } else { j };
-        usize::try_from(j)
-            .ok()
-            .and_then(|j| entries.get(j))
-            .cloned()
+        entries.get(usize::try_from(j).ok()?).cloned()
     }
 }
 
@@ -398,18 +468,6 @@ impl PlayQueue for Repeating {
     }
 
     fn next_after(&self, id: EntryId) -> Option<QueueEntry> {
-        let mut repeats = self.repeats.lock().unwrap();
-        if *repeats > 0 {
-            *repeats -= 1;
-            return self
-                .entries
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|e| e.id == id)
-                .cloned();
-        }
-        drop(repeats);
         self.neighbour(id, 1)
     }
 
@@ -417,8 +475,8 @@ impl PlayQueue for Repeating {
         self.neighbour(id, -1)
     }
 
-    fn skip_after(&self, id: EntryId) -> Option<QueueEntry> {
-        self.neighbour(id, 1)
+    fn repeats(&self) -> bool {
+        self.one.load(Ordering::Relaxed)
     }
 }
 
@@ -447,37 +505,40 @@ fn heard(sim: &mut Sim) -> Vec<(EntryId, u64)> {
 }
 
 #[test]
-fn a_repeated_track_plays_again_whole_as_a_new_playthrough() {
+fn a_repeated_track_plays_again_whole_as_a_new_playthrough_until_repeat_ends() {
     for gapless in [true, false] {
         let dir = TempDir::new();
-        let a = dir.join("a.wav");
+        let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
         write_wav(&a, OUT_RATE, 2, 0, 10_000);
-        let queue = Repeating::new(vec![a], 1, false);
+        write_wav(&b, OUT_RATE, 2, 0, 5_000);
+        let queue = Repeating::new(vec![a, b], true, false);
         let mut sim = Sim::with_gapless(queue.clone(), 4096, gapless);
-        sim.command(Command::Play(queue.entry(0), Duration::ZERO));
+        sim.play(0);
+        while sim.captured < 12_000 {
+            sim.pump();
+            sim.render(256);
+        }
+        queue.one.store(false, Ordering::Relaxed);
+        sim.queue_changed();
+        sim.run_to_end();
+        let heard: Vec<_> = sim.sent.iter().filter_map(started).collect();
+        let ids: Vec<u64> = heard.iter().map(|&(id, _)| id).collect();
+        assert_eq!(ids, [0, 0, 1], "gapless {gapless}");
+        assert_eq!(heard[..2], [(0, 1), (0, 2)], "gapless {gapless}");
         assert_eq!(
-            heard(&mut sim),
-            [(EntryId(0), 1), (EntryId(0), 2)],
-            "gapless {gapless}"
-        );
-        assert_eq!(
-            sim.captured, 20_000,
-            "gapless {gapless}: both playthroughs, with nothing cut or added"
+            sim.captured, 25_000,
+            "gapless {gapless}: two whole playthroughs, then b, with nothing cut or added"
         );
     }
 }
 
-#[test]
-fn next_moves_on_from_a_repeated_track() {
-    let dir = TempDir::new();
-    let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
-    write_wav(&a, OUT_RATE, 2, 0, 10_000);
-    write_wav(&b, OUT_RATE, 2, 0, 10_000);
-    let queue = Repeating::new(vec![a, b], usize::MAX, false);
-    let mut sim = Sim::new(queue.clone(), 4096);
-    sim.command(Command::Play(queue.entry(0), Duration::ZERO));
-    sim.command(Command::Next);
-    assert_eq!(current_id(&sim), Some(EntryId(1)));
+fn started(event: &Event) -> Option<(u64, u64)> {
+    match *event {
+        Event::Started {
+            entry, playthrough, ..
+        } => Some((entry.0, playthrough)),
+        _ => None,
+    }
 }
 
 #[test]
@@ -486,13 +547,28 @@ fn a_repeating_queue_of_unplayable_tracks_stops_after_one_lap() {
     let missing = (0..3)
         .map(|i| dir.join(&format!("missing-{i}.wav")))
         .collect();
-    let queue = Repeating::new(missing, 0, true);
+    let queue = Repeating::new(missing, false, true);
     let mut sim = Sim::new(queue.clone(), 4096);
-    sim.command(Command::Play(queue.entry(0), Duration::ZERO));
+    sim.play(0);
     for _ in 0..4 {
         sim.pump();
     }
     assert!(sim.finished());
+}
+
+/// The app waits for it, to know that nothing plays.
+#[test]
+fn a_play_of_nothing_playable_ends_each_time() {
+    let dir = TempDir::new();
+    let queue = VecQueue::from_paths([dir.join("missing.wav")]);
+    let mut sim = Sim::new(Arc::new(queue), 4096);
+    for play in 1..=2 {
+        sim.play(0);
+        sim.pump();
+        let ended = sim.sent.last() == Some(&Event::Ended { play: PlayId(play) });
+        assert!(ended, "play {play}: {:?}", sim.sent);
+        assert_eq!(sim.sent.len() as u64, play, "once each: {:?}", sim.sent);
+    }
 }
 
 #[test]
@@ -501,16 +577,16 @@ fn a_repeating_queue_of_unplayable_tracks_stops_after_one_lap_when_its_first_is_
     let missing = (0..MAX_OPEN_ATTEMPTS * 2)
         .map(|i| dir.join(&format!("missing-{i}.wav")))
         .collect();
-    let queue = Repeating::new(missing, 0, true);
+    let queue = Repeating::new(missing, false, true);
     let mut sim = Sim::new(queue.clone(), 4096);
-    let first = queue.entry(0);
-    sim.command(Command::Play(first.clone(), Duration::ZERO));
+    sim.upcoming = MAX_OPEN_ATTEMPTS + 1;
+    sim.play(0);
     assert!(
         !sim.finished(),
         "the lap is longer than one round of attempts"
     );
-    queue.remove(first.id);
-    sim.command(Command::QueueChanged);
+    queue.remove(EntryId(0));
+    sim.queue_changed();
     for _ in 0..10 {
         sim.pump();
     }
@@ -522,7 +598,7 @@ fn a_seek_stays_in_its_playthrough_and_a_play_from_a_position_starts_one() {
     let dir = TempDir::new();
     let a = dir.join("a.wav");
     write_wav(&a, OUT_RATE, 2, 0, 48_000);
-    let queue = Repeating::new(vec![a], 0, false);
+    let queue = Arc::new(VecQueue::from_paths([a]));
     let mut sim = Sim::new(queue.clone(), 4096);
     let playthroughs = |sim: &mut Sim| {
         for _ in 0..100 {
@@ -536,12 +612,11 @@ fn a_seek_stays_in_its_playthrough_and_a_play_from_a_position_starts_one() {
             .map(|b| b.playthrough)
             .collect::<Vec<_>>()
     };
-    let entry = queue.entry(0);
-    sim.command(Command::Play(entry.clone(), Duration::ZERO));
+    sim.play(0);
     assert_eq!(playthroughs(&mut sim), [1]);
     sim.command(Command::Seek(Duration::from_millis(500)));
     assert_eq!(playthroughs(&mut sim), [1]);
-    sim.command(Command::Play(entry, Duration::from_millis(200)));
+    sim.play_from(0, Duration::from_millis(200));
     assert_eq!(playthroughs(&mut sim), [2]);
 }
 
@@ -580,7 +655,7 @@ fn without_gapless_the_next_track_opens_once_the_last_one_has_played_out() {
         };
         let queue = Arc::new(VecQueue::from_paths([a, b]));
         let mut sim = Sim::with_gapless(queue.clone(), 4096, false);
-        sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+        sim.play(0);
 
         let mut opened_after = None;
         for _ in 0..100_000 {
@@ -621,7 +696,7 @@ fn without_gapless_the_gap_is_only_the_time_to_open_the_next_track() {
         write_wav(&b, 44_100, 2, 7_777, 9_000);
         let queue = Arc::new(VecQueue::from_paths([a, b]));
         let mut sim = Sim::with_gapless(queue.clone(), 4096, gapless);
-        sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+        sim.play(0);
         sim.run_to_end();
         assert_eq!(sim.captured, out_frames(7_777) + out_frames(9_000));
         assert!(
@@ -647,16 +722,11 @@ fn without_gapless_commands_while_a_track_plays_out_take_effect() {
     let cases: [PlayOutCase; 6] = [
         (
             "next",
-            |sim, _| sim.command(Command::Next),
+            |sim, _| sim.play(1),
             &[(1, 2), (2, 3)],
             |before| before + 2 * LEN,
         ),
-        (
-            "stop",
-            |sim, _| sim.command(Command::Stop),
-            &[],
-            |before| before,
-        ),
+        ("stop", |sim, _| sim.stop(), &[], |before| before),
         (
             "seek",
             |sim, _| {
@@ -667,7 +737,7 @@ fn without_gapless_commands_while_a_track_plays_out_take_effect() {
         ),
         (
             "previous, at the first track",
-            |sim, _| sim.command(Command::Previous),
+            |sim, _| sim.previous(),
             &[(0, 1), (1, 2), (2, 3)],
             |before| before + 3 * LEN,
         ),
@@ -683,7 +753,7 @@ fn without_gapless_commands_while_a_track_plays_out_take_effect() {
                 let a = queue.first().unwrap();
                 let c = queue.next_after(EntryId(1)).unwrap();
                 queue.set(vec![a, c]);
-                sim.command(Command::QueueChanged);
+                sim.queue_changed();
                 assert_eq!(current_id(sim), None, "C waits for A to play out");
             },
             &[(0, 1), (2, 2)],
@@ -699,7 +769,7 @@ fn without_gapless_commands_while_a_track_plays_out_take_effect() {
         });
         let queue = Arc::new(VecQueue::from_paths(paths));
         let mut sim = Sim::with_gapless(queue.clone(), 4096, false);
-        sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+        sim.play(0);
         play_until_it_plays_out(&mut sim);
         let before = sim.captured;
 
@@ -719,7 +789,7 @@ fn without_gapless_a_pause_while_a_track_plays_out_holds_the_next_one_back() {
     let queue = Arc::new(VecQueue::from_paths([a, b]));
     // Holds more than `RING_FULL_WAIT` of A's end.
     let mut sim = Sim::with_gapless(queue.clone(), 24_000, false);
-    sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
+    sim.play(0);
     play_until_it_plays_out(&mut sim);
     let before = sim.captured;
 
@@ -787,7 +857,7 @@ fn regain_once(
     ];
     let queue = Arc::new(VecQueue::new(entries.to_vec()));
     let mut sim = Sim::new(queue.clone(), 4096);
-    sim.command(Command::Play(entries[0].clone(), Duration::ZERO));
+    sim.play(0);
     for _ in 0..100_000 {
         if until(&mut sim) {
             break;
@@ -801,7 +871,7 @@ fn regain_once(
         ..entries[i].clone()
     });
     queue.set(regained.to_vec());
-    sim.command(Command::Regain);
+    sim.queue_changed();
     (sim, regained, dir)
 }
 
@@ -876,4 +946,50 @@ fn a_regain_before_any_audio_is_heard_plays_the_new_gain_from_the_start() {
         .collect();
     assert_eq!(entries, [a, b]);
     assert_eq!(sim.captured, 40_000);
+}
+
+#[test]
+fn a_list_after_an_entry_no_longer_playing_changes_nothing() {
+    let dir = TempDir::new();
+    let paths = ["a", "b", "c"].map(|name| {
+        let path = dir.join(&format!("{name}.wav"));
+        write_wav(&path, OUT_RATE, 2, 0, 6_000);
+        path
+    });
+    let queue = Arc::new(VecQueue::from_paths(paths));
+    let mut sim = Sim::new(queue.clone(), 4096);
+    sim.play(0);
+    while heard_id(&mut sim) != Some(EntryId(1)) {
+        sim.pump();
+        sim.render(256);
+    }
+    let late = Upcoming {
+        entries: Vec::new(),
+        ..sim.upcoming(EntryId(0))
+    };
+    sim.command(Command::SetUpcoming(late));
+    sim.run_to_end();
+    assert_eq!(sim.captured, 18_000);
+}
+
+/// The buffer holds many whole tracks, and one that can't be opened, and
+/// each track heard is answered with a new list.
+#[test]
+fn a_new_list_that_agrees_with_what_is_buffered_decodes_nothing_again() {
+    let dir = TempDir::new();
+    let paths = (0..12).map(|i| {
+        let path = dir.join(&format!("{i}.wav"));
+        if i != 5 {
+            write_wav(&path, OUT_RATE, 2, 0, 500);
+        }
+        path
+    });
+    let queue = Arc::new(VecQueue::from_paths(paths));
+    let mut sim = Sim::new(queue.clone(), 8192);
+    sim.upcoming = 16;
+    sim.play(0);
+    sim.run_to_end();
+    assert_eq!(sim.captured, 11 * 500);
+    let playthroughs: Vec<u64> = sim.sent.iter().filter_map(started).map(|s| s.1).collect();
+    assert_eq!(playthroughs, (1..=11).collect::<Vec<_>>());
 }

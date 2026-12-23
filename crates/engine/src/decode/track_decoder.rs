@@ -70,8 +70,8 @@ impl TrackDecoder {
     }
 
     /// Stops decoding the current track, keeping what it has produced.
-    pub(super) fn end_track(&mut self) -> Option<EntryId> {
-        self.current.take().map(|current| current.entry.id)
+    pub(super) fn end_track(&mut self) -> Option<Current> {
+        self.current.take()
     }
 
     /// Stops decoding the current track, and returns its source if it is

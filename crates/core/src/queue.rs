@@ -93,8 +93,7 @@ pub struct Queue {
     rng: u64,
 }
 
-/// What a cursor save stores, copied out of a [`Queue`] so that the lock
-/// around it isn't held while the database is busy.
+/// What a cursor save stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueCursor {
     /// In the unshuffled order, as the queue is saved.
@@ -104,14 +103,27 @@ pub struct QueueCursor {
     resume: Duration,
 }
 
-/// What a queue save stores, copied out of a [`Queue`] like a
-/// [`QueueCursor`]: track ids only, as copying every path would hold the
-/// lock for as long again.
+/// What a queue save stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueSnapshot {
     /// In the unshuffled order, as the queue is saved.
     track_ids: Vec<i64>,
     cursor: QueueCursor,
+}
+
+/// What an edit of the [`Queue`] changed, for its owner to pass on.
+#[must_use = "the engine, the saved queue, and the UI need to know"]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueChange {
+    None,
+    /// Which item is current, or that it is from its start again.
+    Current,
+    /// Shuffle or repeat, and so what plays next.
+    Modes,
+    /// Only the gains of items.
+    Gains,
+    /// Which items there are, or their order.
+    Items,
 }
 
 impl Default for Queue {
@@ -151,12 +163,21 @@ impl Queue {
         self.repeat
     }
 
-    pub fn set_repeat(&mut self, repeat: Repeat) {
+    pub fn set_repeat(&mut self, repeat: Repeat) -> QueueChange {
+        if repeat == self.repeat {
+            return QueueChange::None;
+        }
         self.repeat = repeat;
+        QueueChange::Modes
     }
 
     pub fn current(&self) -> Option<&QueueItem> {
         self.current_index().map(|i| &self.items[i])
+    }
+
+    /// The current item's slot, even once it is removed: it may play on.
+    pub fn current_slot(&self) -> Option<SlotId> {
+        self.current
     }
 
     /// The current item's index, if it is still in the queue.
@@ -169,12 +190,14 @@ impl Queue {
     }
 
     /// Marks `slot` as the one playing (the engine reports it), from its start.
-    pub fn set_current(&mut self, slot: SlotId) {
-        if let Some(i) = self.index_of(slot) {
-            self.current = Some(slot);
-            self.cursor = i;
-            self.resume = None;
-        }
+    pub fn set_current(&mut self, slot: SlotId) -> QueueChange {
+        let Some(i) = self.index_of(slot) else {
+            return QueueChange::None;
+        };
+        self.current = Some(slot);
+        self.cursor = i;
+        self.resume = None;
+        QueueChange::Current
     }
 
     /// Where to start the current item when playback starts again.
@@ -186,18 +209,18 @@ impl Queue {
     }
 
     /// Takes each item's gains from `gains_of` its track id, which is `None`
-    /// for a track the library no longer lists. Returns whether any changed.
-    pub fn refresh_gains(&mut self, gains_of: impl Fn(i64) -> Option<Gains>) -> bool {
-        let mut changed = false;
+    /// for a track the library no longer lists.
+    pub fn refresh_gains(&mut self, gains_of: impl Fn(i64) -> Option<Gains>) -> QueueChange {
+        let mut change = QueueChange::None;
         for item in &mut self.items {
             if let Some(gains) = gains_of(item.track_id)
                 && gains != item.replaygain
             {
                 item.replaygain = gains;
-                changed = true;
+                change = QueueChange::Gains;
             }
         }
-        changed
+        change
     }
 
     pub fn set_resume_position(&mut self, slot: SlotId, position: Duration) {
@@ -222,12 +245,12 @@ impl Queue {
 
     /// Replaces the whole queue with `tracks` and makes `tracks[start]`
     /// current. With shuffle on, the new queue is shuffled with that track
-    /// first. Returns the item to play.
+    /// first.
     pub fn replace(
         &mut self,
         tracks: impl IntoIterator<Item = TrackRef>,
         start: usize,
-    ) -> Option<&QueueItem> {
+    ) -> QueueChange {
         self.items = self.new_items(tracks);
         let start = self.items.get(start).map(|item| item.slot);
         self.current = start;
@@ -239,13 +262,16 @@ impl Queue {
             self.original = Some(self.slots());
             self.shuffle_around_current();
         }
-        self.current()
+        QueueChange::Items
     }
 
     /// Inserts `tracks` right after the current item (at the front when
     /// nothing is current).
-    pub fn play_next(&mut self, tracks: impl IntoIterator<Item = TrackRef>) {
+    pub fn play_next(&mut self, tracks: impl IntoIterator<Item = TrackRef>) -> QueueChange {
         let new = self.new_items(tracks);
+        if new.is_empty() {
+            return QueueChange::None;
+        }
         let at = self.insertion_point();
         if let Some(original) = &mut self.original {
             let at = self
@@ -255,17 +281,23 @@ impl Queue {
             original.splice(at..at, new.iter().map(|item| item.slot));
         }
         self.items.splice(at..at, new);
+        QueueChange::Items
     }
 
-    pub fn add(&mut self, tracks: impl IntoIterator<Item = TrackRef>) {
+    pub fn add(&mut self, tracks: impl IntoIterator<Item = TrackRef>) -> QueueChange {
         let new = self.new_items(tracks);
+        if new.is_empty() {
+            return QueueChange::None;
+        }
         if let Some(original) = &mut self.original {
             original.extend(new.iter().map(|item| item.slot));
         }
         self.items.extend(new);
+        QueueChange::Items
     }
 
-    pub fn remove(&mut self, slots: &[SlotId]) {
+    pub fn remove(&mut self, slots: &[SlotId]) -> QueueChange {
+        let before = self.items.len();
         let remove: HashSet<SlotId> = slots.iter().copied().collect();
         let before_cursor = self.items[..self.cursor.min(self.items.len())]
             .iter()
@@ -276,30 +308,45 @@ impl Queue {
         if let Some(original) = &mut self.original {
             original.retain(|slot| !remove.contains(slot));
         }
+        if self.items.len() == before {
+            QueueChange::None
+        } else {
+            QueueChange::Items
+        }
     }
 
     /// Moves `slots` (kept in their queue order) so they sit before the item
     /// that was at index `to`, or at the end when `to` is past the end.
-    pub fn move_to(&mut self, slots: &[SlotId], to: usize) {
+    pub fn move_to(&mut self, slots: &[SlotId], to: usize) -> QueueChange {
+        let before = self.slots();
         let moving: HashSet<SlotId> = slots.iter().copied().collect();
         lists::move_picked(&mut self.items, |_, item| moving.contains(&item.slot), to);
         self.relocate_cursor();
+        if self.slots() == before {
+            QueueChange::None
+        } else {
+            QueueChange::Items
+        }
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self) -> QueueChange {
+        if self.items.is_empty() && self.current.is_none() {
+            return QueueChange::None;
+        }
         self.items.clear();
         if let Some(original) = &mut self.original {
             original.clear();
         }
         self.current = None;
         self.cursor = 0;
+        QueueChange::Items
     }
 
     /// Turning shuffle on puts the current item first and shuffles the rest.
     /// Turning it off restores the order from before, including later edits.
-    pub fn set_shuffle(&mut self, on: bool) {
+    pub fn set_shuffle(&mut self, on: bool) -> QueueChange {
         if on == self.shuffle() {
-            return;
+            return QueueChange::None;
         }
         if on {
             self.original = Some(self.slots());
@@ -313,60 +360,41 @@ impl Queue {
                 .collect();
             self.relocate_cursor();
         }
+        QueueChange::Modes
     }
 
-    /// The item after `slot`. If `slot` was the current item and has been
-    /// removed, this is the item that took its place.
-    pub fn next_after(&self, slot: SlotId) -> Option<&QueueItem> {
-        match self.index_of(slot) {
-            Some(i) => self.items.get(i + 1),
-            None if self.current == Some(slot) => self.items.get(self.cursor),
-            None => None,
-        }
+    /// Whether `slot` plays again when it ends.
+    pub fn repeats(&self, slot: SlotId) -> bool {
+        self.repeat == Repeat::One && self.index_of(slot).is_some()
     }
 
-    pub fn previous_before(&self, slot: SlotId) -> Option<&QueueItem> {
-        let i = self.place_of(slot)?;
-        i.checked_sub(1).and_then(|i| self.items.get(i))
+    /// The items after `slot`, where skipping forward goes: past the last to
+    /// the first, without end, while any repeat is on. If `slot` was the
+    /// current item and has been removed, the first is the one that took its
+    /// place.
+    pub fn after(&self, slot: SlotId) -> impl Iterator<Item = &QueueItem> {
+        let start = match self.index_of(slot) {
+            Some(i) => Some(i + 1),
+            None => self.place_of(slot),
+        };
+        let rest = start.and_then(|i| self.items.get(i..)).unwrap_or_default();
+        let again = match self.repeat {
+            Repeat::All | Repeat::One if start.is_some() => &self.items[..],
+            _ => &[],
+        };
+        rest.iter().chain(again.iter().cycle())
     }
 
-    /// What plays when `slot` ends, as [`Queue::repeat`] has it.
-    pub fn follow_after(&self, slot: SlotId) -> Option<&QueueItem> {
-        match self.repeat {
-            Repeat::Off => self.next_after(slot),
-            Repeat::All => self.wrapping_after(slot),
-            Repeat::One => match self.index_of(slot) {
-                Some(i) => self.items.get(i),
-                // Removed while playing: whatever took its place repeats.
-                None => self.wrapping_after(slot),
-            },
-        }
-    }
-
-    /// Where skipping forward from `slot` goes: past the last item to the
-    /// first while any repeat is on.
-    pub fn skip_after(&self, slot: SlotId) -> Option<&QueueItem> {
-        match self.repeat {
-            Repeat::Off => self.next_after(slot),
-            Repeat::All | Repeat::One => self.wrapping_after(slot),
-        }
-    }
-
-    /// Where skipping back from `slot` goes: before the first item to the
-    /// last while any repeat is on.
-    pub fn skip_before(&self, slot: SlotId) -> Option<&QueueItem> {
-        match self.repeat {
-            Repeat::Off => self.previous_before(slot),
-            Repeat::All | Repeat::One => {
-                self.place_of(slot)?;
-                self.previous_before(slot).or_else(|| self.items.last())
-            }
-        }
-    }
-
-    fn wrapping_after(&self, slot: SlotId) -> Option<&QueueItem> {
-        self.place_of(slot)?;
-        self.next_after(slot).or_else(|| self.items.first())
+    /// The items before `slot`, nearest first, where skipping back goes: past
+    /// the first to the last, without end, while any repeat is on.
+    pub fn before(&self, slot: SlotId) -> impl Iterator<Item = &QueueItem> {
+        let place = self.place_of(slot);
+        let rest = place.and_then(|i| self.items.get(..i)).unwrap_or_default();
+        let again = match self.repeat {
+            Repeat::All | Repeat::One if place.is_some() => &self.items[..],
+            _ => &[],
+        };
+        rest.iter().rev().chain(again.iter().rev().cycle())
     }
 
     /// Where `slot` is, or for the current item since removed, where it was.
@@ -405,7 +433,7 @@ impl Queue {
             queue.cursor = cursor.unwrap_or(0);
             queue.resume = Some((item.slot, resume));
         }
-        queue.set_shuffle(shuffle);
+        let _ = queue.set_shuffle(shuffle);
         queue
     }
 

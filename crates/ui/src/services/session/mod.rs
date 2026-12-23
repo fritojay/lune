@@ -1,12 +1,10 @@
 //! State shared by the UI objects, which each hold their own part of the
 //! window; what they share lives here: the catalog and
-//! current view (UI thread only), and the queue (shared with the output
-//! buffer handler thread through [`EngineQueue`]). Objects that show it
-//! subscribe to its [`Change`]s with [`on_change`].
+//! current view, and the queue. Objects that show it subscribe to its [`Change`]s with [`on_change`].
 //!
 //! This file holds the UI thread's state and its notifications. The rest is
-//! split by the threads that use it: the [`playlists`] (UI thread), the
-//! [`queue`] (UI and the engine's buffer thread), [`saves`] (saved on the
+//! split by the threads that use it: the [`playlists`] and the
+//! [`queue`](mod@queue) (UI thread), [`saves`] (saved on the
 //! library writer's thread), and [`errors`] (any thread). All of it is
 //! re-exported here, so callers use `session::` alone.
 
@@ -30,7 +28,7 @@ pub use self::playlists::{
     create_playlist, edit_playlists, forget_tracks, listed, load_playlists, playlists,
     playlists_loaded,
 };
-pub use self::queue::{EngineQueue, entry, lock_queue, queue_edited, set_gain_source};
+pub use self::queue::{QueueManager, QueuePlayer, queue};
 pub use self::saves::{Save, Saver, finish_saving, save, set_writes};
 use crate::services::ui_thread::UiThread;
 
@@ -49,9 +47,6 @@ pub enum Change {
     Playlists,
     /// Its contents, order, or shuffle. Not the item playing.
     Queue,
-    /// [`forget_tracks`] took tracks out of the queue: the player tells the
-    /// engine and saves it, as after its own edits.
-    QueueForgot,
     Played,
     Browse,
     Columns,

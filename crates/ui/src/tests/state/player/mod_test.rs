@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use lune_engine::EntryId;
+
 use super::*;
 
 #[test]
@@ -47,8 +49,6 @@ impl MediaControls for FakeControls {
     }
 }
 
-/// Shuffle is only turned off: the queue is shared with other tests, which
-/// rely on its order.
 #[test]
 fn the_os_can_change_shuffle_and_repeat_and_is_told_only_of_changes() {
     let told = Rc::new(RefCell::new(Vec::new()));

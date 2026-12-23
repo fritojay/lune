@@ -1,57 +1,80 @@
-use lune_core::Repeat;
+use std::path::PathBuf;
+
+use lune_core::{Gains, Queue, Repeat, TrackRef};
 
 use super::*;
+use crate::test_util::TempDir;
 
+/// Saves are taken in bursts: what is stored is as it was at the last one.
 #[test]
-fn the_queue_is_unlocked_while_a_save_writes_what_it_copied() {
-    let queue = Mutex::new(Queue::default());
-    lock(&queue).set_repeat(Repeat::All);
-    let expected = lock(&queue).cursor_state();
-    let mut written = None;
-    save_from_queue(&queue, Queue::cursor_state, |cursor| {
-        assert!(
-            queue.try_lock().is_ok(),
-            "the queue is locked during the write"
-        );
-        written = Some(*cursor);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(written, Some(expected));
-    save_from_queue(&queue, Queue::clone, |_| {
-        assert!(
-            queue.try_lock().is_ok(),
-            "the queue is locked during the write"
-        );
-        Ok(())
-    })
-    .unwrap();
+fn a_batch_of_saves_stores_the_last_queue_and_the_last_cursor() {
+    let dir = TempDir::new();
+    dir.wav("music/1.wav");
+    dir.wav("music/2.wav");
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    library
+        .scan(
+            &dir.path().join("music"),
+            lune_core::ScanMode::Thorough,
+            |_| {},
+        )
+        .unwrap();
+    let tracks = library.track_list().unwrap();
+    let track = |i: usize| TrackRef {
+        id: tracks[i].id,
+        path: PathBuf::new(),
+        replaygain: Gains::default(),
+    };
+    let queue = |tracks: Vec<TrackRef>, start, repeat| {
+        let mut queue = Queue::default();
+        let _ = queue.replace(tracks, start);
+        let _ = queue.set_repeat(repeat);
+        queue
+    };
+    let old = queue(vec![track(0)], 0, Repeat::One);
+    let new = queue(vec![track(0), track(1)], 0, Repeat::Off);
+    let moved = queue(vec![track(0), track(1)], 1, Repeat::All);
+    let mut saver = Saver::new(&library);
+    let stored = |library: &Library| library.load_queue().unwrap().snapshot();
+
+    saver.write(
+        &mut library,
+        &[
+            Save::Queue(old.snapshot()),
+            Save::Cursor(old.cursor_state()),
+            Save::Queue(new.snapshot()),
+        ],
+    );
+    assert_eq!(stored(&library), new.snapshot(), "the queue came last");
+    saver.write(
+        &mut library,
+        &[
+            Save::Queue(new.snapshot()),
+            Save::TrackChanged(moved.cursor_state()),
+        ],
+    );
+    assert_eq!(stored(&library), moved.snapshot(), "the cursor came last");
+    saver.write(&mut library, &[Save::Cursor(new.cursor_state())]);
+    assert_eq!(stored(&library), new.snapshot(), "only a cursor");
 }
 
 #[test]
 fn only_a_first_busy_save_at_a_track_change_fails_quietly() {
-    // (save, busy, quiet): each row follows the ones before it.
+    // (repeated, busy, quiet): each row follows the ones before it.
     let rows = [
-        (Save::TrackChanged, true, true),
-        (Save::TrackChanged, true, false),
-        (Save::TrackChanged, true, false),
-        (Save::TrackChanged, false, false),
+        (true, true, true),
+        (true, true, false),
+        (true, true, false),
+        (true, false, false),
     ];
     let mut failures = QueueSaveFailures::default();
-    for (i, (save, busy, quiet)) in rows.into_iter().enumerate() {
-        assert_eq!(failures.is_quiet(&save, busy), quiet, "row {i}");
+    for (i, (repeated, busy, quiet)) in rows.into_iter().enumerate() {
+        assert_eq!(failures.is_quiet(repeated, busy), quiet, "row {i}");
     }
     failures.saved();
-    assert!(failures.is_quiet(&Save::TrackChanged, true));
+    assert!(failures.is_quiet(true, true));
 
-    for save in [Save::Cursor, Save::Queue] {
-        let mut failures = QueueSaveFailures::default();
-        assert!(!failures.is_quiet(&save, true));
-    }
     let mut failures = QueueSaveFailures::default();
-    assert!(!failures.is_quiet(&Save::Cursor, true));
-    assert!(
-        !failures.is_quiet(&Save::TrackChanged, true),
-        "after another failure"
-    );
+    assert!(!failures.is_quiet(false, true));
+    assert!(!failures.is_quiet(true, true), "after another failure");
 }

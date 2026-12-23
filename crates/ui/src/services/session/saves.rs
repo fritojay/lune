@@ -4,20 +4,19 @@
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
-use lune_core::{Library, Playlist, Queue};
+use lune_core::{Library, Playlist, QueueCursor, QueueSnapshot};
 
 use super::errors::report_error;
-use super::queue::{lock, queue};
 use crate::services::library::writer::{Write, Writes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Save {
-    Queue,
+    Queue(QueueSnapshot),
     /// Only the current item, shuffle, or repeat changed.
-    Cursor,
+    Cursor(QueueCursor),
     /// Playback moved to another item: a cursor save that the next track
     /// change repeats.
-    TrackChanged,
+    TrackChanged(QueueCursor),
     /// Playback of a track (by id) started.
     Play(i64, SystemTime),
     /// All of them, as they are now.
@@ -63,30 +62,48 @@ impl Saver {
                 }
             }
         }
-        // The most a save in the batch asks for covers the others.
-        let Some(save) = [Save::Queue, Save::Cursor, Save::TrackChanged]
-            .into_iter()
-            .find(|save| batch.contains(save))
-        else {
+        let Some((result, repeated)) = save_queue(library, batch) else {
             return;
-        };
-        let result = if save == Save::Queue {
-            save_from_queue(queue(), Queue::snapshot, |snapshot| {
-                library.save_queue(snapshot)
-            })
-        } else {
-            save_from_queue(queue(), Queue::cursor_state, |cursor| {
-                library.save_queue_cursor(cursor)
-            })
         };
         match result {
             Ok(()) => self.failures.saved(),
-            Err(err) if self.failures.is_quiet(&save, err.is_busy()) => {
+            Err(err) if self.failures.is_quiet(repeated, err.is_busy()) => {
                 tracing::warn!(%err, "could not save the queue position");
             }
             Err(err) => report_error(&format!("The queue could not be saved: {err}")),
         }
     }
+}
+
+/// Writes the last queue save in `batch`, and the last cursor save if it came
+/// later. `None` without either. Also returns whether the next track change
+/// repeats all of it.
+fn save_queue(library: &mut Library, batch: &[Save]) -> Option<(lune_core::Result<()>, bool)> {
+    let mut snapshot = None;
+    let mut cursor = None;
+    let mut repeated = true;
+    for save in batch {
+        match save {
+            Save::Queue(queue) => {
+                snapshot = Some(queue);
+                cursor = None;
+                repeated = false;
+            }
+            Save::Cursor(to) => {
+                cursor = Some(to);
+                repeated = false;
+            }
+            Save::TrackChanged(to) => cursor = Some(to),
+            Save::Play(..) | Save::Playlists(_) => {}
+        }
+    }
+    if snapshot.is_none() && cursor.is_none() {
+        return None;
+    }
+    let result = snapshot
+        .map_or(Ok(()), |queue| library.save_queue(queue))
+        .and_then(|()| cursor.map_or(Ok(()), |cursor| library.save_queue_cursor(cursor)));
+    Some((result, repeated))
 }
 
 fn writes() -> &'static Mutex<Option<Writes>> {
@@ -100,7 +117,7 @@ pub fn set_writes(to: Writes) {
 }
 
 /// Which failed queue saves are only logged: a busy [`Save::TrackChanged`]
-/// is repeated at the next track change, so only a second one in a row is
+/// on its own is repeated at the next track change, so only a second one in a row is
 /// shown. Any other failure is shown, such as the save on quitting, which
 /// nothing repeats.
 #[derive(Default)]
@@ -113,24 +130,11 @@ impl QueueSaveFailures {
         self.failed_before = false;
     }
 
-    fn is_quiet(&mut self, save: &Save, busy: bool) -> bool {
-        let quiet = *save == Save::TrackChanged && busy && !self.failed_before;
+    fn is_quiet(&mut self, repeated: bool, busy: bool) -> bool {
+        let quiet = repeated && busy && !self.failed_before;
         self.failed_before = true;
         quiet
     }
-}
-
-/// Copies what `write` needs out of the queue, then writes it with the lock
-/// released: the database can be busy for seconds (a scan), and the output
-/// buffer handler and the UI need the lock meanwhile.
-fn save_from_queue<T>(
-    queue: &Mutex<Queue>,
-    copy: impl FnOnce(&Queue) -> T,
-    write: impl FnOnce(&T) -> lune_core::Result<()>,
-) -> lune_core::Result<()> {
-    // A statement of its own: a temporary guard lives to the end of its statement.
-    let copied = copy(&lock(queue));
-    write(&copied)
 }
 
 /// Saves the queue, a play, or the playlists on the library writer; bursts
