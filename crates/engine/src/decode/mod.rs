@@ -12,7 +12,7 @@ mod source;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,6 +59,8 @@ enum Wait {
     /// A track plays out of the ring: up to this long, as it may be done
     /// by then.
     For(Duration),
+    /// The ring is full: up to [`RING_FULL_WAIT`], for room in it.
+    ForRoom,
     /// Nothing to do until a command comes.
     UntilCommand,
 }
@@ -162,52 +164,58 @@ impl AudioOutputBufferHandler {
     }
 
     pub(crate) fn run(mut self) {
-        loop {
-            self.update_expecting_data();
-
-            // Commands first, so controls stay responsive.
-            let command = match self.wait() {
-                Wait::Poll => match self.commands.try_recv() {
-                    Ok(c) => Some(c),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => return,
-                },
-                Wait::For(wait) => match self.commands.recv_timeout(wait) {
-                    Ok(c) => Some(c),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                },
-                Wait::UntilCommand => match self.commands.recv() {
-                    Ok(c) => Some(c),
-                    Err(_) => return,
-                },
-            };
-            if let Some(command) = command {
-                if !self.handle(command) {
-                    return;
-                }
-                continue;
+        let mut wait = self.wait();
+        while let Ok(command) = self.receive(wait) {
+            match self.step(command) {
+                Some(next) => wait = next,
+                None => return,
             }
-
-            self.flush_discards();
-            if self.pending_pushed < self.pending.len() {
-                self.push_pending();
-                if self.pending_pushed < self.pending.len() {
-                    // Ring full: wait for room, but wake for commands.
-                    match self.commands.recv_timeout(RING_FULL_WAIT) {
-                        Ok(command) => {
-                            if !self.handle(command) {
-                                return;
-                            }
-                        }
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                    continue;
-                }
-            }
-            self.work();
         }
+    }
+
+    /// The next command, or `None` if none came within `wait`. Fails once
+    /// the player is gone.
+    fn receive(&self, wait: Wait) -> Result<Option<Command>, RecvError> {
+        let timeout = match wait {
+            Wait::Poll => Duration::ZERO,
+            Wait::For(wait) => wait,
+            Wait::ForRoom => RING_FULL_WAIT,
+            Wait::UntilCommand => return self.commands.recv().map(Some),
+        };
+        match self.commands.recv_timeout(timeout) {
+            Ok(command) => Ok(Some(command)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(RecvError),
+        }
+    }
+
+    /// Handles `command`, or without one fills the ring, so controls stay
+    /// responsive. Returns how to wait before the next step, or `None` on
+    /// shutdown.
+    fn step(&mut self, command: Option<Command>) -> Option<Wait> {
+        let has_room = match command {
+            Some(command) => {
+                if !self.handle(command) {
+                    return None;
+                }
+                true
+            }
+            None => self.fill_ring(),
+        };
+        self.update_expecting_data();
+        Some(if has_room { self.wait() } else { Wait::ForRoom })
+    }
+
+    /// Pushes the audio waiting for room, then makes more. Returns false if
+    /// the ring is full.
+    fn fill_ring(&mut self) -> bool {
+        self.flush_discards();
+        self.push_pending();
+        if self.pending_pushed < self.pending.len() {
+            return false;
+        }
+        self.work();
+        true
     }
 
     fn has_work(&self) -> bool {
