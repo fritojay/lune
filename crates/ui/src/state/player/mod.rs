@@ -59,6 +59,26 @@ pub struct Player {
     ui: Option<AnyUiThread<Player>>,
 }
 
+/// Everything the UI shows of a [`Player`], to redraw only once it changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    available: bool,
+    playing: bool,
+    has_track: bool,
+    position: f64,
+    duration: f64,
+    title: String,
+    artist: String,
+    album: String,
+    cover: Option<PathBuf>,
+    current_track_id: Option<i64>,
+    queue_index: Option<usize>,
+    shuffle: bool,
+    repeat: Repeat,
+    volume: f64,
+    muted: bool,
+}
+
 impl Default for Player {
     fn default() -> Self {
         let (volume, muted) = session::volume();
@@ -123,6 +143,26 @@ fn close(player: Engine) -> Option<JoinHandle<()>> {
 }
 
 impl Player {
+    pub fn shown(&self) -> Shown {
+        Shown {
+            available: self.available,
+            playing: self.playing,
+            has_track: self.has_track,
+            position: self.position,
+            duration: self.duration,
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            cover: self.cover.clone(),
+            current_track_id: self.current_track_id,
+            queue_index: self.queue_index,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+            volume: self.volume,
+            muted: self.muted,
+        }
+    }
+
     pub fn available(&self) -> bool {
         self.available
     }

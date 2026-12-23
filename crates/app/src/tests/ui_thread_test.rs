@@ -31,6 +31,30 @@ fn a_call_from_another_thread_runs_on_the_entity_and_redraws_it(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_call_that_changes_nothing_shown_redraws_nothing(cx: &mut TestAppContext) {
+    let counter = cx.new(|cx| Counter {
+        count: 0,
+        ui: Some(GpuiThread::redrawing_changes(cx, |c: &Counter| c.count / 2)),
+    });
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = notified.clone();
+    cx.update(|cx| {
+        cx.observe(&counter, move |_, _| seen.set(seen.get() + 1))
+            .detach()
+    });
+    let ui = counter
+        .read_with(cx, |counter, _| counter.ui.clone())
+        .unwrap();
+    let mut redraws = Vec::new();
+    for count in [0, 0, 1, 2, 2, 5] {
+        ui.invoke(move |counter| counter.count = count);
+        cx.run_until_parked();
+        redraws.push(notified.replace(0));
+    }
+    assert_eq!(redraws, [1, 0, 0, 1, 0, 1], "the first always redraws");
+}
+
+#[gpui::test]
 fn calls_stop_once_the_entity_is_gone(cx: &mut TestAppContext) {
     let counter = cx.new(|cx| Counter {
         count: 0,

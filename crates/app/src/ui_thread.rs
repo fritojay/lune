@@ -1,5 +1,6 @@
 //! gpui's side of [`UiThread`]: other threads queue calls on an entity, and
-//! a task on the main thread runs each one and redraws the entity.
+//! a task on the main thread runs each one and redraws the entity, unless
+//! it is asked to redraw changes only.
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -22,12 +23,33 @@ impl<T> Clone for GpuiThread<T> {
 
 impl<T: 'static> GpuiThread<T> {
     pub fn new(cx: &mut Context<T>) -> Self {
+        Self::redrawing_if(cx, |_| true)
+    }
+
+    /// One whose calls redraw the entity only when they leave `shown`
+    /// different from the last call, for calls that often change nothing.
+    pub fn redrawing_changes<S: PartialEq + 'static>(
+        cx: &mut Context<T>,
+        shown: fn(&T) -> S,
+    ) -> Self {
+        let mut last = None;
+        Self::redrawing_if(cx, move |object| {
+            let now = Some(shown(object));
+            let changed = now != last;
+            last = now;
+            changed
+        })
+    }
+
+    fn redrawing_if(cx: &mut Context<T>, mut changed: impl FnMut(&T) -> bool + 'static) -> Self {
         let (sender, mut calls) = unbounded::<Call<T>>();
         cx.spawn(async move |entity, cx| {
             while let Some(call) = calls.next().await {
                 let ran = entity.update(cx, |object, cx| {
                     call(object);
-                    cx.notify();
+                    if changed(object) {
+                        cx.notify();
+                    }
                 });
                 if ran.is_err() {
                     break;

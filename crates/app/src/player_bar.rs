@@ -1,5 +1,7 @@
-//! The now-playing bar: the track playing, the
-//! transport, the volume and the queue button, and the seek bar.
+//! The now-playing bar: the transport, the volume and the queue button, and
+//! the seek bar. The line above it is [`NowPlayingLine`]'s.
+//!
+//! [`NowPlayingLine`]: crate::now_playing_line::NowPlayingLine
 
 use gpui::{
     Anchor, App, Context, Div, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
@@ -15,7 +17,6 @@ use lune_ui::state::player::Player;
 use crate::icons::icon;
 use crate::slider::slider;
 use crate::theme::Theme;
-use crate::ticker::ticker;
 use crate::tooltip;
 use crate::ui_thread::GpuiThread;
 
@@ -45,9 +46,9 @@ impl PlayerBar {
     /// Opens the audio output and follows playback.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut bar = Self::unopened(cx);
-        // Each call redraws the bar (`GpuiThread`), so there is nothing to sync.
+        // `GpuiThread` redraws the bar, so there is nothing to sync.
         let ui = Part::new(
-            GpuiThread::new(cx),
+            GpuiThread::redrawing_changes(cx, |bar: &Self| bar.player.shown()),
             |bar: &mut Self| &mut bar.player,
             |_| {},
         );
@@ -70,7 +71,8 @@ impl PlayerBar {
         }
     }
 
-    fn heading(&self) -> (SharedString, Option<SharedString>) {
+    /// The track playing, and its artist and album.
+    pub fn heading(&self) -> (SharedString, Option<SharedString>) {
         let player = &self.player;
         if player.has_track() {
             (
@@ -376,7 +378,6 @@ pub fn tool_button(id: &'static str, name: &str, color: Rgba, theme: &Theme) -> 
 impl Render for PlayerBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let (heading, detail) = self.heading();
         let queue_shown = self.queue_shown;
         let queue = tool_button("queue", "queue", theme.text, &theme)
             .when(queue_shown, |b| b.bg(theme.hover()))
@@ -395,22 +396,11 @@ impl Render for PlayerBar {
             .flex_col()
             .gap_1()
             .px(px(10.))
-            .pt(px(8.))
+            .pt_1()
             .pb(px(10.))
-            .border_t_1()
-            .border_color(theme.border)
             .bg(theme.window)
             // Stops a click in the bar from reaching the list behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(ticker(
-                "now-playing",
-                heading,
-                detail,
-                self.player.playing(),
-                &theme,
-                window,
-                cx,
-            ))
             .child(
                 div()
                     .relative()

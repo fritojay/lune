@@ -29,6 +29,7 @@ use crate::menus::{
     ShowLog, ShowPreferences, ShowUnavailable,
 };
 use crate::now_playing_cover::NowPlayingCover;
+use crate::now_playing_line::NowPlayingLine;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
 use crate::preferences::{self, PreferencesState};
@@ -101,6 +102,7 @@ pub struct MainWindow {
     filters: Entity<FilterPane>,
     cover: Entity<NowPlayingCover>,
     tracks: Entity<TrackList>,
+    line: Entity<NowPlayingLine>,
     player: Entity<PlayerBar>,
     queue: Entity<QueuePane>,
     /// The side panes' widths: the track
@@ -138,6 +140,7 @@ impl MainWindow {
         let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), filters.clone(), cx));
         let tracks =
             cx.new(|cx| TrackList::new(filters.clone(), player.clone(), library.clone(), cx));
+        let line = cx.new(|cx| NowPlayingLine::new(&player, cx));
         let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
         cx.observe(&filters, |window, _, cx| window.update_menus(cx))
             .detach();
@@ -157,6 +160,7 @@ impl MainWindow {
             filters,
             cover,
             tracks,
+            line,
             player,
             queue,
             filter_width: layout.filter_pane_width as f32,
@@ -471,6 +475,7 @@ impl Render for MainWindow {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(self.tracks.clone()))
+            .child(self.line.clone())
             .child(self.player.clone());
         let root = div()
             .relative()
