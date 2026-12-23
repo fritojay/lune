@@ -381,3 +381,12 @@ fn an_empty_queue_plays_nothing_and_play_starts_with_the_first_item() {
     let slot = f.current().unwrap();
     assert_eq!(f.told().last(), Some(&Told::Play(slot, Duration::ZERO)));
 }
+
+#[test]
+fn only_the_ui_thread_may_use_the_queue_once_it_is_set() {
+    assert_on(None);
+    let here = thread::current().id();
+    assert_on(Some(&here));
+    let elsewhere = thread::spawn(move || assert_on(Some(&here))).join();
+    assert!(elsewhere.is_err());
+}

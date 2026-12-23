@@ -82,6 +82,7 @@ fn run(started: Instant) -> anyhow::Result<()> {
         Err(err) => bail!("couldn't lock the library: {err}"),
     };
     config::set(config)?;
+    session::set_ui_thread();
     #[cfg(target_os = "linux")]
     lune_pulse_cookie::ensure();
 

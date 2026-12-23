@@ -28,7 +28,7 @@ pub use self::playlists::{
     create_playlist, edit_playlists, forget_tracks, listed, load_playlists, playlists,
     playlists_loaded,
 };
-pub use self::queue::{QueueManager, QueuePlayer, queue};
+pub use self::queue::{QueueManager, QueuePlayer, queue, set_ui_thread};
 pub use self::saves::{Save, Saver, finish_saving, save, set_writes};
 use crate::services::ui_thread::UiThread;
 
