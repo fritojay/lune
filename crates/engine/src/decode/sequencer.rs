@@ -16,8 +16,9 @@ pub(super) struct Sequencer {
     unopened: Option<QueueEntry>,
     /// The entry whose upcoming list was asked for.
     asked: Option<EntryId>,
-    /// The first of the unplayable entries skipped in a row, so a repeating
-    /// queue of them stops after one lap instead of going round forever.
+    /// The first of the unplayable entries skipped since one had audio, so a
+    /// repeating queue of them stops after one lap instead of going round
+    /// forever.
     first_failed: Option<EntryId>,
     /// The upcoming entries that were unplayable: the track after one is
     /// still the right one to have buffered.
@@ -98,9 +99,16 @@ impl Sequencer {
         self.first_failed = None;
     }
 
-    /// The entry opened but had no audio to play.
+    /// The entry couldn't be opened, or had no audio to play.
     pub(super) fn unplayable(&mut self, id: EntryId) {
+        self.first_failed.get_or_insert(id);
         self.failed.insert(id);
+    }
+
+    /// The entry has audio. That it opened doesn't say so.
+    pub(super) fn playable(&mut self, id: EntryId) {
+        self.first_failed = None;
+        self.failed.remove(&id);
     }
 
     /// Goes on after [`Opening::Unfinished`]; `None` if there is nothing to
@@ -110,7 +118,8 @@ impl Sequencer {
         Some(self.open(entry))
     }
 
-    /// Opens what plays once `ended` has ended: itself to repeat it.
+    /// Opens what plays once `ended` has ended: itself to repeat it, unless
+    /// it is unplayable.
     pub(super) fn open_after(&mut self, ended: &QueueEntry) -> Opening {
         if self.repeats(ended.id) {
             self.open(ended.clone())
@@ -154,15 +163,10 @@ impl Sequencer {
             }
             attempts += 1;
             match Source::open(&e.path) {
-                Ok(source) => {
-                    self.first_failed = None;
-                    self.failed.remove(&e.id);
-                    return Opening::Opened(e, source);
-                }
+                Ok(source) => return Opening::Opened(e, source),
                 Err(err) => {
                     tracing::warn!(err = %err, "skipping unplayable track");
-                    self.first_failed.get_or_insert(e.id);
-                    self.failed.insert(e.id);
+                    self.unplayable(e.id);
                 }
             }
         }
@@ -215,7 +219,7 @@ impl Sequencer {
     }
 
     fn repeats(&self, id: EntryId) -> bool {
-        self.upcoming.repeat && self.upcoming.after == id
+        self.upcoming.repeat && self.upcoming.after == id && !self.failed.contains(&id)
     }
 
     fn take_next(&mut self) -> Option<QueueEntry> {

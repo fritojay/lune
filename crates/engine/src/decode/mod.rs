@@ -465,6 +465,7 @@ impl AudioOutputBufferHandler {
     fn decode(&mut self) {
         let decoded = self.decoder.decode(&mut self.ring);
         if let Some(boundary) = decoded.started {
+            self.sequencer.playable(boundary.entry.id);
             let consumed = self.shared.consumed.load(Ordering::Acquire);
             let mut timeline = lock(&self.timeline);
             if let Some(playing) = timeline.playing(consumed) {
@@ -483,7 +484,8 @@ impl AudioOutputBufferHandler {
         let Some(ended) = self.decoder.end_track() else {
             return;
         };
-        if !ended.started {
+        // One sought to its end has no audio left, but isn't unplayable.
+        if !ended.started && ended.offset.is_zero() {
             self.sequencer.unplayable(ended.entry.id);
         }
         if self.gapless {

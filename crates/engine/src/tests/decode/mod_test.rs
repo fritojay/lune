@@ -541,19 +541,90 @@ fn started(event: &Event) -> Option<(u64, u64)> {
     }
 }
 
+/// A file that opens but has no audio.
+fn write_empty(path: &std::path::Path) {
+    write_wav(path, OUT_RATE, 2, 0, 0);
+}
+
 #[test]
 fn a_repeating_queue_of_unplayable_tracks_stops_after_one_lap() {
     let dir = TempDir::new();
-    let missing = (0..3)
-        .map(|i| dir.join(&format!("missing-{i}.wav")))
-        .collect();
-    let queue = Repeating::new(missing, false, true);
-    let mut sim = Sim::new(queue.clone(), 4096);
-    sim.play(0);
-    for _ in 0..4 {
-        sim.pump();
+    let missing = |i: usize| dir.join(&format!("missing-{i}.wav"));
+    let empty = |i: usize| {
+        let path = dir.join(&format!("empty-{i}.wav"));
+        write_empty(&path);
+        path
+    };
+    let queues = [
+        vec![missing(0), missing(1), missing(2)],
+        vec![empty(0)],
+        // Longer than one list.
+        (0..UPCOMING * 2).map(empty).collect(),
+        vec![missing(0), empty(1), missing(2)],
+        vec![empty(0), missing(1), empty(2)],
+    ];
+    for (paths, one, gapless) in queues.iter().flat_map(|paths| {
+        [(true, true), (true, false), (false, true), (false, false)]
+            .map(|(one, gapless)| (paths, one, gapless))
+    }) {
+        let queue = Repeating::new(paths.clone(), one, true);
+        let mut sim = Sim::with_gapless(queue, 4096, gapless);
+        sim.play(0);
+        for _ in 0..50 {
+            sim.pump();
+        }
+        let case = format!("{paths:?}, one {one}, gapless {gapless}");
+        assert!(sim.finished(), "{case}");
+        let play = PlayId(1);
+        assert_eq!(sim.sent.last(), Some(&Event::Ended { play }), "{case}");
     }
-    assert!(sim.finished());
+}
+
+#[test]
+fn a_repeated_track_without_audio_gives_way_to_the_next() {
+    let dir = TempDir::new();
+    let (empty, good) = (dir.join("empty.wav"), dir.join("good.wav"));
+    write_empty(&empty);
+    write_wav(&good, OUT_RATE, 2, 0, 5_000);
+    for one in [true, false] {
+        let mut sim = Sim::new(
+            Repeating::new(vec![empty.clone(), good.clone()], one, true),
+            4096,
+        );
+        sim.play(0);
+        // The one with audio goes on repeating, past the other each time.
+        while sim.captured < 12_000 {
+            sim.pump();
+            sim.render(256);
+        }
+        let heard: Vec<_> = sim
+            .sent
+            .iter()
+            .filter_map(started)
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(heard, [1, 1, 1], "one {one}");
+        assert_eq!(sim.silence, 0, "one {one}");
+    }
+}
+
+#[test]
+fn a_repeated_track_sought_to_its_end_plays_again() {
+    let dir = TempDir::new();
+    let path = dir.join("a.wav");
+    write_wav(&path, OUT_RATE, 2, 0, 48_000);
+    for one in [true, false] {
+        let mut sim = Sim::new(Repeating::new(vec![path.clone()], one, true), 4096);
+        sim.play(0);
+        sim.pump();
+        sim.render(256);
+        sim.command(Command::Seek(Duration::from_secs(1)));
+        while sim.captured < 10_000 {
+            assert!(!sim.finished(), "one {one}");
+            sim.pump();
+            sim.render(256);
+        }
+    }
 }
 
 /// The app waits for it, to know that nothing plays.
