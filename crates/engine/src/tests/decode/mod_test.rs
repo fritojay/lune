@@ -1064,3 +1064,53 @@ fn a_new_list_that_agrees_with_what_is_buffered_decodes_nothing_again() {
     let playthroughs: Vec<u64> = sim.sent.iter().filter_map(started).map(|s| s.1).collect();
     assert_eq!(playthroughs, (1..=11).collect::<Vec<_>>());
 }
+
+/// Pumps until the ring is full, or holds all there is.
+fn fill(sim: &mut Sim) {
+    while sim.wait == Wait::Poll {
+        sim.pump();
+    }
+}
+
+#[test]
+fn a_full_ring_is_refilled_as_soon_as_a_discard_empties_it() {
+    let dir = TempDir::new();
+    let (a, b, c) = (dir.join("a.wav"), dir.join("b.wav"), dir.join("c.wav"));
+    for path in [&a, &b, &c] {
+        write_wav(path, OUT_RATE, 2, 0, 20_000);
+    }
+    let queue = Arc::new(VecQueue::from_paths([a, b, c.clone()]));
+    let mut sim = Sim::new(queue.clone(), 30_000);
+    sim.play(0);
+    fill(&mut sim);
+    assert_eq!(sim.handler.until_room(), RING_FULL_WAIT);
+
+    // The ring is still full of what the output is about to discard.
+    sim.command(Command::Seek(Duration::from_millis(100)));
+    fill(&mut sim);
+    assert_eq!(sim.handler.until_room(), SHORTEST_WAIT);
+    sim.render(256);
+    fill(&mut sim);
+    assert_eq!(sim.handler.until_room(), RING_FULL_WAIT);
+
+    // b leaves the queue, and its audio the ring once a has played.
+    queue.set(vec![queue.first().unwrap(), QueueEntry::new(EntryId(2), c)]);
+    sim.queue_changed();
+    fill(&mut sim);
+    let silence = sim.silence;
+    for _ in 0..200 {
+        // As long as the handler would wait, in callbacks of 1 ms.
+        let wait = sim.handler.until_room();
+        for _ in 0..wait.as_millis() {
+            sim.render(48);
+        }
+        sim.pump();
+        fill(&mut sim);
+        if sim.playing == EntryId(2) {
+            break;
+        }
+    }
+    assert_eq!(sim.playing, EntryId(2));
+    let gap = frames_to_duration(sim.silence - silence, OUT_RATE);
+    assert!(gap <= SHORTEST_WAIT, "{gap:?}");
+}

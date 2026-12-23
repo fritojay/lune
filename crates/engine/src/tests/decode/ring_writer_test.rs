@@ -1,6 +1,7 @@
 use rtrb::RingBuffer;
 
 use super::*;
+use crate::output::Renderer;
 
 #[test]
 fn discards_that_do_not_fit_are_kept_in_order_and_pushed_later() {
@@ -20,4 +21,23 @@ fn discards_that_do_not_fit_are_kept_in_order_and_pushed_later() {
         writer.push();
     }
     assert!(discards.pop().is_err());
+}
+
+#[test]
+fn the_silence_after_a_discard_is_expected_as_soon_as_the_output_applies_it() {
+    let discards: [fn(&mut RingWriter); 2] = [RingWriter::discard_all, |w| w.discard_from(4)];
+    for (kept, discard) in [0, 4].into_iter().zip(discards) {
+        let shared = Arc::new(Shared::new());
+        let (ring, samples) = RingBuffer::new(64);
+        let (discards_tx, discards_rx) = RingBuffer::new(4);
+        let (wake, _wakes) = Waker::detached();
+        let mut writer = RingWriter::new(2, Arc::clone(&shared), ring, discards_tx, wake);
+        let mut renderer = Renderer::new(samples, discards_rx, 2, Arc::clone(&shared));
+        writer.pending().extend([0.5; 16]);
+        writer.push();
+        shared.expecting_data.store(true, Ordering::Release);
+        discard(&mut writer);
+        assert_eq!(renderer.render(&mut [0.0; 32]), kept);
+        assert_eq!(shared.underruns.load(Ordering::Relaxed), 0);
+    }
 }

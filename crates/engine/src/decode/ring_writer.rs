@@ -17,6 +17,9 @@ pub(super) struct RingWriter {
     discards: Producer<DiscardRange>,
     /// Discards that didn't fit in their ring yet (kept in order).
     pending_discards: VecDeque<DiscardRange>,
+    /// The discards the renderer may not have applied yet, as one range. What
+    /// they cover still takes up room in the ring.
+    discarding: DiscardRange,
     /// Woken after a discard is pushed (a stream asleep while paused must
     /// still apply it, or the status keeps showing the discarded audio) and
     /// when audio first arrives after one.
@@ -47,6 +50,7 @@ impl RingWriter {
             ring,
             discards,
             pending_discards: VecDeque::new(),
+            discarding: DiscardRange::default(),
             wake,
             written: 0,
             pending: Vec::new(),
@@ -77,8 +81,18 @@ impl RingWriter {
             .saturating_sub(self.shared.consumed.load(Ordering::Acquire))
     }
 
+    /// Also until the renderer has applied a discard: a full ring takes only
+    /// a little new audio before that.
     pub(super) fn refilling(&self) -> bool {
-        self.refilling
+        self.refilling || self.until_discard().is_some()
+    }
+
+    /// Frames left to play before the renderer applies a discard, which makes
+    /// room in the ring. `None` if there is none to apply.
+    pub(super) fn until_discard(&self) -> Option<u64> {
+        let consumed = self.shared.consumed.load(Ordering::Acquire);
+        let DiscardRange { from, to } = self.discarding;
+        (consumed < to).then(|| from.saturating_sub(consumed))
     }
 
     /// Silence is expected until new audio reaches the ring, whose first
@@ -94,7 +108,6 @@ impl RingWriter {
     }
 
     pub(super) fn discard_all(&mut self) {
-        self.refilling = true;
         self.discard(0);
         self.pending.clear();
         self.pending_pushed = 0;
@@ -104,7 +117,6 @@ impl RingWriter {
     /// track before `from` may still be waiting in `pending`. Those frames
     /// are kept; only what lies at or after `from` is dropped.
     pub(super) fn discard_from(&mut self, from: u64) {
-        self.refilling = true;
         self.discard(from);
         self.pending.drain(..self.pending_pushed);
         self.pending_pushed = 0;
@@ -115,11 +127,18 @@ impl RingWriter {
     }
 
     fn discard(&mut self, from: u64) {
+        self.refilling = true;
+        // Before the callback sees the discard: opening or seeking what plays
+        // instead can take a while, and the silence until then is no underrun.
+        self.shared.expecting_data.store(false, Ordering::Release);
         if self.written > from {
-            self.pending_discards.push_back(DiscardRange {
-                from,
-                to: self.written,
-            });
+            let to = self.written;
+            let earliest = match self.until_discard() {
+                Some(_) => from.min(self.discarding.from),
+                None => from,
+            };
+            self.discarding = DiscardRange { from: earliest, to };
+            self.pending_discards.push_back(DiscardRange { from, to });
         }
         self.push_discards();
     }

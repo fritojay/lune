@@ -73,7 +73,7 @@ enum Wait {
     /// A track plays out of the ring: up to this long, as it may be done, or
     /// the next one heard, by then.
     For(Duration),
-    /// The ring is full: up to [`RING_FULL_WAIT`], for room in it.
+    /// The ring is full: [`AudioOutputBufferHandler::until_room`].
     ForRoom,
     /// Nothing to do until a command comes.
     UntilCommand,
@@ -158,7 +158,7 @@ impl AudioOutputBufferHandler {
         let timeout = match wait {
             Wait::Poll => Duration::ZERO,
             Wait::For(wait) => wait,
-            Wait::ForRoom => self.until_next_heard().unwrap_or(RING_FULL_WAIT),
+            Wait::ForRoom => self.until_room(),
             Wait::UntilCommand => return self.commands.recv().map(Some),
         };
         match self.commands.recv_timeout(timeout) {
@@ -265,6 +265,21 @@ impl AudioOutputBufferHandler {
             },
             None => Event::Ended { play },
         });
+    }
+
+    /// How long to wait with the ring full: up to [`RING_FULL_WAIT`], or less
+    /// if another track is heard before, or a discard empties the ring. What
+    /// plays instead must be pushed at once then, or there is a gap.
+    fn until_room(&self) -> Duration {
+        let discard = self
+            .ring
+            .until_discard()
+            .map(|left| frames_to_duration(left, self.spec.rate));
+        self.until_next_heard()
+            .into_iter()
+            .chain(discard)
+            .fold(RING_FULL_WAIT, Duration::min)
+            .max(SHORTEST_WAIT)
     }
 
     /// How long until another track may be heard, or playback ends, up to
