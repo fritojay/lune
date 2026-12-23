@@ -32,6 +32,21 @@ impl Harness {
         dir.path().join("cache/thumbnails")
     }
 
+    fn options(dir: &TempDir, store: &Store) -> Options {
+        Options {
+            db_path: Self::db(dir),
+            folders: store.startup_folders(),
+            thumbnail_dir: None,
+            startup_scan: StartupScan::from_settings(store.settings()),
+            sort_order: store.settings().sort_order,
+        }
+    }
+
+    /// As `folder`'s watcher reports a change.
+    fn changed(&self, folder: PathBuf, dirs: Vec<PathBuf>) {
+        let _ = self.service.events.send(Event::Changed { folder, dirs });
+    }
+
     fn start(dir: TempDir) -> Self {
         Self::start_with_clock(dir, &FakeClock::default())
     }
@@ -66,16 +81,17 @@ impl Harness {
         let clock = clock.clone();
         let store = Store::load(Self::config(&dir));
         let service = LibraryService::start(
-            Self::db(&dir),
-            store.startup_folders(),
-            Some(Self::thumbnails(&dir)),
-            StartupScan::from_settings(store.settings()),
-            store.settings().sort_order,
-            publish_delay,
-            stall_deadline,
-            move || clock.now(),
-            watch,
-            resolve,
+            Options {
+                thumbnail_dir: Some(Self::thumbnails(&dir)),
+                ..Self::options(&dir, &store)
+            },
+            Environment {
+                now: Box::new(move || clock.now()),
+                publish_delay,
+                stall_deadline,
+                watch,
+                resolve,
+            },
             move |u| {
                 let _ = tx.send(u);
             },
@@ -229,7 +245,7 @@ fn adding_a_folder_lists_it_and_scans_it() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.folders(), [(a, None)]);
     assert_eq!(h.library_size(), 2);
 }
@@ -243,8 +259,8 @@ fn once_the_writer_ends_the_error_is_shown_and_the_library_still_goes_idle() {
     h.service.writes().close();
     h.wait_for(|u| matches!(u, Update::Error(_)).then_some(()));
 
-    h.service.send(Job::ForgetAllMissing);
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::ForgetAllMissing);
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.folders(), [(a, None)]);
     h.wait_for(|u| match u {
         u if is_scanning(&u) => panic!("scanned with no writer to save it"),
@@ -259,10 +275,10 @@ fn adding_a_folder_twice_changes_nothing_the_second_time() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.library_size(), 2);
     h.idle();
-    h.service.send(Job::AddFolder(a.join("Artist")));
+    h.service.send(Request::AddFolder(a.join("Artist")));
     h.wait_for(|u| match u {
         Update::Library(_) => panic!("nothing should have changed"),
         Update::Status(None) => Some(()),
@@ -277,14 +293,14 @@ fn removing_a_folder_drops_its_tracks() {
     let h = Harness::start(dir);
     h.idle();
     // One at a time: sent together, they may or may not land in one batch.
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.library_size(), 2);
     h.idle();
-    h.service.send(Job::AddFolder(b.clone()));
+    h.service.send(Request::AddFolder(b.clone()));
     let before = h.library();
     assert_eq!(before.len(), 3);
     h.idle();
-    h.service.send(Job::RemoveFolder(a));
+    h.service.send(Request::RemoveFolder(a));
     let folders: Vec<PathBuf> = h.folders().into_iter().map(|(path, _)| path).collect();
     assert_eq!(folders, [b]);
     let deleted = h.deleted();
@@ -301,7 +317,7 @@ fn removing_unavailable_tracks_names_the_ones_deleted() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     assert_eq!(h.library_size(), 2);
     h.idle();
     h.dir.remove_dir("a/Artist");
@@ -312,13 +328,13 @@ fn removing_unavailable_tracks_names_the_ones_deleted() {
     h.idle();
 
     h.service
-        .send(Job::ForgetMissing(vec![missing[0].id, i64::MAX]));
+        .send(Request::ForgetMissing(vec![missing[0].id, i64::MAX]));
     assert_eq!(h.deleted(), [missing[0].id]);
     h.idle();
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     assert_eq!(h.deleted(), [missing[1].id]);
     h.idle();
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     h.wait_for(|u| match u {
         Update::Deleted(ids) => panic!("nothing was left to delete: {ids:?}"),
         Update::Status(None) => Some(()),
@@ -376,7 +392,7 @@ fn files_added_to_and_removed_from_a_watched_folder_show_up() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     assert_eq!(h.library_size(), 2);
     h.idle();
 
@@ -400,7 +416,7 @@ fn watching_a(publish_delay: Duration) -> (Harness, PathBuf) {
     let a = dir.path().join("a");
     let h = Harness::start_with(dir, &FakeClock::default(), publish_delay);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.library_size(), 2);
     h.idle();
     (h, a.join("New"))
@@ -409,16 +425,13 @@ fn watching_a(publish_delay: Duration) -> (Harness, PathBuf) {
 /// Adds track `n` under `a/New` and sends the watcher's rescan of it.
 fn watched_change(h: &Harness, new: &Path, n: usize) {
     h.dir.wav(&format!("a/New/{n}.wav"));
-    h.service.send(Job::Rescan {
-        folder: h.dir.path().join("a"),
-        dirs: vec![new.to_path_buf()],
-    });
+    h.changed(h.dir.path().join("a"), vec![new.to_path_buf()]);
 }
 
 #[test]
 fn watched_changes_wait_and_a_job_the_user_starts_sends_them_together_at_once() {
     const CHANGES: usize = 3;
-    // Longer than the test waits, so only the job can send them.
+    // Longer than the test waits, so only the request can send them.
     let (h, new) = watching_a(WAIT * 2);
     let started = format!("Scanning {} (1/2): checking folders", new.display());
     for n in 0..CHANGES {
@@ -431,7 +444,7 @@ fn watched_changes_wait_and_a_job_the_user_starts_sends_them_together_at_once() 
         });
     }
     // Finds nothing new itself.
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     assert_eq!(h.library_size(), 2 + CHANGES);
     h.wait_for(|u| match u {
         Update::Library(catalog) => panic!("sent again: {}", catalog.len()),
@@ -469,12 +482,9 @@ fn watched_changes_that_keep_coming_are_sent_while_they_do() {
     }
 }
 
-/// Sends a job that changes nothing, so the library thread checks the clock.
+/// Sends a request that changes nothing, so the library thread checks the clock.
 fn wake_up(h: &Harness) {
-    h.service.send(Job::Rescan {
-        folder: PathBuf::new(),
-        dirs: Vec::new(),
-    });
+    h.changed(PathBuf::new(), Vec::new());
 }
 
 fn wake(h: &Harness) {
@@ -497,12 +507,12 @@ fn the_folders_are_rescanned_once_the_rescan_is_due() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     h.idle();
 
     clock.advance(RESCAN_EVERY - Duration::from_secs(1));
     wake(&h);
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     h.wait_for(|u| match u {
         u if is_scanning(&u) => panic!("rescanned early"),
         Update::Status(None) => Some(()),
@@ -511,7 +521,7 @@ fn the_folders_are_rescanned_once_the_rescan_is_due() {
 
     clock.advance(Duration::from_secs(1));
     // The thread now rechecks the clock every second, so the rescan may start
-    // before this job arrives; waiting for idle here could skip it.
+    // before this request arrives; waiting for idle here could skip it.
     wake_up(&h);
     h.wait_for(|u| is_scanning(&u).then_some(()));
     h.idle();
@@ -524,15 +534,15 @@ fn a_rescan_all_postpones_the_periodic_rescan() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     h.idle();
 
     clock.advance(RESCAN_EVERY / 2);
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     h.idle();
     clock.advance(RESCAN_EVERY / 2);
     wake(&h);
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     h.wait_for(|u| match u {
         u if is_scanning(&u) => panic!("the rescan all should have reset the timer"),
         Update::Status(None) => Some(()),
@@ -540,7 +550,7 @@ fn a_rescan_all_postpones_the_periodic_rescan() {
     });
 }
 
-/// The scans that start, by status, until the thread is idle, after a job
+/// The scans that start, by status, until the thread is idle, after a request
 /// that only wakes it.
 fn scans_started_on_waking(h: &Harness) -> Vec<String> {
     wake_up(h);
@@ -563,10 +573,10 @@ fn each_folder_is_rescanned_a_day_after_its_own_last_scan() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     h.idle();
     clock.advance(RESCAN_EVERY / 2);
-    h.service.send(Job::AddFolder(b.clone()));
+    h.service.send(Request::AddFolder(b.clone()));
     h.idle();
 
     clock.advance(RESCAN_EVERY / 2);
@@ -588,13 +598,10 @@ fn a_scan_inside_a_folder_leaves_its_rescan_due() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     h.idle();
     clock.advance(RESCAN_EVERY / 2);
-    h.service.send(Job::Rescan {
-        folder: a.clone(),
-        dirs: vec![a.join("Artist")],
-    });
+    h.changed(a.clone(), vec![a.join("Artist")]);
     h.idle();
 
     clock.advance(RESCAN_EVERY / 2);
@@ -770,7 +777,7 @@ fn a_scan_of_a_directory_inside_a_folder_records_no_scan_of_the_folder() {
     let a = dir.path().join("a");
     let h = Harness::start_with(dir, &clock, Duration::ZERO);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.library_size(), 2);
     h.idle();
     let folder_scan = |h: &Harness| {
@@ -800,7 +807,7 @@ fn a_job_runs_while_a_scan_runs_and_the_scan_goes_on() {
         matches!(&u, Update::Status(Some(s)) if scanning(s, &a) && s.contains("reading tags"))
             .then_some(())
     });
-    h.service.send(Job::RemoveFolder(b));
+    h.service.send(Request::RemoveFolder(b));
     assert_eq!(h.deleted().len(), 1, "b's track, while a's scan waits");
     drop(release);
     h.idle();
@@ -822,13 +829,10 @@ fn unavailable_tracks_can_be_forgotten_one_at_a_time_or_all_at_once() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     h.idle();
     h.dir.remove_dir("a/Artist");
-    h.service.send(Job::Rescan {
-        folder: h.dir.path().join("a"),
-        dirs: vec![h.dir.path().join("a")],
-    });
+    h.changed(h.dir.path().join("a"), vec![h.dir.path().join("a")]);
     let missing = missing_ids(&h);
     assert_eq!(missing.len(), 2);
     h.idle();
@@ -839,11 +843,11 @@ fn unavailable_tracks_can_be_forgotten_one_at_a_time_or_all_at_once() {
         .unwrap()[0]
         .id;
     h.service
-        .send(Job::ForgetMissing(vec![missing[0], present]));
+        .send(Request::ForgetMissing(vec![missing[0], present]));
     assert_eq!(missing_ids(&h), missing[1..]);
     h.idle();
 
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     assert!(missing_ids(&h).is_empty());
     h.idle();
     assert_eq!(
@@ -864,9 +868,9 @@ fn unavailable_tracks_are_removed_while_watching_is_still_being_set_up() {
     dir.remove_dir("a/Artist");
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let held: Watch = Arc::new(move |folder: &Path, jobs| {
+    let held: Watch = Arc::new(move |folder: &Path, changed| {
         let _ = released.lock().unwrap().recv();
-        watch_folder(folder, jobs)
+        watch_folder(folder, changed)
     });
     let h = Harness::start_watching_with(dir, &FakeClock::default(), PUBLISH_DELAY, held);
     let mut missing = h.wait_for(|u| match u {
@@ -877,7 +881,7 @@ fn unavailable_tracks_are_removed_while_watching_is_still_being_set_up() {
     });
     h.wait_for(|u| matches!(&u, Update::Status(Some(s)) if is_watch_status(s)).then_some(()));
 
-    h.service.send(Job::ForgetAllMissing);
+    h.service.send(Request::ForgetAllMissing);
     let mut deleted = h.deleted();
     missing.sort_unstable();
     deleted.sort_unstable();
@@ -893,9 +897,9 @@ fn unavailable_tracks_are_removed_while_watching_is_still_being_set_up() {
 fn start_with_watching_held(dir: TempDir) -> (Harness, Sender<()>) {
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let held: Watch = Arc::new(move |folder: &Path, jobs| {
+    let held: Watch = Arc::new(move |folder: &Path, changed| {
         let _ = released.lock().unwrap().recv();
-        watch_folder(folder, jobs)
+        watch_folder(folder, changed)
     });
     let h = Harness::start_watching_with(dir, &FakeClock::default(), PUBLISH_DELAY, held);
     (h, release)
@@ -907,7 +911,7 @@ fn removing_a_folder_does_not_wait_for_its_watch_setup() {
     prescanned(&dir, &["a", "b"]);
     let (h, release) = start_with_watching_held(dir);
     h.wait_for(|u| matches!(&u, Update::Status(Some(s)) if is_watch_status(s)).then_some(()));
-    h.service.send(Job::RemoveFolder(b));
+    h.service.send(Request::RemoveFolder(b));
     assert_eq!(
         h.deleted().len(),
         1,
@@ -967,7 +971,7 @@ fn adding_a_folder_reports_setting_up_watching_before_scanning() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     let first = h.wait_for(|u| match u {
         Update::Status(Some(s)) => Some(s),
         _ => None,
@@ -983,9 +987,9 @@ fn removing_the_last_folder_reports_no_status() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     h.idle();
-    h.service.send(Job::RemoveFolder(a));
+    h.service.send(Request::RemoveFolder(a));
     h.wait_for(|u| match u {
         Update::Status(Some(s)) => panic!("unexpected status {s:?}"),
         Update::Status(None) => Some(()),
@@ -999,7 +1003,7 @@ fn adding_a_folder_reports_how_many_tags_are_left_to_read() {
     let a = dir.path().join("a");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     h.wait_for(|u| match u {
         Update::Status(Some(s)) if s.contains("reading tags, 0 of 2") => Some(()),
         _ => None,
@@ -1033,7 +1037,7 @@ fn adding_a_folder_lists_it_unscanned_then_scanned() {
     clock.advance(Duration::from_secs(100));
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.folders(), [(a.clone(), None)]);
     assert_eq!(h.folders(), [(a, Some(at(100)))]);
 }
@@ -1055,7 +1059,7 @@ fn a_rescan_all_updates_every_folder_and_survives_a_restart() {
     h.idle();
 
     clock.advance(Duration::from_secs(50));
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     let scanned = [(a.clone(), Some(at(150))), (b.clone(), Some(at(150)))];
     // Each folder's time is sent as its scan ends.
     assert_eq!(
@@ -1079,17 +1083,14 @@ fn rescanning_a_directory_inside_a_folder_leaves_its_time_alone() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     h.idle();
 
     let inside = a.join("Artist");
     // A missing directory would be rescanned through its folder instead.
     assert!(inside.is_dir());
     clock.advance(Duration::from_secs(10));
-    h.service.send(Job::Rescan {
-        folder: a.clone(),
-        dirs: vec![inside],
-    });
+    h.changed(a.clone(), vec![inside]);
     h.wait_for(|u| match u {
         Update::Folders(_) => panic!("only a scan of the whole folder counts"),
         Update::Status(None) => Some(()),
@@ -1128,7 +1129,7 @@ fn a_folder_unavailable_at_startup_is_watched_once_it_is_scanned() {
     h.idle();
 
     // Still missing: nothing to watch, so no retry.
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     h.wait_for(|u| match u {
         Update::Status(Some(status)) => {
             assert!(!is_watch_status(&status), "{status}");
@@ -1139,7 +1140,7 @@ fn a_folder_unavailable_at_startup_is_watched_once_it_is_scanned() {
     });
 
     h.dir.wav("unmounted/1.wav");
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     assert_eq!(h.library_size(), 1);
     h.idle();
 
@@ -1199,7 +1200,7 @@ fn a_folder_that_cant_be_watched_is_tried_once_at_startup_and_again_by_the_next_
             attempts
         };
         let at_startup = watch_attempts();
-        h.service.send(Job::RescanAll);
+        h.service.send(Request::RescanAll);
         let by_the_next_scan = watch_attempts();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
@@ -1218,16 +1219,16 @@ fn a_removed_folder_added_again_starts_unscanned() {
     clock.advance(Duration::from_secs(100));
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.folders(), [(a.clone(), None)]);
     assert_eq!(h.folders(), [(a.clone(), Some(at(100)))]);
     h.idle();
 
-    h.service.send(Job::RemoveFolder(a.clone()));
+    h.service.send(Request::RemoveFolder(a.clone()));
     assert_eq!(h.folders(), []);
     h.idle();
     clock.advance(Duration::from_secs(50));
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(h.folders(), [(a.clone(), None)]);
     assert_eq!(h.folders(), [(a, Some(at(150)))]);
 }
@@ -1239,7 +1240,7 @@ fn the_periodic_rescan_updates_the_folder_times() {
     let clock = FakeClock::default();
     let h = Harness::start_with_clock(dir, &clock);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     h.idle();
 
     clock.advance(RESCAN_EVERY);
@@ -1277,7 +1278,7 @@ fn what_a_scan_left_out_is_listed_not_reported_as_an_error() {
     let resolved_a = std::fs::canonicalize(&a).unwrap();
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     let left_out = left_out_of(&h, 2);
     assert_eq!(
         left_out[0],
@@ -1294,14 +1295,14 @@ fn what_a_scan_left_out_is_listed_not_reported_as_an_error() {
 
     // Gone from disk, a rescan takes it off the list.
     h.dir.remove_dir("a/sub");
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     assert_eq!(left_out_of(&h, 1)[0].path, resolved_a.join("link.wav"));
 
     // Removed, the folder takes what it left out with it; added back, it
     // lists it again.
-    h.service.send(Job::RemoveFolder(a.clone()));
+    h.service.send(Request::RemoveFolder(a.clone()));
     left_out_of(&h, 0);
-    h.service.send(Job::AddFolder(a.clone()));
+    h.service.send(Request::AddFolder(a.clone()));
     assert_eq!(left_out_of(&h, 1)[0].path, resolved_a.join("link.wav"));
 }
 
@@ -1320,12 +1321,12 @@ fn removing_a_folder_that_links_into_another_keeps_what_the_other_left_out() {
     let linked = std::fs::canonicalize(&a).unwrap().join("sub/link.wav");
     let h = Harness::start(dir);
     h.idle();
-    h.service.send(Job::AddFolder(a));
+    h.service.send(Request::AddFolder(a));
     left_out_of(&h, 1);
-    h.service.send(Job::AddFolder(b.clone()));
-    h.service.send(Job::RemoveFolder(b));
+    h.service.send(Request::AddFolder(b.clone()));
+    h.service.send(Request::RemoveFolder(b));
     // Neither changes the list, so the next one sent is what `c` adds to it.
-    h.service.send(Job::AddFolder(c));
+    h.service.send(Request::AddFolder(c));
     let left_out = left_out_of(&h, 2);
     assert_eq!(left_out[0].path, linked, "{left_out:?}");
 }
@@ -1342,16 +1343,11 @@ fn start_holding(
     let released = Mutex::new(Some(released));
     let store = Store::load(Harness::config(&dir));
     let service = LibraryService::start(
-        Harness::db(&dir),
-        store.startup_folders(),
-        None,
-        StartupScan::from_settings(store.settings()),
-        store.settings().sort_order,
-        PUBLISH_DELAY,
-        STALL_DEADLINE,
-        SystemTime::now,
-        Arc::new(|_: &Path, _| Err(CoreError::Watch("not watched in this test".into()))),
-        Arc::new(|folder: &Path| std::fs::canonicalize(folder)),
+        Harness::options(&dir, &store),
+        Environment {
+            watch: Arc::new(|_: &Path, _| Err(CoreError::Watch("not watched in this test".into()))),
+            ..Environment::default()
+        },
         move |u| {
             let held = matches!(&u, Update::Status(Some(status)) if hold(status));
             let _ = tx.send(u);
@@ -1398,7 +1394,7 @@ fn removing_a_folder_stops_its_scan_and_the_other_folders_are_scanned_after() {
         matches!(&u, Update::Status(Some(s)) if scanning(s, &a_shown) && s.contains("reading tags"))
             .then_some(())
     });
-    h.service.send(Job::RemoveFolder(a.clone()));
+    h.service.send(Request::RemoveFolder(a.clone()));
     drop(release);
 
     let folders = h.wait_for(|u| match u {
@@ -1435,10 +1431,7 @@ fn a_watched_change_waits_for_the_running_scan_instead_of_stopping_it() {
         matches!(&u, Update::Status(Some(s)) if scanning(s, &a_shown) && s.contains("reading tags"))
             .then_some(())
     });
-    h.service.send(Job::Rescan {
-        folder: b.clone(),
-        dirs: vec![b.clone()],
-    });
+    h.changed(b.clone(), vec![b.clone()]);
     drop(release);
 
     let mut size = None;
@@ -1473,7 +1466,7 @@ fn tracks_a_scan_marks_missing_show_up_after_a_job_sent_during_it() {
         matches!(&u, Update::Status(Some(s)) if scanning(s, &a_shown) && s.contains("reading tags"))
             .then_some(())
     });
-    h.service.send(Job::ForgetMissing(Vec::new()));
+    h.service.send(Request::ForgetMissing(Vec::new()));
     drop(release);
 
     let size = h.wait_for(|u| match u {
@@ -1497,7 +1490,7 @@ fn rescan_now_sent_again_and_again_scans_each_folder_once() {
     });
     // a's thorough startup scan is running and b's is queued.
     for _ in 0..10 {
-        h.service.send(Job::RescanAll);
+        h.service.send(Request::RescanAll);
     }
     drop(release);
     let mut started = Vec::new();
@@ -1534,8 +1527,8 @@ fn a_folder_added_while_a_removed_one_is_pruned_keeps_the_tracks_they_share() {
     let h = Harness::start(dir);
     h.idle();
 
-    h.service.send(Job::RemoveFolder(a));
-    h.service.send(Job::AddFolder(music.clone()));
+    h.service.send(Request::RemoveFolder(a));
+    h.service.send(Request::AddFolder(music.clone()));
     h.wait_for(|u| match u {
         Update::Status(Some(s)) if scanning(&s, &music) => {
             panic!("scanned before the prune it would undo: {s}")
@@ -1646,7 +1639,7 @@ fn stored_tracks(h: &Harness) -> Vec<ListTrack> {
 fn a_is_scanned_while_b_is_stuck(h: &Harness, a: &Path, b: &Path) {
     let tracks = stored_tracks(h).len();
     h.dir.wav("a/New/1.wav");
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     let mut a_scanned = false;
     h.wait_for(|u| match u {
         Update::Status(Some(s)) if scanning(&s, a) => {
@@ -1687,11 +1680,11 @@ fn removing_a_folder_whose_scan_is_stuck_lets_the_others_be_scanned() {
     held.stuck
         .recv_timeout(WAIT)
         .expect("b's scan never started");
-    h.service.send(Job::RemoveFolder(b));
+    h.service.send(Request::RemoveFolder(b));
     h.deleted();
     let tracks = stored_tracks(&h).len();
     h.dir.wav("a/New/1.wav");
-    h.service.send(Job::RescanAll);
+    h.service.send(Request::RescanAll);
     h.wait_for(|u| match u {
         Update::Status(Some(s)) if scanning(&s, &a) => Some(()),
         _ => None,

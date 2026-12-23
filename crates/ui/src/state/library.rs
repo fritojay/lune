@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use lune_core::{Catalog, FolderScan, MissingTrack};
 
@@ -14,8 +13,7 @@ use crate::services::covers;
 use crate::services::format;
 use crate::services::library::connections;
 use crate::services::library::{
-    Folder, Job, LibraryService, PUBLISH_DELAY, STALL_DEADLINE, StartupScan, Update,
-    left_out_summary, watch_folder,
+    Environment, Folder, LibraryService, Options, Request, StartupScan, Update, left_out_summary,
 };
 use crate::services::session;
 use crate::services::settings::with_store;
@@ -78,34 +76,24 @@ impl Library {
         error: fn(&mut T, String),
     ) {
         let ui = Arc::new(ui);
-        let (folders, startup_scan, sort_order, load_error) = with_store(|store| {
-            (
-                store.startup_folders(),
-                StartupScan::from_settings(store.settings()),
-                store.settings().sort_order,
-                store.take_load_error(),
-            )
+        let (options, load_error) = with_store(|store| {
+            let options = Options {
+                db_path: crate::config().db_path.clone(),
+                folders: store.startup_folders(),
+                thumbnail_dir: Some(crate::config().thumbnail_dir.clone()),
+                startup_scan: StartupScan::from_settings(store.settings()),
+                sort_order: store.settings().sort_order,
+            };
+            (options, store.take_load_error())
         });
         let opening = connections::opening();
         let updates = Arc::clone(&ui);
-        let service = LibraryService::start(
-            crate::config().db_path.clone(),
-            folders,
-            Some(crate::config().thumbnail_dir.clone()),
-            startup_scan,
-            sort_order,
-            PUBLISH_DELAY,
-            STALL_DEADLINE,
-            SystemTime::now,
-            Arc::new(watch_folder),
-            Arc::new(|folder: &Path| std::fs::canonicalize(folder)),
-            move |update| {
-                if let Update::Loaded(_, _, playlists) = &update {
-                    opening.opened(playlists.is_some());
-                }
-                updates.invoke(move |object| apply(object, update));
-            },
-        );
+        let service = LibraryService::start(options, Environment::default(), move |update| {
+            if let Update::Loaded(_, _, playlists) = &update {
+                opening.opened(playlists.is_some());
+            }
+            updates.invoke(move |object| apply(object, update));
+        });
         session::set_writes(service.writes());
         self.service = Some(service);
         session::subscribe_errors(move |message| {
@@ -160,9 +148,9 @@ impl Library {
         self.error = Some(message);
     }
 
-    fn send(&self, job: Job) {
+    fn send(&self, request: Request) {
         if let Some(service) = &self.service {
-            service.send(job);
+            service.send(request);
         }
     }
 
@@ -185,11 +173,11 @@ impl Library {
                 folder
             }
         };
-        self.send(Job::AddFolder(folder));
+        self.send(Request::AddFolder(folder));
     }
 
     pub fn remove_folder(&self, folder: &Path) {
-        self.send(Job::RemoveFolder(folder.to_owned()));
+        self.send(Request::RemoveFolder(folder.to_owned()));
     }
 
     /// What removing `folder` takes out of the queue and the playlists, as a
@@ -205,21 +193,21 @@ impl Library {
     }
 
     pub fn rescan(&self) {
-        self.send(Job::RescanAll);
+        self.send(Request::RescanAll);
     }
 
     /// Lists the library again in the saved sort order.
     pub fn resort(&self) {
         let order = with_store(|store| store.settings().sort_order);
-        self.send(Job::SortOrder(order));
+        self.send(Request::SortOrder(order));
     }
 
     pub fn forget_missing(&self, id: i64) {
-        self.send(Job::ForgetMissing(vec![id]));
+        self.send(Request::ForgetMissing(vec![id]));
     }
 
     pub fn forget_all_missing(&self) {
-        self.send(Job::ForgetAllMissing);
+        self.send(Request::ForgetAllMissing);
     }
 
     /// What removing the unavailable track `id` takes out of the queue and

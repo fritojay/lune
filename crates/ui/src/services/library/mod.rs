@@ -7,8 +7,8 @@
 //! folder list each [`Update::Folders`] carries. No UI toolkit here, so it is
 //! tested directly.
 //!
-//! The API is [`LibraryService`], the [`Job`]s it takes, and the [`Update`]s
-//! it sends. The [`coordinator`] runs the thread; [`status`] words what it
+//! The API is [`LibraryService`], the [`Request`]s it takes, and the
+//! [`Update`]s it sends. The [`coordinator`] runs the thread; [`status`] words what it
 //! shows; [`connections`] opens the other, read-only connections.
 
 pub mod connections;
@@ -18,7 +18,6 @@ mod scans;
 mod status;
 pub mod writer;
 
-use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,7 +39,7 @@ const WATCH_DELAY: Duration = Duration::from_secs(2);
 /// How long the library waits to be sent after a watched change, so changes
 /// arriving one after another, such as a slow download, are sent together
 /// instead of reloading the whole library each time.
-pub const PUBLISH_DELAY: Duration = Duration::from_secs(3);
+const PUBLISH_DELAY: Duration = Duration::from_secs(3);
 
 /// How long after its last scan of the whole folder a folder is rescanned
 /// (quickly), for changes the watcher can't see, such as ones made on a
@@ -51,23 +50,31 @@ pub const RESCAN_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// before it is set aside: its folder counts as not answering, and the next
 /// scan starts. Longer than [`PROBE_DEADLINE`], as one file of a slow share,
 /// or a disk spinning up, can take seconds.
-pub const STALL_DEADLINE: Duration = Duration::from_secs(30);
+const STALL_DEADLINE: Duration = Duration::from_secs(30);
 
+/// What the UI asks for.
 #[derive(Debug)]
-pub enum Job {
+pub enum Request {
     AddFolder(PathBuf),
     RemoveFolder(PathBuf),
     RescanAll,
-    /// From a folder's watcher.
-    Rescan {
-        folder: PathBuf,
-        dirs: Vec<PathBuf>,
-    },
     /// Deletes these tracks if they are missing.
     ForgetMissing(Vec<i64>),
     ForgetAllMissing,
     /// Sends the library again, in this order.
     SortOrder(SortOrder),
+}
+
+/// What the library thread acts on: the UI's requests, and what the threads
+/// working for it send back.
+#[derive(Debug)]
+enum Event {
+    Request(Request),
+    /// From a folder's watcher.
+    Changed {
+        folder: PathBuf,
+        dirs: Vec<PathBuf>,
+    },
     /// From a folder's watch setup.
     Watched(WatchSetup),
     /// From a folder's probe.
@@ -92,21 +99,17 @@ pub enum Job {
 
 pub type WatchResult = lune_core::Result<FolderWatcher>;
 
-/// Starts watching a folder, sending its changes as [`Job::Rescan`]:
-/// [`watch_folder`] outside tests.
-pub type Watch = Arc<dyn Fn(&Path, Sender<Job>) -> WatchResult + Send + Sync>;
+/// Called with the directories that changed in a watched folder.
+pub type OnChange = Box<dyn Fn(Vec<PathBuf>) + Send>;
 
-pub fn watch_folder(folder: &Path, jobs: Sender<Job>) -> WatchResult {
-    let watched = folder.to_path_buf();
+/// Starts watching a folder: [`watch_folder`] outside tests.
+pub type Watch = Arc<dyn Fn(&Path, OnChange) -> WatchResult + Send + Sync>;
+
+pub fn watch_folder(folder: &Path, changed: OnChange) -> WatchResult {
     let (watcher, mut failed) = FolderWatcher::start(
         std::slice::from_ref(&folder.to_path_buf()),
         WATCH_DELAY,
-        move |dirs| {
-            let _ = jobs.send(Job::Rescan {
-                folder: watched.clone(),
-                dirs,
-            });
-        },
+        changed,
     )?;
     match failed.pop() {
         Some((_, err)) => Err(err),
@@ -116,7 +119,7 @@ pub fn watch_folder(folder: &Path, jobs: Sender<Job>) -> WatchResult {
 
 /// A folder's watching set up on a thread of its own, sent back to the
 /// library thread.
-pub struct WatchSetup {
+struct WatchSetup {
     folder: PathBuf,
     id: u64,
     result: WatchResult,
@@ -137,7 +140,7 @@ pub type Resolve = Arc<dyn Fn(&Path) -> std::io::Result<PathBuf> + Send + Sync>;
 /// A folder resolved on a thread of its own, sent back to the library
 /// thread.
 #[derive(Debug)]
-pub struct Probe {
+struct Probe {
     folder: PathBuf,
     id: u64,
     result: std::io::Result<PathBuf>,
@@ -196,86 +199,80 @@ impl StartupScan {
 
 type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
+/// What to load and scan.
+pub struct Options {
+    pub db_path: PathBuf,
+    /// The library is pruned to these at startup, or kept as is for `None`
+    /// ([`Store::startup_folders`](crate::services::settings::Store::startup_folders)).
+    pub folders: Option<Vec<PathBuf>>,
+    /// Cleared of stale covers after the startup scan.
+    pub thumbnail_dir: Option<PathBuf>,
+    pub startup_scan: StartupScan,
+    pub sort_order: SortOrder,
+}
+
+/// The clock, delays, and folder access, which tests swap.
+pub struct Environment {
+    /// The wall clock, by which each folder is rescanned [`RESCAN_EVERY`]
+    /// after its last scan of the whole folder.
+    pub now: Box<dyn Fn() -> SystemTime + Send>,
+    /// How long after the first of them watched changes are sent, unless
+    /// something sends them first.
+    pub publish_delay: Duration,
+    /// How long a scan can go without coming back from its folder before it
+    /// is set aside.
+    pub stall_deadline: Duration,
+    pub watch: Watch,
+    /// Probes folders, and resolves them for scanning.
+    pub resolve: Resolve,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            now: Box::new(SystemTime::now),
+            publish_delay: PUBLISH_DELAY,
+            stall_deadline: STALL_DEADLINE,
+            watch: Arc::new(watch_folder),
+            resolve: Arc::new(|folder: &Path| std::fs::canonicalize(folder)),
+        }
+    }
+}
+
 pub struct LibraryService {
-    jobs: Sender<Job>,
+    events: Sender<Event>,
     writes: Writes,
 }
 
 impl LibraryService {
-    /// The library is pruned to `folders` at startup, or kept as is for
-    /// `None` ([`Store::startup_folders`](crate::services::settings::Store::startup_folders)).
-    /// `thumbnail_dir`, if any, is cleared of stale covers after the startup
-    /// scan, which `startup_scan` picks the mode of. The library is sent in
-    /// `sort_order`. Each folder is
-    /// rescanned [`RESCAN_EVERY`] after its last scan of the whole folder,
-    /// by the wall clock `now` (`SystemTime::now` outside tests). Watched changes are sent
-    /// `publish_delay` after the first of them, unless a job sends them first.
-    /// A scan that doesn't come back from its folder within `stall_deadline`
-    /// is set aside. Folders are watched with `watch`, and probed and
-    /// resolved for scanning with `resolve`.
     /// `notify` is called on the library thread, and with scan progress on
     /// the scan thread.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "tests swap in the clock, the delays, the watcher, and the probe"
-    )]
     pub fn start(
-        db_path: PathBuf,
-        folders: Option<Vec<PathBuf>>,
-        thumbnail_dir: Option<PathBuf>,
-        startup_scan: StartupScan,
-        sort_order: SortOrder,
-        publish_delay: Duration,
-        stall_deadline: Duration,
-        now: impl Fn() -> SystemTime + Send + 'static,
-        watch: Watch,
-        resolve: Resolve,
+        options: Options,
+        environment: Environment,
         notify: impl Fn(Update) + Send + Sync + 'static,
     ) -> Self {
-        let (jobs, rx) = mpsc::channel();
+        let (events, received) = mpsc::channel();
         let writes = Writes::default();
-        let coordinator = Coordinator {
-            library: None,
-            db_path,
-            folders: Vec::new(),
-            thumbnail_dir,
-            startup_scan,
-            sort_order,
-            publish_delay,
-            stall_deadline,
-            now: Box::new(now),
-            watch,
-            resolve,
-            rescans: HashMap::new(),
-            watching: HashMap::new(),
-            setups: 0,
-            reach: HashMap::new(),
-            probes: 0,
-            prune_due: false,
-            queue: Vec::new(),
-            scans: 0,
-            running: None,
-            abandoned: HashMap::new(),
-            waiting: 0,
-            thumbnails_pruned: false,
-            jobs: jobs.clone(),
-            writes: writes.clone(),
-            notify: Arc::new(notify),
-            left_out: Arc::default(),
-            publish_due: None,
-        };
+        let coordinator = Coordinator::new(
+            options,
+            environment,
+            events.clone(),
+            writes.clone(),
+            Arc::new(notify),
+        );
         let spawned = std::thread::Builder::new()
             .name("lune-library".into())
-            .spawn(move || coordinator.run(folders, rx));
+            .spawn(move || coordinator.run(received));
         if let Err(err) = spawned {
             tracing::error!(%err, "could not start the library thread");
             writes.close();
         }
-        Self { jobs, writes }
+        Self { events, writes }
     }
 
-    pub fn send(&self, job: Job) {
-        let _ = self.jobs.send(job);
+    pub fn send(&self, request: Request) {
+        let _ = self.events.send(Event::Request(request));
     }
 
     /// Where the library's writes go, for the saves of the queue and the

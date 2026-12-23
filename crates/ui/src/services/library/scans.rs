@@ -17,7 +17,7 @@ use super::coordinator::Coordinator;
 use super::reach::Watching;
 use super::status::{merge_left_out, progress_status};
 use super::writer::{Write, Writes};
-use super::{Job, Notify, RESCAN_EVERY, Resolve, Update};
+use super::{Event, Notify, RESCAN_EVERY, Resolve, Update};
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
@@ -167,7 +167,7 @@ impl Coordinator {
             resolve: Arc::clone(&self.resolve),
             notify: Arc::clone(&self.notify),
         };
-        let (db_path, jobs) = (self.db_path.clone(), self.jobs.clone());
+        let (db_path, events) = (self.db_path.clone(), self.events.clone());
         let spawned = std::thread::Builder::new()
             .name("lune-scan".into())
             .spawn(move || {
@@ -175,7 +175,7 @@ impl Coordinator {
                 let result =
                     Library::open_read_only(&db_path).and_then(|library| thread.run(&library));
                 let took = started.elapsed().saturating_sub(thread.writing.get());
-                let _ = jobs.send(Job::Scanned { id, result, took });
+                let _ = events.send(Event::Scanned { id, result, took });
             });
         match spawned {
             Ok(_) => {

@@ -67,8 +67,8 @@ fn a_scan_saves_only_what_is_under_a_library_folder() {
     let library = Library::open(&db).unwrap();
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
-    let (jobs, _) = mpsc::channel();
-    spawn(library, writes.clone(), jobs);
+    let (events, _) = mpsc::channel();
+    spawn(library, writes.clone(), events);
 
     let scan = |folders: Vec<PathBuf>| {
         let roots = folders
@@ -111,14 +111,14 @@ fn an_abandoned_scan_saves_nothing_from_then_on() {
     let library = Library::open(&db).unwrap();
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
-    let (jobs, answers) = mpsc::channel();
-    spawn(library, writes.clone(), jobs);
+    let (events, answers) = mpsc::channel();
+    spawn(library, writes.clone(), events);
     writes.send(Write::Folders {
         folders: vec![a.clone()],
         roots: vec![a.clone(), std::fs::canonicalize(&a).unwrap()],
     });
     writes.send(Write::Abandon(1));
-    assert!(matches!(answers.recv().unwrap(), Job::Abandoned));
+    assert!(matches!(answers.recv().unwrap(), Event::Abandoned));
 
     let scan = |id| {
         reader.scan_to(
@@ -149,8 +149,8 @@ fn a_flush_returns_once_the_saves_sent_before_it_are_written() {
     let library = Library::open(&db).unwrap();
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
-    let (jobs, _) = mpsc::channel();
-    spawn(library, writes.clone(), jobs);
+    let (events, _) = mpsc::channel();
+    spawn(library, writes.clone(), events);
     let playlist = lune_core::Playlist {
         id: "2".parse().unwrap(),
         name: "list".to_owned(),
@@ -164,16 +164,16 @@ fn a_flush_returns_once_the_saves_sent_before_it_are_written() {
 #[test]
 fn a_writer_that_ends_by_panicking_says_so_and_releases_a_flush() {
     let writes = Writes::default();
-    let (jobs, sent) = mpsc::channel();
+    let (events, sent) = mpsc::channel();
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _closed = CloseOnExit {
             writes: writes.clone(),
-            jobs,
+            events,
         };
         panic!("the writer failed");
     }));
     assert!(ended.is_err());
-    assert!(matches!(sent.try_recv(), Ok(Job::WriterClosed)));
+    assert!(matches!(sent.try_recv(), Ok(Event::WriterClosed)));
     let (flushed, returned) = mpsc::channel();
     std::thread::spawn(move || {
         writes.flush();

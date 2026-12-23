@@ -10,7 +10,7 @@ use lune_core::{FolderWatcher, ScanMode};
 
 use super::coordinator::Coordinator;
 use super::status::watch_status;
-use super::{Job, Probe, Update, WatchSetup};
+use super::{Event, Probe, Update, WatchSetup};
 
 /// How long a folder's probe has to answer before the folder counts as not
 /// answering: its scans wait, and a prune removes nothing. Also how long a
@@ -68,13 +68,13 @@ impl Coordinator {
         }
         self.probes += 1;
         let id = self.probes;
-        let (resolve, jobs) = (Arc::clone(&self.resolve), self.jobs.clone());
+        let (resolve, events) = (Arc::clone(&self.resolve), self.events.clone());
         let probed = folder.to_path_buf();
         let spawned = std::thread::Builder::new()
             .name("lune-probe".into())
             .spawn(move || {
                 let result = resolve(&probed);
-                let _ = jobs.send(Job::Probed(Probe {
+                let _ = events.send(Event::Probed(Probe {
                     folder: probed,
                     id,
                     result,
@@ -127,13 +127,20 @@ impl Coordinator {
         (self.notify)(Update::Status(Some(watch_status(&folder))));
         self.setups += 1;
         let id = self.setups;
-        let (watch, jobs) = (Arc::clone(&self.watch), self.jobs.clone());
+        let (watch, events) = (Arc::clone(&self.watch), self.events.clone());
         let watched = folder.clone();
         let spawned = std::thread::Builder::new()
             .name("lune-watch-setup".into())
             .spawn(move || {
-                let result = watch(&watched, jobs.clone());
-                let _ = jobs.send(Job::Watched(WatchSetup {
+                let (folder, changes) = (watched.clone(), events.clone());
+                let changed = Box::new(move |dirs| {
+                    let _ = changes.send(Event::Changed {
+                        folder: folder.clone(),
+                        dirs,
+                    });
+                });
+                let result = watch(&watched, changed);
+                let _ = events.send(Event::Watched(WatchSetup {
                     folder: watched,
                     id,
                     result,

@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use lune_core::{CoreError, Library, ScanApplied, ScanMode, ScanWrite};
 
-use crate::services::library::Job;
+use super::Event;
 use crate::services::session::{Save, Saver};
 
 pub enum Write {
@@ -34,9 +34,9 @@ pub enum Write {
     },
     /// Forgets the scans of folders no longer listed, and removes the
     /// tracks under none of these roots, or none for `None` (a folder
-    /// couldn't be reached); answered with [`Job::Pruned`].
+    /// couldn't be reached); answered with [`Event::Pruned`].
     Prune(Option<Vec<PathBuf>>),
-    /// Answered with [`Job::Recorded`].
+    /// Answered with [`Event::Recorded`].
     RecordScan {
         folder: PathBuf,
         at: SystemTime,
@@ -45,10 +45,10 @@ pub enum Write {
     },
     /// Refuses the writes of this scan from now on, as its thread may still
     /// send them once its folder answers again; answered with
-    /// [`Job::Abandoned`].
+    /// [`Event::Abandoned`].
     Abandon(u64),
     /// Deletes these missing tracks, or all for `None`; answered with
-    /// [`Job::Forgot`].
+    /// [`Event::Forgot`].
     ForgetMissing(Option<Vec<i64>>),
     Save(Save),
     /// Answered once the urgent writes sent before it, such as the saves,
@@ -145,10 +145,10 @@ impl Writes {
     }
 }
 
-pub fn spawn(library: Library, writes: Writes, jobs: Sender<Job>) {
+pub(super) fn spawn(library: Library, writes: Writes, events: Sender<Event>) {
     let closed = CloseOnExit {
         writes: writes.clone(),
-        jobs: jobs.clone(),
+        events: events.clone(),
     };
     let spawned = std::thread::Builder::new()
         .name("lune-writer".into())
@@ -161,7 +161,7 @@ pub fn spawn(library: Library, writes: Writes, jobs: Sender<Job>) {
                 folders: Vec::new(),
                 roots: Vec::new(),
                 abandoned: HashSet::new(),
-                jobs,
+                events,
             };
             while let Some(write) = writes.next() {
                 writer.write(write, &writes);
@@ -173,18 +173,18 @@ pub fn spawn(library: Library, writes: Writes, jobs: Sender<Job>) {
     }
 }
 
-/// Closes the writes and sends [`Job::WriterClosed`] when the writer ends,
+/// Closes the writes and sends [`Event::WriterClosed`] when the writer ends,
 /// even by panicking, or doesn't start, so no one waits for an answer that
 /// can't come.
 struct CloseOnExit {
     writes: Writes,
-    jobs: Sender<Job>,
+    events: Sender<Event>,
 }
 
 impl Drop for CloseOnExit {
     fn drop(&mut self) {
         self.writes.close();
-        let _ = self.jobs.send(Job::WriterClosed);
+        let _ = self.events.send(Event::WriterClosed);
     }
 }
 
@@ -194,7 +194,7 @@ struct Writer {
     folders: Vec<PathBuf>,
     roots: Vec<PathBuf>,
     abandoned: HashSet<u64>,
-    jobs: Sender<Job>,
+    events: Sender<Event>,
 }
 
 impl Writer {
@@ -215,7 +215,7 @@ impl Writer {
             }
             Write::Abandon(scan) => {
                 self.abandoned.insert(scan);
-                let _ = self.jobs.send(Job::Abandoned);
+                let _ = self.events.send(Event::Abandoned);
             }
             Write::Folders { folders, roots } => {
                 self.folders = folders;
@@ -223,7 +223,7 @@ impl Writer {
             }
             Write::Prune(roots) => {
                 let pruned = self.library.prune(&self.folders, roots.as_deref());
-                let _ = self.jobs.send(Job::Pruned(pruned));
+                let _ = self.events.send(Event::Pruned(pruned));
             }
             Write::RecordScan {
                 folder,
@@ -236,14 +236,14 @@ impl Writer {
                 } else {
                     Ok(())
                 };
-                let _ = self.jobs.send(Job::Recorded(recorded));
+                let _ = self.events.send(Event::Recorded(recorded));
             }
             Write::ForgetMissing(ids) => {
                 let forgot = match ids {
                     Some(ids) => self.library.forget_missing(&ids),
                     None => self.library.forget_all_missing(),
                 };
-                let _ = self.jobs.send(Job::Forgot(forgot));
+                let _ = self.events.send(Event::Forgot(forgot));
             }
             Write::Save(save) => {
                 let mut batch = vec![save];

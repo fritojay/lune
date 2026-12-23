@@ -1,4 +1,4 @@
-//! The library thread's loop: it takes each [`Job`], keeps the folder list,
+//! The library thread's loop: it takes each [`Event`], keeps the folder list,
 //! prunes, and sends the library and its status to the UI.
 
 use std::collections::HashMap;
@@ -16,7 +16,8 @@ use super::scans::{Running, Scan};
 use super::status::watch_status;
 use super::writer::{self, Write, Writes};
 use super::{
-    Folder, Job, Notify, RESCAN_EVERY, Resolve, SavedPlaylists, StartupScan, Update, Watch,
+    Environment, Event, Folder, Notify, Options, RESCAN_EVERY, Request, Resolve, SavedPlaylists,
+    StartupScan, Update, Watch,
 };
 
 /// The longest the thread sleeps before checking the clock again. The wait is
@@ -28,6 +29,7 @@ pub(super) struct Coordinator {
     /// Read-only: the writer writes.
     pub(super) library: Option<Library>,
     pub(super) db_path: PathBuf,
+    startup_folders: Option<Vec<PathBuf>>,
     pub(super) folders: Vec<PathBuf>,
     pub(super) thumbnail_dir: Option<PathBuf>,
     pub(super) startup_scan: StartupScan,
@@ -57,7 +59,7 @@ pub(super) struct Coordinator {
     /// Writes sent whose answer hasn't come back.
     pub(super) waiting: usize,
     pub(super) thumbnails_pruned: bool,
-    pub(super) jobs: Sender<Job>,
+    pub(super) events: Sender<Event>,
     pub(super) writes: Writes,
     pub(super) notify: Notify,
     /// What the scans saw but didn't add, as [`Update::LeftOut`] sends it.
@@ -67,8 +69,48 @@ pub(super) struct Coordinator {
 }
 
 impl Coordinator {
-    pub(super) fn run(mut self, folders: Option<Vec<PathBuf>>, jobs: Receiver<Job>) {
-        self.startup(folders);
+    pub(super) fn new(
+        options: Options,
+        environment: Environment,
+        events: Sender<Event>,
+        writes: Writes,
+        notify: Notify,
+    ) -> Self {
+        Self {
+            library: None,
+            db_path: options.db_path,
+            startup_folders: options.folders,
+            folders: Vec::new(),
+            thumbnail_dir: options.thumbnail_dir,
+            startup_scan: options.startup_scan,
+            sort_order: options.sort_order,
+            publish_delay: environment.publish_delay,
+            stall_deadline: environment.stall_deadline,
+            now: environment.now,
+            watch: environment.watch,
+            resolve: environment.resolve,
+            rescans: HashMap::new(),
+            watching: HashMap::new(),
+            setups: 0,
+            reach: HashMap::new(),
+            probes: 0,
+            prune_due: false,
+            queue: Vec::new(),
+            scans: 0,
+            running: None,
+            abandoned: HashMap::new(),
+            waiting: 0,
+            thumbnails_pruned: false,
+            events,
+            writes,
+            notify,
+            left_out: Arc::default(),
+            publish_due: None,
+        }
+    }
+
+    pub(super) fn run(mut self, events: Receiver<Event>) {
+        self.startup();
         loop {
             if self.publish_due.is_some_and(|due| due <= Instant::now()) {
                 self.publish_library();
@@ -101,9 +143,9 @@ impl Coordinator {
                 .stall_due()
                 .map(|due| due.saturating_duration_since(Instant::now()))
                 .map_or(wait, |stall| wait.min(stall));
-            match jobs.recv_timeout(wait) {
-                Ok(job) => {
-                    self.handle(job);
+            match events.recv_timeout(wait) {
+                Ok(event) => {
+                    self.handle(event);
                     self.queue_due_rescans();
                 }
                 // A probe may be overdue now.
@@ -131,34 +173,20 @@ impl Coordinator {
         !due.is_empty()
     }
 
-    fn handle(&mut self, job: Job) {
-        match job {
-            Job::AddFolder(folder) => self.add_folder(folder),
-            Job::RemoveFolder(folder) => self.remove_folder(&folder),
-            Job::RescanAll => {
-                for folder in self.folders.clone() {
-                    if !self.running_thorough(&folder) {
-                        self.enqueue(&folder, &folder, ScanMode::Thorough, false);
-                    }
-                }
-            }
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Request(request) => self.request(request),
             // Thorough: a watched change may be a file rewritten in place,
             // which leaves its directory's mtime alone.
-            Job::Rescan { folder, dirs } => {
+            Event::Changed { folder, dirs } => {
                 for dir in dirs {
                     self.enqueue(&folder, &dir, ScanMode::Thorough, true);
                 }
             }
-            Job::ForgetMissing(ids) => self.send_write(Write::ForgetMissing(Some(ids))),
-            Job::ForgetAllMissing => self.send_write(Write::ForgetMissing(None)),
-            Job::SortOrder(order) => {
-                self.sort_order = order;
-                self.publish_library();
-            }
-            Job::Watched(setup) => self.watched(setup),
-            Job::Probed(probe) => self.probed(probe),
-            Job::Scanned { id, result, took } => self.scanned(id, result, took),
-            Job::Pruned(pruned) => {
+            Event::Watched(setup) => self.watched(setup),
+            Event::Probed(probe) => self.probed(probe),
+            Event::Scanned { id, result, took } => self.scanned(id, result, took),
+            Event::Pruned(pruned) => {
                 self.waiting -= 1;
                 match pruned {
                     Ok(removed) => {
@@ -169,7 +197,7 @@ impl Coordinator {
                     Err(err) => self.error(format!("Could not update the library: {err}")),
                 }
             }
-            Job::Forgot(forgot) => {
+            Event::Forgot(forgot) => {
                 self.waiting -= 1;
                 match forgot {
                     Ok(deleted) => {
@@ -185,15 +213,35 @@ impl Coordinator {
                     }
                 }
             }
-            Job::Recorded(recorded) => {
+            Event::Recorded(recorded) => {
                 self.waiting -= 1;
                 match recorded {
                     Ok(()) => self.publish_folders(),
                     Err(err) => tracing::warn!(%err, "could not record the scan"),
                 }
             }
-            Job::Abandoned => self.waiting -= 1,
-            Job::WriterClosed => self.writer_closed(),
+            Event::Abandoned => self.waiting -= 1,
+            Event::WriterClosed => self.writer_closed(),
+        }
+    }
+
+    fn request(&mut self, request: Request) {
+        match request {
+            Request::AddFolder(folder) => self.add_folder(folder),
+            Request::RemoveFolder(folder) => self.remove_folder(&folder),
+            Request::RescanAll => {
+                for folder in self.folders.clone() {
+                    if !self.running_thorough(&folder) {
+                        self.enqueue(&folder, &folder, ScanMode::Thorough, false);
+                    }
+                }
+            }
+            Request::ForgetMissing(ids) => self.send_write(Write::ForgetMissing(Some(ids))),
+            Request::ForgetAllMissing => self.send_write(Write::ForgetMissing(None)),
+            Request::SortOrder(order) => {
+                self.sort_order = order;
+                self.publish_library();
+            }
         }
     }
 
@@ -209,7 +257,7 @@ impl Coordinator {
         );
     }
 
-    /// Sends a write the writer answers with a job.
+    /// Sends a write the writer answers with an event.
     pub(super) fn send_write(&mut self, write: Write) {
         if self.library.is_some() && !self.writes.is_closed() {
             self.waiting += 1;
@@ -242,7 +290,7 @@ impl Coordinator {
         ));
     }
 
-    fn startup(&mut self, folders: Option<Vec<PathBuf>>) {
+    fn startup(&mut self) {
         let opened = Library::open(&self.db_path).and_then(|library| {
             let catalog = Catalog::with_sort_order(library.track_list()?, self.sort_order);
             let queue = library.load_queue()?;
@@ -261,7 +309,7 @@ impl Coordinator {
                     playlists = playlists.playlists.len(),
                     "library loaded"
                 );
-                writer::spawn(library, self.writes.clone(), self.jobs.clone());
+                writer::spawn(library, self.writes.clone(), self.events.clone());
                 self.library = Some(reader);
                 (self.notify)(Update::Loaded(catalog, queue, Some(playlists)));
                 self.publish_missing();
@@ -280,7 +328,7 @@ impl Coordinator {
             }
         }
 
-        if let Some(folders) = folders {
+        if let Some(folders) = self.startup_folders.take() {
             self.folders = folders;
             self.prune_due = true;
         }
