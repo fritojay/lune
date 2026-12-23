@@ -14,11 +14,8 @@ fn status(
         playthrough: 1,
         position: Duration::from_secs(42),
         duration: None,
-        underruns: 0,
         output_failed,
         preferred_back,
-        output_rate: 48_000,
-        output_channels: 2,
     }
 }
 

@@ -60,16 +60,12 @@ pub struct Status {
     pub playthrough: u64,
     pub position: Duration,
     pub duration: Option<Duration>,
-    /// Callbacks that ran out of audio while more was expected.
-    pub underruns: u64,
     /// The output device reported an error (e.g. it was unplugged) and
     /// playback is silent.
     pub output_failed: bool,
     /// The output plays in place of the preferred device, which is
     /// connected again: reopen the player to switch back.
     pub preferred_back: bool,
-    pub output_rate: u32,
-    pub output_channels: usize,
 }
 
 /// Handle to the audio engine. Dropping it stops playback and joins the threads.
@@ -222,18 +218,14 @@ impl Player {
     pub fn status(&self) -> Status {
         let consumed = self.shared.consumed.load(Ordering::Acquire);
         let timeline = lock(&self.timeline);
-        let underruns = self.shared.underruns.load(Ordering::Relaxed);
         let stopped = Status {
             state: PlaybackState::Stopped,
             entry: None,
             playthrough: 0,
             position: Duration::ZERO,
             duration: None,
-            underruns,
             output_failed: self.shared.output_failed.load(Ordering::Acquire),
             preferred_back: self.shared.preferred_back.load(Ordering::Acquire),
-            output_rate: self.spec.rate,
-            output_channels: self.spec.channels,
         };
         let starting = self.shared.starting.load(Ordering::Acquire);
         if !starting && timeline.end.is_some_and(|end| consumed >= end) {
@@ -262,7 +254,6 @@ impl Player {
             playthrough: b.playthrough,
             position,
             duration: b.duration,
-            underruns,
             ..stopped
         }
     }

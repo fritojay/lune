@@ -120,6 +120,8 @@ pub(crate) struct AudioOutputBufferHandler {
     /// With gapless off, the entry whose audio is all decoded: the next one
     /// opens once the ring has played it out.
     ended: Option<EntryId>,
+    /// Of [`Shared::underruns`], those logged.
+    logged_underruns: u64,
 }
 
 impl AudioOutputBufferHandler {
@@ -160,6 +162,7 @@ impl AudioOutputBufferHandler {
             first_failed_entry: None,
             gapless,
             ended: None,
+            logged_underruns: 0,
         }
     }
 
@@ -203,7 +206,13 @@ impl AudioOutputBufferHandler {
             None => self.fill_ring(),
         };
         self.update_expecting_data();
-        Some(if has_room { self.wait() } else { Wait::ForRoom })
+        let wait = if has_room { self.wait() } else { Wait::ForRoom };
+        // Once it has caught up, so a dropout is logged once, not for each
+        // callback it lasts.
+        if wait != Wait::Poll {
+            self.log_underruns();
+        }
+        Some(wait)
     }
 
     /// Pushes the audio waiting for room, then makes more. Returns false if
@@ -239,6 +248,18 @@ impl AudioOutputBufferHandler {
             .store(expecting, Ordering::Release);
     }
 
+    /// The callback only counts underruns, as it must not log.
+    fn log_underruns(&mut self) {
+        let underruns = self.shared.underruns.load(Ordering::Relaxed);
+        if underruns != self.logged_underruns {
+            tracing::warn!(
+                buffers = underruns - self.logged_underruns,
+                "playback ran out of audio"
+            );
+            self.logged_underruns = underruns;
+        }
+    }
+
     fn unplayed_frames(&self) -> u64 {
         self.written
             .saturating_sub(self.shared.consumed.load(Ordering::Acquire))
@@ -268,12 +289,12 @@ impl AudioOutputBufferHandler {
                 // audio must wake it.
                 self.refilling = true;
                 let next = self.queue.next_after(ended);
-                self.start_entry(next, Duration::ZERO);
+                self.start_entry(next);
             }
             return;
         }
         match self.next_track_attempt_to_play.take() {
-            Some(entry) => self.start_entry(Some(entry), Duration::ZERO),
+            Some(entry) => self.start_entry(Some(entry)),
             None => self.read_one_chunk(),
         }
     }
@@ -286,7 +307,7 @@ impl AudioOutputBufferHandler {
                 self.discard_all();
                 self.shared.play_taken();
                 if position.is_zero() {
-                    self.start_entry(Some(entry), Duration::ZERO);
+                    self.start_entry(Some(entry));
                 } else {
                     let playthrough = self.new_playthrough();
                     self.seek(entry, position, playthrough);
@@ -307,7 +328,7 @@ impl AudioOutputBufferHandler {
                     match self.queue.skip_after(entry.id) {
                         Some(next) => {
                             self.discard_all();
-                            self.start_entry(Some(next), Duration::ZERO);
+                            self.start_entry(Some(next));
                         }
                         None => {
                             self.discard_all();
@@ -324,7 +345,7 @@ impl AudioOutputBufferHandler {
                     match previous {
                         Some((prev, source)) => {
                             self.discard_all();
-                            self.begin(prev, source, Duration::ZERO);
+                            self.begin(prev, source);
                         }
                         None => self.seek(playing.entry, Duration::ZERO, playing.playthrough),
                     }
@@ -414,7 +435,7 @@ impl AudioOutputBufferHandler {
             Err(err) => {
                 tracing::warn!(err = %err, "seek failed; skipping to the next track");
                 let next = self.queue.skip_after(entry.id);
-                self.start_entry(next, Duration::ZERO);
+                self.start_entry(next);
             }
         }
     }
@@ -438,13 +459,13 @@ impl AudioOutputBufferHandler {
         timeline.end = None;
     }
 
-    fn begin(&mut self, entry: QueueEntry, source: Source, offset: Duration) {
+    fn begin(&mut self, entry: QueueEntry, source: Source) {
         let playthrough = self.new_playthrough();
         self.current = Some(Current {
             entry,
             source,
             started: false,
-            offset,
+            offset: Duration::ZERO,
             playthrough,
         });
         lock(&self.timeline).end = None;
@@ -473,7 +494,7 @@ impl AudioOutputBufferHandler {
     /// are skipped past as a skip forward would, so a repeated one isn't
     /// tried again. With no entry left, or every one unplayable, finishes the
     /// stream.
-    fn start_entry(&mut self, mut entry: Option<QueueEntry>, offset: Duration) {
+    fn start_entry(&mut self, mut entry: Option<QueueEntry>) {
         self.next_track_attempt_to_play = None;
         let mut attempts = 0;
         while let Some(e) = entry {
@@ -485,7 +506,7 @@ impl AudioOutputBufferHandler {
             match Source::open(&e.path) {
                 Ok(source) => {
                     self.first_failed_entry = None;
-                    self.begin(e, source, offset);
+                    self.begin(e, source);
                     return;
                 }
                 Err(err) => {
@@ -575,7 +596,7 @@ impl AudioOutputBufferHandler {
             }
             _ => {
                 let next = ended.and_then(|id| self.queue.next_after(id));
-                self.start_entry(next, Duration::ZERO);
+                self.start_entry(next);
             }
         }
     }
@@ -615,7 +636,7 @@ impl AudioOutputBufferHandler {
             Some(c) => {
                 if expected.as_ref() != Some(&c.entry) {
                     self.current = None;
-                    self.start_entry(expected, Duration::ZERO);
+                    self.start_entry(expected);
                 }
             }
             // The next one is asked for once the ended track has played out.
@@ -624,7 +645,7 @@ impl AudioOutputBufferHandler {
                 // Decoding had reached the end of the queue; resume if the
                 // queue now has more.
                 if expected.is_some() {
-                    self.start_entry(expected, Duration::ZERO);
+                    self.start_entry(expected);
                 }
             }
         }
@@ -663,7 +684,7 @@ impl AudioOutputBufferHandler {
         self.converter_base = self.written + (self.pending.len() / channels) as u64;
         self.current = None;
         self.ended = None;
-        self.start_entry(next, Duration::ZERO);
+        self.start_entry(next);
     }
 
     fn queue_discard(&mut self, range: DiscardRange) {

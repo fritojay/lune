@@ -1,24 +1,25 @@
 //! Each output runs on its own thread, which owns the output (cpal streams
 //! are not `Send` on every platform) and drives one [`Renderer`]: a
-//! [`device`] stream, or a [`capture`] to a file.
+//! [`device`] stream, or in tests a `capture` to a file.
 
+#[cfg(test)]
 mod capture;
 mod device;
 mod render;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
-use self::capture::run_capture;
 use self::device::run_device;
 pub(crate) use self::render::{DiscardRange, Renderer, Shared};
 use crate::{EngineError, Result};
 
+#[cfg(test)]
 const CAPTURE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
+#[cfg(test)]
 const CAPTURE_CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,9 +27,11 @@ pub enum OutputKind {
     /// `preferred` is an [`OutputDevice::id`]. Without one, or while it isn't
     /// connected, the system default plays.
     Device { preferred: Option<String> },
-    /// The file must not exist yet; an existing file is never overwritten.
+    /// For tests. The file must not exist yet; an existing file is never
+    /// overwritten.
+    #[cfg(test)]
     Capture {
-        path: Option<PathBuf>,
+        path: Option<std::path::PathBuf>,
         rate: u32,
         channels: usize,
         /// Pace rendering in real time (like a device). When false, renders as
@@ -129,6 +132,7 @@ pub(crate) fn start(
     shared: Arc<Shared>,
     make_renderer: impl FnMut(OutputSpec) -> Renderer + Send + 'static,
 ) -> Result<(Output, OutputSpec)> {
+    #[cfg(test)]
     if let OutputKind::Capture { rate, channels, .. } = &kind {
         if !CAPTURE_RATES.contains(rate) {
             return Err(EngineError::OutputConfig(format!(
@@ -153,12 +157,13 @@ pub(crate) fn start(
                 &ready_tx,
                 &signals_rx,
             ),
+            #[cfg(test)]
             OutputKind::Capture {
                 path,
                 rate,
                 channels,
                 realtime,
-            } => run_capture(
+            } => capture::run_capture(
                 make_renderer,
                 OutputSpec { rate, channels },
                 path,

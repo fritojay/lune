@@ -27,6 +27,7 @@ pub(crate) struct Shared {
     /// Set by the output buffer handler while more audio is coming, so an
     /// empty ring counts as an underrun rather than the end of playback.
     pub(crate) expecting_data: AtomicBool,
+    /// Callbacks that ran out of audio while more was expected.
     pub(crate) underruns: AtomicU64,
     /// Set by `Player::play` until the output buffer handler has handled the
     /// request, so status reads "playing" (loading) instead of "stopped"

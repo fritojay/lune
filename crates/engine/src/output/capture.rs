@@ -1,5 +1,5 @@
 //! A capture output: renders into a WAV file, or nowhere, in real time or as
-//! fast as the audio comes, for tests and benchmarks.
+//! fast as the audio comes, for tests.
 
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};

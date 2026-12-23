@@ -1,8 +1,10 @@
 use std::time::Instant;
 
 use super::*;
-use crate::test_util::{TempDir, capture, play_to_end, play_to_end_with, wait_stopped, write_wav};
-use crate::{EntryId, VecQueue};
+use crate::EntryId;
+use crate::test_util::{
+    TempDir, VecQueue, capture, play_to_end, play_to_end_with, wait_stopped, write_wav,
+};
 
 #[test]
 fn a_decoder_panic_skips_to_the_next_track() {
@@ -106,7 +108,7 @@ fn without_gapless_a_resume_while_a_track_plays_out_goes_on_to_the_next() {
     std::thread::sleep(Duration::from_millis(100));
     player.resume();
     wait_stopped(&player);
-    assert_eq!(player.status().underruns, 0);
+    assert_eq!(player.shared.underruns.load(Ordering::Relaxed), 0);
 }
 
 /// A queue whose first `next_after` tells `reached`, then waits for

@@ -7,10 +7,9 @@ use std::sync::mpsc;
 use rtrb::RingBuffer;
 
 use super::*;
-use crate::VecQueue;
 use crate::output::Renderer;
 use crate::output::Signal;
-use crate::test_util::{TempDir, write_wav};
+use crate::test_util::{TempDir, VecQueue, write_wav};
 use crate::units::duration_to_frames;
 
 const OUT_RATE: u32 = 48_000;
@@ -325,6 +324,12 @@ fn an_empty_ring_is_an_underrun_only_while_more_audio_is_coming() {
     }
     sim.render(8192);
     assert_eq!(underruns(), 1, "the ring ran out mid-track");
+    sim.pump();
+    assert_eq!(sim.handler.logged_underruns, 0, "still catching up");
+    while sim.wait != Wait::ForRoom {
+        sim.pump();
+    }
+    assert_eq!(sim.handler.logged_underruns, 1, "logged once caught up");
 
     sim.run_to_end();
     sim.render(256);
