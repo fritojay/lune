@@ -2,7 +2,7 @@
 //! are not `Send` on every platform) and drives one [`Renderer`]: a
 //! [`device`] stream, or in tests a `capture` to a file.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 mod capture;
 mod device;
 mod render;
@@ -17,9 +17,9 @@ use self::device::run_device;
 pub(crate) use self::render::{DiscardRange, Renderer, Shared};
 use crate::{EngineError, Result};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 const CAPTURE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 const CAPTURE_CHANNELS: std::ops::RangeInclusive<usize> = 1..=32;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +29,7 @@ pub enum OutputKind {
     Device { preferred: Option<String> },
     /// For tests. The file must not exist yet; an existing file is never
     /// overwritten.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     Capture {
         path: Option<std::path::PathBuf>,
         rate: u32,
@@ -132,7 +132,7 @@ pub(crate) fn start(
     shared: Arc<Shared>,
     make_renderer: impl FnMut(OutputSpec) -> Renderer + Send + 'static,
 ) -> Result<(Output, OutputSpec)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     if let OutputKind::Capture { rate, channels, .. } = &kind {
         if !CAPTURE_RATES.contains(rate) {
             return Err(EngineError::OutputConfig(format!(
@@ -157,7 +157,7 @@ pub(crate) fn start(
                 &ready_tx,
                 &signals_rx,
             ),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-util"))]
             OutputKind::Capture {
                 path,
                 rate,

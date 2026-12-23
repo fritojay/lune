@@ -1,8 +1,12 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver};
+
+use lune_engine::{OutputKind, Player as Engine, PlayerConfig};
 
 use super::*;
 use crate::services::session::subscribe;
+use crate::test_util::{TempDir, wav_bytes};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Told {
@@ -389,4 +393,109 @@ fn only_the_ui_thread_may_use_the_queue_once_it_is_set() {
     assert_on(Some(&here));
     let elsewhere = thread::spawn(move || assert_on(Some(&here))).join();
     assert!(elsewhere.is_err());
+}
+
+const RATE: u32 = 44_100;
+
+/// The queue on the engine itself, which plays into a capture.
+struct Playing {
+    queue: QueueManager,
+    engine: Arc<Engine>,
+    events: Receiver<Event>,
+}
+
+impl Playing {
+    fn new(capture: Option<&Path>, buffer: Duration) -> Self {
+        let config = PlayerConfig {
+            output: OutputKind::Capture {
+                path: capture.map(Path::to_path_buf),
+                rate: RATE,
+                channels: 2,
+                realtime: capture.is_none(),
+            },
+            buffer,
+            ..PlayerConfig::default()
+        };
+        let (sender, events) = mpsc::channel();
+        let engine = Engine::new(config, move |event| {
+            let _ = sender.send(event);
+        });
+        let engine = Arc::new(engine.unwrap());
+        let queue = QueueManager::new(|_| {});
+        queue.connect(engine.clone());
+        Self {
+            queue,
+            engine,
+            events,
+        }
+    }
+
+    /// Passes the queue the engine's events up to the next that says what is
+    /// heard: its slot, or `None` once playback has ended.
+    fn heard(&self) -> Option<u64> {
+        loop {
+            let event = self.events.recv_timeout(Duration::from_secs(20)).unwrap();
+            self.queue.on_event(event);
+            match event {
+                Event::Started { entry, .. } => return Some(entry.0),
+                Event::Ended { .. } => return None,
+                Event::NeedsMore { .. } => {}
+            }
+        }
+    }
+}
+
+fn track_at(path: PathBuf) -> TrackRef {
+    TrackRef { path, ..track(0) }
+}
+
+#[test]
+fn the_engine_plays_a_queue_longer_than_one_list_whole_but_for_unplayable_tracks() {
+    let dir = TempDir::new();
+    let frames = 4_410;
+    let good = UPCOMING as u32 * 2;
+    let mut tracks: Vec<TrackRef> = (0..good)
+        .map(|i| track_at(dir.write(&format!("{i}.wav"), &wav_bytes(frames))))
+        .collect();
+    // The last of the first list, so the next one starts after it.
+    tracks.insert(UPCOMING, track_at(dir.path().join("missing.wav")));
+    let capture = dir.path().join("capture.wav");
+    let playing = Playing::new(Some(&capture), Duration::from_secs(5));
+    playing.queue.play_tracks(tracks, 0);
+    while playing.heard().is_some() {}
+    // Closes the capture.
+    drop(playing);
+    let bytes = std::fs::read(capture).unwrap();
+    let data = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
+    assert_eq!(data, good * frames * 2 * 4, "32-bit stereo");
+}
+
+#[test]
+fn the_engine_follows_edits_repeats_and_skips_made_while_it_plays() {
+    let dir = TempDir::new();
+    let tracks = (0..4)
+        .map(|i| track_at(dir.write(&format!("{i}.wav"), &wav_bytes(RATE * 10))))
+        .collect();
+    // Room for the tracks after the playing one, so edits find them buffered.
+    let playing = Playing::new(None, Duration::from_secs(30));
+    let queue = &playing.queue;
+    // The tracks are long so an edit is in time, and their ends are sought.
+    let play_out = || {
+        playing.engine.seek(Duration::from_millis(9_900)).unwrap();
+        playing.heard()
+    };
+    queue.play_tracks(tracks, 0);
+    assert_eq!(playing.heard(), Some(0));
+    queue.remove_rows(&[1]);
+    assert_eq!(play_out(), Some(2), "past the removed one");
+    queue.set_repeat(Repeat::One);
+    assert_eq!(play_out(), Some(2), "repeated");
+    queue.next();
+    assert_eq!(playing.heard(), Some(3), "past the repeated one");
+    queue.previous();
+    assert_eq!(playing.heard(), Some(2));
+    queue.set_repeat(Repeat::Off);
+    assert_eq!(play_out(), Some(3));
+    assert_eq!(play_out(), None);
+    assert!(!queue.active.get());
 }

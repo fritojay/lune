@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `OutputKind::Capture`, for tests of other crates that play without a device.
+test-util = []
 
 [dependencies]
 # ALSA lists every PCM of every card (hw:, plughw:, front:, surround..., dmix:)
