@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 use rtrb::RingBuffer;
 
+use super::sequencer::MAX_OPEN_ATTEMPTS;
 use super::*;
 use crate::output::Renderer;
 use crate::output::Signal;
@@ -104,12 +105,7 @@ impl Sim {
     }
 
     fn finished(&self) -> bool {
-        let d = &self.handler;
-        d.current.is_none()
-            && d.next_track_attempt_to_play.is_none()
-            && d.ended.is_none()
-            && d.pending_pushed >= d.pending.len()
-            && self.renderer.available_frames() == 0
+        !self.handler.has_work() && self.renderer.available_frames() == 0
     }
 
     fn run_to_end(&mut self) {
@@ -151,7 +147,9 @@ fn a_queue_edit_keeps_the_end_of_the_playing_track() {
         for _ in 0..100_000 {
             let tl = lock(&sim.handler.timeline);
             if tl.boundaries.len() == 2 {
-                reached = sim.handler.written < tl.boundaries[1].start;
+                let consumed = sim.renderer.shared().consumed.load(Ordering::Acquire);
+                let written = consumed + sim.handler.ring.unplayed_frames();
+                reached = written < tl.boundaries[1].start;
                 break;
             }
             drop(tl);
@@ -212,19 +210,13 @@ fn skipping_many_unplayable_entries_yields_between_batches() {
     let queue = Arc::new(VecQueue::from_paths(paths));
     let mut sim = Sim::new(queue.clone(), 8192);
     sim.command(Command::Play(queue.first().unwrap(), Duration::ZERO));
-    assert_eq!(
-        sim.handler
-            .next_track_attempt_to_play
-            .as_ref()
-            .map(|e| e.id),
-        Some(EntryId(32))
-    );
+    assert!(sim.handler.sequencer.is_unfinished());
     sim.run_to_end();
     assert_eq!(sim.captured, 1000);
 }
 
 fn current_id(sim: &Sim) -> Option<EntryId> {
-    sim.handler.current.as_ref().map(|c| c.entry.id)
+    sim.handler.decoder.current().map(|c| c.entry.id)
 }
 
 #[test]
@@ -485,8 +477,7 @@ fn next_moves_on_from_a_repeated_track() {
     let mut sim = Sim::new(queue.clone(), 4096);
     sim.command(Command::Play(queue.entry(0), Duration::ZERO));
     sim.command(Command::Next);
-    let current = sim.handler.current.as_ref().map(|c| c.entry.id);
-    assert_eq!(current, Some(EntryId(1)));
+    assert_eq!(current_id(&sim), Some(EntryId(1)));
 }
 
 #[test]

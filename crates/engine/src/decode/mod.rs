@@ -1,16 +1,17 @@
-//! The thread that keeps the audio output buffer (the ring) full. Each
-//! [`Source::next_chunk`] decodes a packet of the file here, which the
-//! [`Converter`] turns into the output's rate and channels for the ring.
-//! When a track ends it asks the [`PlayQueue`] for the next entry and keeps
-//! decoding straight into the same ring, so the next track is pre-buffered
+//! The thread that keeps the audio output buffer (the ring) full. The
+//! [`Sequencer`] opens the track to decode, the [`TrackDecoder`] decodes it,
+//! and the [`RingWriter`] puts the audio into the ring. When a track ends, the
+//! next one is decoded straight into the same ring, so it is pre-buffered
 //! behind the current one and the output stream never stops (gapless). With
 //! gapless off, it waits for the ring to play out first.
 
 mod convert;
 mod mp4_gapless;
+mod ring_writer;
+mod sequencer;
 mod source;
+mod track_decoder;
 
-use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -18,11 +19,13 @@ use std::time::Duration;
 
 use rtrb::Producer;
 
-use self::convert::Converter;
+use self::ring_writer::RingWriter;
+use self::sequencer::{Mismatch, Opening, Sequencer};
 use self::source::Source;
+use self::track_decoder::TrackDecoder;
 use crate::output::{DiscardRange, OutputSpec, Shared, Waker};
 use crate::queue::{EntryId, PlayQueue, QueueEntry};
-use crate::timeline::{Boundary, Timeline, lock};
+use crate::timeline::{Timeline, lock};
 use crate::units::frames_to_duration;
 
 #[cfg(test)]
@@ -33,7 +36,6 @@ pub(crate) use self::convert::PANIC_TEST_RATE;
 /// end of a track playing out, so a capture faster than real time isn't
 /// kept waiting.
 const RING_FULL_WAIT: Duration = Duration::from_millis(100);
-const MAX_OPEN_ATTEMPTS: usize = 32;
 const PREVIOUS_RESTART_AFTER: Duration = Duration::from_secs(3);
 
 pub(crate) enum Command {
@@ -65,16 +67,6 @@ enum Wait {
     UntilCommand,
 }
 
-struct Current {
-    entry: QueueEntry,
-    source: Source,
-    /// Whether its boundary has been recorded (it has produced audio).
-    started: bool,
-    /// Track position of its first frame (non-zero after a seek).
-    offset: Duration,
-    playthrough: u64,
-}
-
 struct Playing {
     entry: QueueEntry,
     position: Duration,
@@ -82,40 +74,15 @@ struct Playing {
 }
 
 pub(crate) struct AudioOutputBufferHandler {
-    queue: Arc<dyn PlayQueue>,
+    sequencer: Sequencer,
+    decoder: TrackDecoder,
+    ring: RingWriter,
     shared: Arc<Shared>,
     timeline: Arc<Mutex<Timeline>>,
     spec: OutputSpec,
-    /// Audio in the output's rate and channels, for the renderer to play.
-    ring: Producer<f32>,
-    discard_ring: Producer<DiscardRange>,
-    /// Discards that didn't fit in the ring yet (kept in order).
-    pending_discards: VecDeque<DiscardRange>,
     commands: Receiver<Command>,
-    /// Woken after a discard is pushed (a stream asleep while paused must
-    /// still apply it, or the status keeps showing the discarded audio) and
-    /// when audio first arrives after one.
-    wake: Waker,
-    /// Frames pushed into the ring so far (the timeline's write position).
-    written: u64,
-    converter: Converter,
-    /// Timeline frame of the converter's output index 0.
-    converter_base: u64,
-    current: Option<Current>,
-    /// Converted audio that didn't fit in the ring yet.
-    pending: Vec<f32>,
-    /// Samples at the start of `pending` already in the ring.
-    pending_pushed: usize,
-    /// True after a deliberate discard (play, seek, skip, stop, queue edit)
-    /// until new audio reaches the ring. The silence meanwhile is expected,
-    /// so it is not counted as an underrun.
-    refilling: bool,
-    next_track_attempt_to_play: Option<QueueEntry>,
     /// Playthroughs started so far; each new one gets the next number.
     playthroughs: u64,
-    /// The first of the unplayable entries skipped in a row, so a repeating
-    /// queue of them stops after one lap instead of going round forever.
-    first_failed_entry: Option<EntryId>,
     gapless: bool,
     /// With gapless off, the entry whose audio is all decoded: the next one
     /// opens once the ring has played it out.
@@ -141,25 +108,14 @@ impl AudioOutputBufferHandler {
         gapless: bool,
     ) -> Self {
         Self {
-            queue,
+            sequencer: Sequencer::new(queue),
+            decoder: TrackDecoder::new(spec),
+            ring: RingWriter::new(spec.channels, Arc::clone(&shared), ring, discard_ring, wake),
             shared,
             timeline,
             spec,
-            ring,
-            discard_ring,
-            pending_discards: VecDeque::new(),
             commands,
-            wake,
-            written: 0,
-            converter: Converter::new(spec.rate, spec.channels),
-            converter_base: 0,
-            current: None,
-            pending: Vec::new(),
-            pending_pushed: 0,
-            refilling: false,
-            next_track_attempt_to_play: None,
             playthroughs: 0,
-            first_failed_entry: None,
             gapless,
             ended: None,
             logged_underruns: 0,
@@ -218,9 +174,8 @@ impl AudioOutputBufferHandler {
     /// Pushes the audio waiting for room, then makes more. Returns false if
     /// the ring is full.
     fn fill_ring(&mut self) -> bool {
-        self.flush_discards();
-        self.push_pending();
-        if self.pending_pushed < self.pending.len() {
+        self.ring.push();
+        if self.ring.has_pending() {
             return false;
         }
         self.work();
@@ -228,21 +183,21 @@ impl AudioOutputBufferHandler {
     }
 
     fn has_work(&self) -> bool {
-        self.current.is_some()
-            || self.pending_pushed < self.pending.len()
-            || self.next_track_attempt_to_play.is_some()
+        self.decoder.current().is_some()
+            || self.ring.has_pending()
+            || self.sequencer.is_unfinished()
             || self.ended.is_some()
     }
 
     /// With gapless off, the playing track's audio is all in the ring.
     fn playing_out(&self) -> bool {
-        self.ended.is_some() && self.pending_pushed >= self.pending.len()
+        self.ended.is_some() && !self.ring.has_pending()
     }
 
     /// The gap after a track has played out is silence on purpose, not an
     /// underrun; running out while its last audio still waits to be pushed is.
     fn update_expecting_data(&self) {
-        let expecting = self.has_work() && !self.refilling && !self.playing_out();
+        let expecting = self.has_work() && !self.ring.refilling() && !self.playing_out();
         self.shared
             .expecting_data
             .store(expecting, Ordering::Release);
@@ -260,18 +215,13 @@ impl AudioOutputBufferHandler {
         }
     }
 
-    fn unplayed_frames(&self) -> u64 {
-        self.written
-            .saturating_sub(self.shared.consumed.load(Ordering::Acquire))
-    }
-
     /// While paused, a track playing out can't end before
     /// [`Command::Resumed`].
     fn wait(&self) -> Wait {
         if !self.has_work() {
             return Wait::UntilCommand;
         }
-        let left = self.unplayed_frames();
+        let left = self.ring.unplayed_frames();
         if !self.playing_out() || left == 0 {
             return Wait::Poll;
         }
@@ -283,19 +233,17 @@ impl AudioOutputBufferHandler {
 
     fn work(&mut self) {
         if let Some(ended) = self.ended {
-            if self.unplayed_frames() == 0 {
+            if self.ring.unplayed_frames() == 0 {
                 self.ended = None;
-                // The output may sleep in the gap; the next track's first
-                // audio must wake it.
-                self.refilling = true;
-                let next = self.queue.next_after(ended);
+                self.ring.expect_gap();
+                let next = self.sequencer.next_after(ended);
                 self.start_entry(next);
             }
             return;
         }
-        match self.next_track_attempt_to_play.take() {
-            Some(entry) => self.start_entry(Some(entry)),
-            None => self.read_one_chunk(),
+        match self.sequencer.resume() {
+            Some(opening) => self.start(opening),
+            None => self.decode(),
         }
     }
 
@@ -316,7 +264,7 @@ impl AudioOutputBufferHandler {
             }
             Command::Stop => {
                 self.discard_all();
-                lock(&self.timeline).end = Some(self.written);
+                lock(&self.timeline).end = Some(self.ring.end());
             }
             Command::Seek(position) => {
                 if let Some(playing) = self.playing() {
@@ -325,14 +273,14 @@ impl AudioOutputBufferHandler {
             }
             Command::Next => {
                 if let Some(Playing { entry, .. }) = self.playing() {
-                    match self.queue.skip_after(entry.id) {
+                    match self.sequencer.skip_after(entry.id) {
                         Some(next) => {
                             self.discard_all();
                             self.start_entry(Some(next));
                         }
                         None => {
                             self.discard_all();
-                            lock(&self.timeline).end = Some(self.written);
+                            lock(&self.timeline).end = Some(self.ring.end());
                         }
                     }
                 }
@@ -340,7 +288,7 @@ impl AudioOutputBufferHandler {
             Command::Previous => {
                 if let Some(playing) = self.playing() {
                     let previous = (playing.position <= PREVIOUS_RESTART_AFTER)
-                        .then(|| self.open_previous(playing.entry.id))
+                        .then(|| self.sequencer.open_previous(playing.entry.id))
                         .flatten();
                     match previous {
                         Some((prev, source)) => {
@@ -352,14 +300,12 @@ impl AudioOutputBufferHandler {
                 }
             }
             Command::QueueChanged => {
-                // The lap's first entry may have been removed, and a lap that
-                // waits for it would never end.
-                self.first_failed_entry = None;
+                self.sequencer.restart_lap();
                 self.revalidate_next();
             }
             Command::Regain => {
                 let regained = self.playing().and_then(|playing| {
-                    self.queue
+                    self.sequencer
                         .entry(playing.entry.id)
                         .filter(|entry| *entry != playing.entry)
                         .map(|entry| (entry, playing))
@@ -369,7 +315,7 @@ impl AudioOutputBufferHandler {
                         self.seek(entry, playing.position, playing.playthrough);
                     }
                     None => {
-                        self.first_failed_entry = None;
+                        self.sequencer.restart_lap();
                         self.revalidate_next();
                     }
                 }
@@ -397,7 +343,7 @@ impl AudioOutputBufferHandler {
                 playthrough: b.playthrough,
             }),
             // Started but no audio yet (e.g. just after Play).
-            None => self.current.as_ref().map(|c| Playing {
+            None => self.decoder.current().map(|c| Playing {
                 entry: c.entry.clone(),
                 position: c.offset,
                 playthrough: c.playthrough,
@@ -412,47 +358,26 @@ impl AudioOutputBufferHandler {
 
     /// A seek stays in `playthrough`, unless it is the start of a new one.
     fn seek(&mut self, entry: QueueEntry, position: Duration, playthrough: u64) {
-        let reuse = self
-            .current
-            .take()
-            .filter(|c| c.entry.id == entry.id)
-            .map(|c| c.source);
+        let reuse = self.decoder.take_source(entry.id);
         self.discard_all();
         let source = match reuse {
             Some(source) => Ok(source),
             None => Source::open(&entry.path),
         };
         match source.and_then(|mut s| s.seek(position).map(|at| (s, at))) {
-            Ok((source, offset)) => {
-                self.current = Some(Current {
-                    entry,
-                    source,
-                    started: false,
-                    offset,
-                    playthrough,
-                });
-            }
+            Ok((source, offset)) => self.decoder.begin(entry, source, offset, playthrough),
             Err(err) => {
                 tracing::warn!(err = %err, "seek failed; skipping to the next track");
-                let next = self.queue.skip_after(entry.id);
+                let next = self.sequencer.skip_after(entry.id);
                 self.start_entry(next);
             }
         }
     }
 
     fn discard_all(&mut self) {
-        self.refilling = true;
-        self.queue_discard(DiscardRange {
-            from: 0,
-            to: self.written,
-        });
-        self.pending.clear();
-        self.pending_pushed = 0;
-        self.converter = Converter::new(self.spec.rate, self.spec.channels);
-        self.converter_base = self.written;
-        self.current = None;
-        self.next_track_attempt_to_play = None;
-        self.first_failed_entry = None;
+        self.ring.discard_all();
+        self.decoder.reset(&self.ring);
+        self.sequencer.reset();
         self.ended = None;
         let mut timeline = lock(&self.timeline);
         timeline.boundaries.clear();
@@ -461,141 +386,56 @@ impl AudioOutputBufferHandler {
 
     fn begin(&mut self, entry: QueueEntry, source: Source) {
         let playthrough = self.new_playthrough();
-        self.current = Some(Current {
-            entry,
-            source,
-            started: false,
-            offset: Duration::ZERO,
-            playthrough,
-        });
+        self.decoder
+            .begin(entry, source, Duration::ZERO, playthrough);
         lock(&self.timeline).end = None;
     }
 
-    /// The nearest playable entry before `id`, opened. Unplayable ones (e.g.
-    /// missing files) are skipped, up to [`MAX_OPEN_ATTEMPTS`] of them.
-    fn open_previous(&self, id: EntryId) -> Option<(QueueEntry, Source)> {
-        let mut entry = self.queue.previous_before(id);
-        for _ in 0..MAX_OPEN_ATTEMPTS {
-            let e = entry?;
-            match Source::open(&e.path) {
-                Ok(source) => return Some((e, source)),
-                Err(err) => {
-                    tracing::warn!(err = %err, "skipping unplayable track");
-                    entry = self.queue.previous_before(e.id);
-                }
-            }
-        }
-        None
+    fn start_entry(&mut self, entry: Option<QueueEntry>) {
+        let opening = self.sequencer.open(entry);
+        self.start(opening);
     }
 
-    /// Gives up after [`MAX_OPEN_ATTEMPTS`] unplayable entries and leaves the
-    /// rest to the next loop iteration, so a queue of missing files (e.g. on
-    /// an unmounted drive) can't stall command handling. Unplayable entries
-    /// are skipped past as a skip forward would, so a repeated one isn't
-    /// tried again. With no entry left, or every one unplayable, finishes the
-    /// stream.
-    fn start_entry(&mut self, mut entry: Option<QueueEntry>) {
-        self.next_track_attempt_to_play = None;
-        let mut attempts = 0;
-        while let Some(e) = entry {
-            if attempts == MAX_OPEN_ATTEMPTS {
-                self.next_track_attempt_to_play = Some(e);
-                return;
-            }
-            attempts += 1;
-            match Source::open(&e.path) {
-                Ok(source) => {
-                    self.first_failed_entry = None;
-                    self.begin(e, source);
-                    return;
-                }
-                Err(err) => {
-                    tracing::warn!(err = %err, "skipping unplayable track");
-                    let first = *self.first_failed_entry.get_or_insert(e.id);
-                    entry = self.queue.skip_after(e.id).filter(|next| next.id != first);
-                }
+    fn start(&mut self, opening: Opening) {
+        match opening {
+            Opening::Opened(entry, source) => self.begin(entry, source),
+            Opening::Unfinished => {}
+            // Playback ends once everything decoded has played.
+            Opening::NoneLeft => {
+                self.decoder.finish(&mut self.ring);
+                lock(&self.timeline).end = Some(self.ring.end());
             }
         }
-        self.first_failed_entry = None;
-        // End of the queue: flush the resampler tail and mark where playback ends.
-        if let Err(err) = self.converter.finish(&mut self.pending) {
-            tracing::warn!(err = %err, "resampler flush failed");
-        }
-        let pending_frames =
-            ((self.pending.len() - self.pending_pushed) / self.spec.channels) as u64;
-        lock(&self.timeline).end = Some(self.written + pending_frames);
     }
 
-    /// At the end of the track, or if it can't be read, moves on instead.
-    fn read_one_chunk(&mut self) {
-        let Some(current) = self.current.as_mut() else {
-            return;
-        };
-        let duration = current.source.duration();
-        match current.source.next_chunk() {
-            Ok(Some(chunk)) => {
-                if chunk.samples.is_empty() {
-                    return;
-                }
-                let index =
-                    match self
-                        .converter
-                        .prepare(chunk.rate, chunk.channels, &mut self.pending)
-                    {
-                        Ok(index) => index,
-                        Err(err) => {
-                            tracing::error!(err = %err, "cannot convert audio; skipping track");
-                            self.advance();
-                            return;
-                        }
-                    };
-                if !current.started {
-                    current.started = true;
-                    self.converter.track_starts_at(index);
-                    let consumed = self.shared.consumed.load(Ordering::Acquire);
-                    let mut timeline = lock(&self.timeline);
-                    if let Some(playing) = timeline.playing(consumed) {
-                        timeline.boundaries.drain(..playing);
-                    }
-                    timeline.boundaries.push_back(Boundary {
-                        start: self.converter_base + index,
-                        entry: current.entry.clone(),
-                        offset: current.offset,
-                        duration,
-                        playthrough: current.playthrough,
-                    });
-                    timeline.end = None;
-                }
-                if let Err(err) =
-                    self.converter
-                        .process(chunk.samples, current.entry.gain, &mut self.pending)
-                {
-                    tracing::error!(err = %err, "cannot convert audio; skipping track");
-                    self.advance();
-                }
+    fn decode(&mut self) {
+        let decoded = self.decoder.decode(&mut self.ring);
+        if let Some(boundary) = decoded.started {
+            let consumed = self.shared.consumed.load(Ordering::Acquire);
+            let mut timeline = lock(&self.timeline);
+            if let Some(playing) = timeline.playing(consumed) {
+                timeline.boundaries.drain(..playing);
             }
-            Ok(None) => self.advance(),
-            Err(err) => {
-                tracing::warn!(err = %err, "decode failed; skipping to the next track");
-                self.advance();
-            }
+            timeline.boundaries.push_back(boundary);
+            timeline.end = None;
+        }
+        if decoded.ended {
+            self.advance();
         }
     }
 
     /// Doesn't discard anything: the transition at the end of a track.
     fn advance(&mut self) {
-        let ended = self.current.take().map(|c| c.entry.id);
+        let ended = self.decoder.end_track();
         match ended {
             Some(id) if !self.gapless => {
                 // Each track gets its own resampler stream, so its tail
                 // plays out with it.
-                if let Err(err) = self.converter.finish(&mut self.pending) {
-                    tracing::warn!(err = %err, "resampler flush failed");
-                }
+                self.decoder.finish(&mut self.ring);
                 self.ended = Some(id);
             }
             _ => {
-                let next = ended.and_then(|id| self.queue.next_after(id));
+                let next = ended.and_then(|id| self.sequencer.next_after(id));
                 self.start_entry(next);
             }
         }
@@ -607,35 +447,30 @@ impl AudioOutputBufferHandler {
     /// correct next track instead.
     fn revalidate_next(&mut self) {
         let consumed = self.shared.consumed.load(Ordering::Acquire);
-        let (chain, playing_ix) = {
+        let (playing, buffered) = {
             let timeline = lock(&self.timeline);
             let Some(p) = timeline.playing(consumed) else {
                 return;
             };
-            let chain: Vec<(u64, QueueEntry)> = timeline
+            let buffered: Vec<(u64, QueueEntry)> = timeline
                 .boundaries
                 .iter()
+                .skip(p + 1)
                 .map(|b| (b.start, b.entry.clone()))
                 .collect();
-            (chain, p)
+            (timeline.boundaries[p].entry.id, buffered)
         };
-
-        // Whole entries are compared, so one whose gain changed is decoded again.
-        let mut prev = chain[playing_ix].1.id;
-        for (start, entry) in &chain[playing_ix + 1..] {
-            let expected = self.queue.next_after(prev);
-            if expected.as_ref() != Some(entry) {
-                self.truncate_from(*start, expected);
-                return;
-            }
-            prev = entry.id;
+        if let Some(Mismatch { from, next }) = self.sequencer.mismatch(playing, &buffered) {
+            self.truncate_from(from, next);
+            return;
         }
-        let expected = self.queue.next_after(prev);
-        match &self.current {
+        let last = buffered.last().map_or(playing, |(_, entry)| entry.id);
+        let expected = self.sequencer.next_after(last);
+        match self.decoder.current() {
             Some(c) if c.started => {} // it's the last boundary, already checked
             Some(c) => {
                 if expected.as_ref() != Some(&c.entry) {
-                    self.current = None;
+                    self.decoder.end_track();
                     self.start_entry(expected);
                 }
             }
@@ -651,89 +486,17 @@ impl AudioOutputBufferHandler {
         }
     }
 
-    /// `from` can be past `written`: with the ring full, the end of the track
-    /// before `from` may still be waiting in `pending`, or even in the resampler.
-    /// Those frames are kept (and flushed); only what lies at or after `from`
-    /// is dropped.
+    /// Drops the tracks from the one that starts at `from` on, and decodes
+    /// `next` in their place.
     fn truncate_from(&mut self, from: u64, next: Option<QueueEntry>) {
-        self.refilling = true;
-        self.queue_discard(DiscardRange {
-            from,
-            to: self.written,
-        });
+        self.decoder.cut(from, &mut self.ring);
         {
             let mut timeline = lock(&self.timeline);
             timeline.boundaries.retain(|b| b.start < from);
             timeline.end = None;
         }
-        let channels = self.spec.channels;
-        let pending_frames = (self.pending.len() - self.pending_pushed) / channels;
-        let keep = usize::try_from(from.saturating_sub(self.written))
-            .unwrap_or(usize::MAX)
-            .min(pending_frames);
-        self.pending.drain(..self.pending_pushed);
-        self.pending.truncate(keep * channels);
-        self.pending_pushed = 0;
-        // The resampler may still hold the end of that track; flush it out.
-        if let Some(target) = from.checked_sub(self.converter_base)
-            && let Err(err) = self.converter.finish_at(target, &mut self.pending)
-        {
-            tracing::warn!(err = %err, "resampler flush failed");
-        }
-        self.converter = Converter::new(self.spec.rate, self.spec.channels);
-        self.converter_base = self.written + (self.pending.len() / channels) as u64;
-        self.current = None;
         self.ended = None;
         self.start_entry(next);
-    }
-
-    fn queue_discard(&mut self, range: DiscardRange) {
-        if range.to > range.from {
-            self.pending_discards.push_back(range);
-        }
-        self.flush_discards();
-    }
-
-    fn flush_discards(&mut self) {
-        let mut pushed = false;
-        while let Some(&range) = self.pending_discards.front() {
-            if self.discard_ring.push(range).is_err() {
-                break; // full; retried on the next loop
-            }
-            self.pending_discards.pop_front();
-            pushed = true;
-        }
-        if pushed {
-            self.wake.wake();
-        }
-    }
-
-    fn push_pending(&mut self) {
-        let channels = self.spec.channels;
-        let remaining = self.pending.len() - self.pending_pushed;
-        let n = remaining.min(self.ring.slots() / channels * channels);
-        if n == 0 {
-            return;
-        }
-        if let Ok(mut chunk) = self.ring.write_chunk(n) {
-            let (a, b) = chunk.as_mut_slices();
-            let src = &self.pending[self.pending_pushed..self.pending_pushed + n];
-            a.copy_from_slice(&src[..a.len()]);
-            b.copy_from_slice(&src[a.len()..]);
-            chunk.commit_all();
-            self.pending_pushed += n;
-            self.written += (n / channels) as u64;
-            if self.refilling {
-                self.refilling = false;
-                // The stream may have slept while this loaded, and a check
-                // can miss audio that is all pushed between two of them.
-                self.wake.wake();
-            }
-        }
-        if self.pending_pushed == self.pending.len() {
-            self.pending.clear();
-            self.pending_pushed = 0;
-        }
     }
 }
 
