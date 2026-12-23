@@ -2,7 +2,7 @@
 //! and counts, the column headings, and the view's albums, each with its
 //! cover beside its tracks.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
@@ -46,6 +46,9 @@ pub struct TrackList {
     /// The width the headings' cells had at the last frame, which the
     /// columns are fitted to.
     cells_width: Rc<Cell<Pixels>>,
+    /// The [`Self::widths`] this render worked out, and the cells' width they
+    /// fit, which can change between the headings and the rows.
+    fitted: RefCell<Option<(f32, ColumnWidths)>>,
     rows: ListState,
     filters: Entity<FilterPane>,
     player: Entity<PlayerBar>,
@@ -72,26 +75,37 @@ pub struct TrackList {
     saved_album: Option<i64>,
 }
 
+type ColumnWidths = Rc<[(SortColumn, f32)]>;
+
 /// An album header's height, as drawn: its title and details lines.
 const HEADER_HEIGHT: f32 = 52.;
 
 impl TrackList {
     /// Each shown column's width: hideable columns shrink, then drop out when
     /// the pane is narrow.
-    fn widths(&self) -> Vec<(SortColumn, f32)> {
+    fn widths(&self) -> ColumnWidths {
         let available = if self.grid_shown {
             self.panel_cells_width()
         } else {
             f32::from(self.cells_width.get())
         };
+        let mut fitted = self.fitted.borrow_mut();
+        if let Some((width, widths)) = &*fitted
+            && *width == available
+        {
+            return widths.clone();
+        }
         let widths = column_widths(f64::from(available), &session::hidden_columns());
-        self.albums
+        let widths: ColumnWidths = self
+            .albums
             .shown_columns()
             .iter()
             .zip(widths)
             .filter(|(_, width)| *width > 0.)
             .map(|(&column, width)| (column, width as f32))
-            .collect()
+            .collect();
+        *fitted = Some((available, widths.clone()));
+        widths
     }
 
     /// Follows the view, the playing track, the columns and the covers.
@@ -141,6 +155,7 @@ impl TrackList {
         Self {
             albums,
             cells_width: Rc::default(),
+            fitted: RefCell::default(),
             rows,
             filters,
             player,
@@ -260,7 +275,8 @@ impl TrackList {
     fn headings(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let flat = self.filters.read(cx).browser.flat();
         let headings = self.filters.read(cx).browser.shown_sort().headings.clone();
-        let cells = self.widths().into_iter().map(|(column, width)| {
+        let widths = self.widths();
+        let cells = widths.iter().map(|&(column, width)| {
             let (text, active) = headings
                 .iter()
                 .find(|heading| heading.column == column)
@@ -663,6 +679,7 @@ impl RowList for TrackList {
 
 impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fitted.take();
         let theme = Theme::of(window);
         let flat = self.filters.read(cx).browser.flat();
         if !self.estimated {
