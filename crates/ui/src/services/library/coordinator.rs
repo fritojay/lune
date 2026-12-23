@@ -1,71 +1,40 @@
-//! The library thread's loop: it takes each [`Event`], keeps the folder list,
-//! prunes, and sends the library and its status to the UI.
+//! The library thread's loop: it takes each [`Event`] and has [`Folders`],
+//! [`Scans`], and [`Publisher`] do the work. Those never call each other: each
+//! says what happened, and the rules that span them are here, such as no scan
+//! starting while a write or a prune is waiting.
 
-use std::collections::HashMap;
-use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lune_core::{Catalog, FolderScan, LeftOut, Library, Queue, ScanMode, SortOrder};
+use lune_core::{Catalog, FolderScan, Library, Queue, ScanMode, ScanReport};
 
-use super::reach::{PROBE_DEADLINE, Reach, Watching};
-use super::scans::{Running, Scan};
+use super::folders::{Folders, Probed, Reachable};
+use super::publisher::Publisher;
+use super::scans::{Scan, Scans, SetAside, library_changed};
 use super::status::watch_status;
 use super::writer::{self, Write, Writes};
-use super::{
-    Environment, Event, Folder, Notify, Options, RESCAN_EVERY, Request, Resolve, SavedPlaylists,
-    StartupScan, Update, Watch,
-};
-
-/// The longest the thread sleeps before checking the clock again. The wait is
-/// on a monotonic clock, which may not count time the computer was asleep, so
-/// the due time is checked against the wall clock.
-const MAX_WAIT: Duration = Duration::from_secs(60 * 60);
+use super::{Environment, Event, Notify, Options, Request, SavedPlaylists, StartupScan, Update};
 
 pub(super) struct Coordinator {
+    folders: Folders,
+    scans: Scans,
+    publisher: Publisher,
     /// Read-only: the writer writes.
-    pub(super) library: Option<Library>,
-    pub(super) db_path: PathBuf,
+    library: Option<Library>,
+    db_path: PathBuf,
     startup_folders: Option<Vec<PathBuf>>,
-    pub(super) folders: Vec<PathBuf>,
-    pub(super) thumbnail_dir: Option<PathBuf>,
-    pub(super) startup_scan: StartupScan,
-    pub(super) sort_order: SortOrder,
-    pub(super) publish_delay: Duration,
-    pub(super) stall_deadline: Duration,
-    pub(super) now: Box<dyn Fn() -> SystemTime + Send>,
-    pub(super) watch: Watch,
-    pub(super) resolve: Resolve,
-    /// When each folder is due its periodic rescan: [`RESCAN_EVERY`] after
-    /// its last scan of the whole folder.
-    pub(super) rescans: HashMap<PathBuf, SystemTime>,
-    pub(super) watching: HashMap<PathBuf, Watching>,
-    pub(super) setups: u64,
-    pub(super) reach: HashMap<PathBuf, Reach>,
-    pub(super) probes: u64,
+    startup_scan: StartupScan,
+    thumbnail_dir: Option<PathBuf>,
+    thumbnails_pruned: bool,
+    now: Box<dyn Fn() -> SystemTime + Send>,
     /// A prune waits for the folders' probes.
-    pub(super) prune_due: bool,
-    /// What to scan after the running scan, with none inside another.
-    pub(super) queue: Vec<Scan>,
-    pub(super) scans: u64,
-    pub(super) running: Option<Running>,
-    /// The folders of scans set aside whose threads haven't ended, by scan
-    /// id. Such a folder isn't scanned again until its thread ends, so a
-    /// share that stopped answering holds one thread at most.
-    pub(super) abandoned: HashMap<u64, PathBuf>,
+    prune_due: bool,
     /// Writes sent whose answer hasn't come back.
-    pub(super) waiting: usize,
-    pub(super) thumbnails_pruned: bool,
-    pub(super) events: Sender<Event>,
-    pub(super) writes: Writes,
-    pub(super) notify: Notify,
-    /// What the scans saw but didn't add, as [`Update::LeftOut`] sends it.
-    pub(super) left_out: Arc<Vec<LeftOut>>,
-    /// When watched changes not sent yet are sent.
-    pub(super) publish_due: Option<Instant>,
+    unanswered: usize,
+    writes: Writes,
+    events: Sender<Event>,
 }
 
 impl Coordinator {
@@ -77,100 +46,76 @@ impl Coordinator {
         notify: Notify,
     ) -> Self {
         Self {
+            folders: Folders::new(
+                environment.watch,
+                Arc::clone(&environment.resolve),
+                events.clone(),
+            ),
+            scans: Scans::new(
+                options.db_path.clone(),
+                environment.stall_deadline,
+                environment.resolve,
+                writes.clone(),
+                events.clone(),
+                Arc::clone(&notify),
+            ),
+            publisher: Publisher::new(notify, options.sort_order, environment.publish_delay),
             library: None,
             db_path: options.db_path,
             startup_folders: options.folders,
-            folders: Vec::new(),
-            thumbnail_dir: options.thumbnail_dir,
             startup_scan: options.startup_scan,
-            sort_order: options.sort_order,
-            publish_delay: environment.publish_delay,
-            stall_deadline: environment.stall_deadline,
-            now: environment.now,
-            watch: environment.watch,
-            resolve: environment.resolve,
-            rescans: HashMap::new(),
-            watching: HashMap::new(),
-            setups: 0,
-            reach: HashMap::new(),
-            probes: 0,
-            prune_due: false,
-            queue: Vec::new(),
-            scans: 0,
-            running: None,
-            abandoned: HashMap::new(),
-            waiting: 0,
+            thumbnail_dir: options.thumbnail_dir,
             thumbnails_pruned: false,
-            events,
+            now: environment.now,
+            prune_due: false,
+            unanswered: 0,
             writes,
-            notify,
-            left_out: Arc::default(),
-            publish_due: None,
+            events,
         }
     }
 
     pub(super) fn run(mut self, events: Receiver<Event>) {
         self.startup();
         loop {
-            if self.publish_due.is_some_and(|due| due <= Instant::now()) {
+            if self
+                .publisher
+                .due()
+                .is_some_and(|due| due <= Instant::now())
+            {
                 self.publish_library();
                 self.status_idle();
             }
-            if self.queue_due_rescans() {
-                self.dispatch();
+            if self.add_due_rescans() {
+                self.start_next_scan();
                 self.status_idle();
             }
-            let now = (self.now)();
-            let wait = self
-                .rescans
-                .values()
-                .filter_map(|&at| rescan_wait(at, now))
-                .min()
-                .unwrap_or(MAX_WAIT);
-            let probe_deadlines = self
-                .reach
-                .values()
-                .filter_map(|reach| reach.probing)
-                .map(|(_, started)| started + PROBE_DEADLINE);
-            let wait = iter::once(self.publish_due)
-                .flatten()
-                .chain(probe_deadlines)
-                .filter_map(|due| due.checked_duration_since(Instant::now()))
-                .fold(wait, Duration::min);
-            // Not filtered like the others when it has passed: a stalled
-            // scan is set aside below, so it can't come around again.
-            let wait = self
-                .stall_due()
-                .map(|due| due.saturating_duration_since(Instant::now()))
-                .map_or(wait, |stall| wait.min(stall));
-            match events.recv_timeout(wait) {
+            match events.recv_timeout(self.wait()) {
                 Ok(event) => {
                     self.handle(event);
-                    self.queue_due_rescans();
+                    self.add_due_rescans();
                 }
                 // A probe may be overdue now.
                 Err(RecvTimeoutError::Timeout) => self.try_prune(),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            self.abandon_stalled();
-            self.dispatch();
+            self.set_aside_stalled();
+            self.start_next_scan();
             self.status_idle();
         }
     }
 
-    fn queue_due_rescans(&mut self) -> bool {
-        let now = (self.now)();
-        let due: Vec<PathBuf> = self
-            .rescans
-            .iter()
-            .filter(|&(_, &at)| rescan_wait(at, now).is_none())
-            .map(|(folder, _)| folder.clone())
-            .collect();
-        for folder in &due {
-            self.rescans.insert(folder.clone(), now + RESCAN_EVERY);
-            self.enqueue(folder, folder, ScanMode::Quick, false);
-        }
-        !due.is_empty()
+    /// How long to wait for an event before something else is due.
+    fn wait(&self) -> Duration {
+        let now = Instant::now();
+        [
+            self.publisher.due(),
+            self.folders.probe_due(now),
+            self.scans.stall_due(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|due| due.saturating_duration_since(now))
+        .fold(self.folders.next_rescan((self.now)()), Duration::min)
     }
 
     fn handle(&mut self, event: Event) {
@@ -180,47 +125,77 @@ impl Coordinator {
             // which leaves its directory's mtime alone.
             Event::Changed { folder, dirs } => {
                 for dir in dirs {
-                    self.enqueue(&folder, &dir, ScanMode::Thorough, true);
+                    self.add_scan(Scan {
+                        dir,
+                        folder: folder.clone(),
+                        mode: ScanMode::Thorough,
+                        watched: true,
+                    });
                 }
             }
-            Event::Watched(setup) => self.watched(setup),
-            Event::Probed(probe) => self.probed(probe),
-            Event::Scanned { id, result, took } => self.scanned(id, result, took),
+            Event::Watched(setup) => {
+                // A change in a directory scanned before its watch was added
+                // was seen by neither.
+                if let Some(folder) = self.folders.watched(setup) {
+                    self.add_scan(Scan {
+                        watched: true,
+                        ..Scan::whole(folder, ScanMode::Quick)
+                    });
+                }
+            }
+            Event::Probed(probe) => {
+                match self.folders.probed(probe) {
+                    Some(Probed::Found) => self.send_folders(),
+                    // A folder that is gone (e.g. an unmounted drive) keeps
+                    // its tracks until it is removed from the list.
+                    Some(Probed::Unavailable(folder)) => self.scans.drop_waiting(&folder),
+                    None => return,
+                }
+                self.try_prune();
+            }
+            Event::Scanned { id, result, took } => {
+                if let Some(scan) = self.scans.finished(id) {
+                    self.scanned(scan, result, took);
+                }
+            }
             Event::Pruned(pruned) => {
-                self.waiting -= 1;
+                self.unanswered -= 1;
                 match pruned {
                     Ok(removed) => {
-                        if self.deleted(removed.unwrap_or_default()) || self.publish_due.is_some() {
+                        let deleted = self.publisher.deleted(removed.unwrap_or_default());
+                        if deleted || self.publisher.due().is_some() {
                             self.publish_library();
                         }
                     }
-                    Err(err) => self.error(format!("Could not update the library: {err}")),
+                    Err(err) => self
+                        .publisher
+                        .error(format!("Could not update the library: {err}")),
                 }
             }
             Event::Forgot(forgot) => {
-                self.waiting -= 1;
+                self.unanswered -= 1;
                 match forgot {
                     Ok(deleted) => {
-                        let deleted = self.deleted(deleted);
-                        if self.publish_due.is_some() {
+                        let deleted = self.publisher.deleted(deleted);
+                        if self.publisher.due().is_some() {
                             self.publish_library();
-                        } else if deleted {
-                            self.publish_missing();
+                        } else if deleted && let Some(library) = &self.library {
+                            self.publisher.missing(library);
                         }
                     }
-                    Err(err) => {
-                        self.error(format!("Could not remove the unavailable tracks: {err}"));
-                    }
+                    Err(err) => self
+                        .publisher
+                        .error(format!("Could not remove the unavailable tracks: {err}")),
                 }
             }
             Event::Recorded(recorded) => {
-                self.waiting -= 1;
+                self.unanswered -= 1;
                 match recorded {
                     Ok(()) => self.publish_folders(),
                     Err(err) => tracing::warn!(%err, "could not record the scan"),
                 }
             }
-            Event::Abandoned => self.waiting -= 1,
+            Event::Abandoned => self.unanswered -= 1,
             Event::WriterClosed => self.writer_closed(),
         }
     }
@@ -230,16 +205,16 @@ impl Coordinator {
             Request::AddFolder(folder) => self.add_folder(folder),
             Request::RemoveFolder(folder) => self.remove_folder(&folder),
             Request::RescanAll => {
-                for folder in self.folders.clone() {
-                    if !self.running_thorough(&folder) {
-                        self.enqueue(&folder, &folder, ScanMode::Thorough, false);
+                for folder in self.folders.paths() {
+                    if !self.scans.running_thorough(&folder) {
+                        self.add_scan(Scan::whole(folder, ScanMode::Thorough));
                     }
                 }
             }
             Request::ForgetMissing(ids) => self.send_write(Write::ForgetMissing(Some(ids))),
             Request::ForgetAllMissing => self.send_write(Write::ForgetMissing(None)),
             Request::SortOrder(order) => {
-                self.sort_order = order;
+                self.publisher.set_sort_order(order);
                 self.publish_library();
             }
         }
@@ -247,33 +222,29 @@ impl Coordinator {
 
     /// Stops scanning, and stops waiting for the writes the writer dropped.
     fn writer_closed(&mut self) {
-        self.waiting = 0;
-        self.queue.clear();
-        if let Some(running) = &self.running {
-            running.stop.store(true, Ordering::Relaxed);
-        }
-        self.error(
+        self.unanswered = 0;
+        self.scans.stop();
+        self.publisher.error(
             "The library can no longer be saved. Restart Lune to save changes again.".to_owned(),
         );
     }
 
     /// Sends a write the writer answers with an event.
-    pub(super) fn send_write(&mut self, write: Write) {
+    fn send_write(&mut self, write: Write) {
         if self.library.is_some() && !self.writes.is_closed() {
-            self.waiting += 1;
+            self.unanswered += 1;
             self.writes.send(write);
         }
     }
 
-    /// Says the thread is idle once nothing is scanning, queued, waiting
-    /// for the writer, or still to be sent; or that watching is still being
-    /// set up.
+    /// Says the thread is idle once nothing is scanning, waiting to be
+    /// scanned, waiting for the writer, or still to be sent; or that watching
+    /// is still being set up.
     fn status_idle(&mut self) {
-        if self.running.is_some()
-            || !self.queue.is_empty()
-            || self.waiting > 0
+        if !self.scans.is_empty()
+            || self.unanswered > 0
             || self.prune_due
-            || self.publish_due.is_some()
+            || self.publisher.due().is_some()
         {
             return;
         }
@@ -281,18 +252,13 @@ impl Coordinator {
             self.thumbnails_pruned = true;
             self.prune_thumbnails();
         }
-        let setting_up = self
-            .watching
-            .iter()
-            .find(|(_, watching)| matches!(watching, Watching::SettingUp(_)));
-        (self.notify)(Update::Status(
-            setting_up.map(|(folder, _)| watch_status(folder)),
-        ));
+        self.publisher
+            .status(self.folders.setting_up().map(watch_status));
     }
 
     fn startup(&mut self) {
         let opened = Library::open(&self.db_path).and_then(|library| {
-            let catalog = Catalog::with_sort_order(library.track_list()?, self.sort_order);
+            let catalog = self.publisher.catalog(&library)?;
             let queue = library.load_queue()?;
             let playlists = SavedPlaylists {
                 playlists: library.playlists()?,
@@ -310,17 +276,18 @@ impl Coordinator {
                     "library loaded"
                 );
                 writer::spawn(library, self.writes.clone(), self.events.clone());
+                self.publisher
+                    .send(Update::Loaded(catalog, queue, Some(playlists)));
+                self.publisher.missing(&reader);
                 self.library = Some(reader);
-                (self.notify)(Update::Loaded(catalog, queue, Some(playlists)));
-                self.publish_missing();
             }
             Err(err) => {
                 self.writes.close();
-                self.error(format!(
+                self.publisher.error(format!(
                     "Could not open the library at {}: {err}. To start a new library, quit Lune and move that file away.",
                     self.db_path.display()
                 ));
-                (self.notify)(Update::Loaded(
+                self.publisher.send(Update::Loaded(
                     Catalog::new(Vec::new()),
                     Queue::default(),
                     None,
@@ -329,28 +296,25 @@ impl Coordinator {
         }
 
         if let Some(folders) = self.startup_folders.take() {
-            self.folders = folders;
+            self.folders.list(folders, (self.now)());
             self.prune_due = true;
         }
         self.publish_folders();
         if self.library.is_none() {
             self.prune_due = false;
-            (self.notify)(Update::Status(None));
+            self.publisher.status(None);
             return;
         }
-        let due = (self.now)() + RESCAN_EVERY;
-        for folder in self.folders.clone() {
-            self.rescans.insert(folder.clone(), due);
-            self.reach.insert(folder.clone(), Reach::default());
-            self.probe(&folder);
-            self.start_watching(folder);
+        for folder in self.folders.paths() {
+            self.folders.probe(&folder);
+            self.watch(&folder);
         }
         self.send_folders();
         for (folder, mode) in self.startup_modes() {
-            self.enqueue(&folder, &folder, mode, false);
+            self.add_scan(Scan::whole(folder, mode));
         }
         self.try_prune();
-        self.dispatch();
+        self.start_next_scan();
         self.status_idle();
     }
 
@@ -362,7 +326,7 @@ impl Coordinator {
             mode,
             thorough_every,
         } = self.startup_scan;
-        let folders = self.folders.clone();
+        let folders = self.folders.paths();
         let (ScanMode::Quick, Some(every), Some(library)) = (mode, thorough_every, &self.library)
         else {
             return folders.into_iter().map(|folder| (folder, mode)).collect();
@@ -401,41 +365,29 @@ impl Coordinator {
     }
 
     fn add_folder(&mut self, folder: PathBuf) {
-        if !lune_core::add_folder(&mut self.folders, folder.clone()) {
+        if !self.folders.add(folder.clone(), (self.now)()) {
             return;
         }
-        self.forget_removed();
+        // The folders inside it are no longer listed.
+        self.drop_unlisted_scans();
         self.publish_folders();
-        self.reach.insert(folder.clone(), Reach::default());
-        self.probe(&folder);
+        self.folders.probe(&folder);
         self.send_folders();
-        self.rescans
-            .insert(folder.clone(), (self.now)() + RESCAN_EVERY);
-        self.start_watching(folder.clone());
+        self.watch(&folder);
         // A folder that replaced folders inside it rescans them too; that's
         // incremental, so it's cheap.
-        self.enqueue(&folder, &folder, ScanMode::Quick, false);
+        self.add_scan(Scan::whole(folder, ScanMode::Quick));
     }
 
     fn remove_folder(&mut self, folder: &Path) {
-        if !lune_core::remove_folder(&mut self.folders, folder) {
+        if !self.folders.remove(folder) {
             return;
         }
         // By resolved path, as a folder that is a link can lead into another
         // folder, whose files stay listed.
-        let roots = self.roots();
-        let kept: Vec<LeftOut> = self
-            .left_out
-            .iter()
-            .filter(|file| roots.iter().any(|root| file.path.starts_with(root)))
-            .cloned()
-            .collect();
-        if kept.len() != self.left_out.len() {
-            self.left_out = Arc::new(kept);
-            self.publish_left_out();
-        }
+        self.publisher.keep_left_out(&self.folders.roots());
         self.publish_folders();
-        self.forget_removed();
+        self.drop_unlisted_scans();
         // After the scan writes already sent, so none of them adds back
         // what the prune removes.
         self.send_folders();
@@ -443,139 +395,153 @@ impl Coordinator {
         self.try_prune();
     }
 
-    /// The roots the folders' scans write under: each folder as configured,
-    /// and where its links led when a probe last found it.
-    fn roots(&self) -> Vec<PathBuf> {
-        self.folders
-            .iter()
-            .flat_map(|folder| {
-                let resolved = self.reach.get(folder).and_then(|r| r.resolved.clone());
-                iter::once(folder.clone()).chain(resolved)
-            })
-            .collect()
+    fn drop_unlisted_scans(&mut self) {
+        let folders = &self.folders;
+        if let Some(SetAside { id, .. }) = self.scans.keep_folders(|f| folders.contains(f)) {
+            self.send_write(Write::Abandon(id));
+        }
     }
 
-    pub(super) fn send_folders(&self) {
+    fn watch(&mut self, folder: &Path) {
+        self.publisher.status(Some(watch_status(folder)));
+        self.folders.start_watching(folder);
+    }
+
+    fn send_folders(&self) {
         self.writes.send(Write::Folders {
-            folders: self.folders.clone(),
-            roots: self.roots(),
+            folders: self.folders.paths(),
+            roots: self.folders.roots(),
         });
     }
 
     /// Sends the prune that is due once no folder's probe is still within
     /// its deadline. It removes nothing unless every folder was found.
-    pub(super) fn try_prune(&mut self) {
-        let now = Instant::now();
-        let answering = |folder: &PathBuf| {
-            self.reach
-                .get(folder)
-                .is_some_and(|reach| reach.probing.is_some() && !reach.overdue(now))
-        };
-        if !self.prune_due || self.folders.iter().any(answering) {
+    fn try_prune(&mut self) {
+        if !self.prune_due {
             return;
         }
-        self.prune_due = false;
-        let missing = self
-            .folders
-            .iter()
-            .find(|folder| !self.reach.get(*folder).is_some_and(Reach::found));
-        let roots = match missing {
-            Some(folder) => {
+        let roots = match self.folders.reachable(Instant::now()) {
+            Reachable::Waiting => return,
+            Reachable::Missing(folder) => {
                 tracing::warn!(
                     folder = %folder.display(),
                     "folder unavailable or not answering; nothing pruned"
                 );
                 None
             }
-            None => Some(self.roots()),
+            Reachable::All => Some(self.folders.roots()),
         };
+        self.prune_due = false;
         self.send_write(Write::Prune(roots));
     }
 
-    /// Stops watching, queueing, and scanning folders no longer listed.
-    fn forget_removed(&mut self) {
-        let folders = &self.folders;
-        self.rescans.retain(|folder, _| folders.contains(folder));
-        self.watching.retain(|folder, _| folders.contains(folder));
-        self.reach.retain(|folder, _| folders.contains(folder));
-        self.queue.retain(|scan| folders.contains(&scan.folder));
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|running| !folders.contains(&running.scan.folder))
+    fn add_scan(&mut self, scan: Scan) {
+        if self.library.is_some() && !self.writes.is_closed() && self.folders.contains(&scan.folder)
         {
-            self.abandon();
+            self.scans.add(scan);
+        }
+    }
+
+    /// Returns whether any were due.
+    fn add_due_rescans(&mut self) -> bool {
+        let due = self.folders.take_due_rescans((self.now)());
+        let any = !due.is_empty();
+        for folder in due {
+            self.add_scan(Scan::whole(folder, ScanMode::Quick));
+        }
+        any
+    }
+
+    /// Starts the first scan waiting whose folder a probe just found, unless
+    /// a scan is running or a write or prune is waiting: a scan reads the
+    /// library as it starts, and a prune still to come would remove tracks
+    /// it then takes as known. Otherwise probes the folders of the scans
+    /// waiting, so a share that stopped answering holds only its own scans.
+    fn start_next_scan(&mut self) {
+        if self.scans.is_running() || self.unanswered > 0 || self.prune_due {
+            return;
+        }
+        let now = Instant::now();
+        let folders = &self.folders;
+        if let Some(scan) = self.scans.take_next(|f| folders.answers(f, now)) {
+            if self.folders.unwatched(&scan.folder) {
+                self.watch(&scan.folder);
+            }
+            self.scans.start(scan);
+            return;
+        }
+        let waiting = self.scans.waiting_folders();
+        for folder in &waiting {
+            if !self.scans.stuck(folder) {
+                self.folders.probe(folder);
+            }
+        }
+        let held =
+            |folder: &&PathBuf| self.scans.stuck(folder) || self.folders.overdue(folder, now);
+        if let Some(folder) = waiting.iter().find(held) {
+            self.publisher
+                .status(Some(format!("Waiting for {}", folder.display())));
+        }
+    }
+
+    /// Sets the running scan aside if it has stalled, and adds it again for
+    /// when its folder answers.
+    fn set_aside_stalled(&mut self) {
+        let Some(SetAside { id, scan }) = self.scans.take_stalled(Instant::now()) else {
+            return;
+        };
+        tracing::warn!(dir = %scan.dir.display(), "scan stopped answering; set aside");
+        self.send_write(Write::Abandon(id));
+        self.folders.stopped_answering(&scan.folder);
+        self.add_scan(scan);
+    }
+
+    fn scanned(&mut self, scan: Scan, result: lune_core::Result<ScanReport>, took: Duration) {
+        let whole = scan.dir == scan.folder;
+        if whole {
+            self.folders.scanned(&scan.folder, (self.now)());
+        }
+        let report = match result {
+            Ok(report) => report,
+            // A folder that is gone (e.g. an unmounted drive) keeps its
+            // tracks until it is removed from the list.
+            Err(err) => {
+                tracing::warn!(%err, dir = %scan.dir.display(), "could not scan");
+                return;
+            }
+        };
+        let changed = library_changed(&report);
+        self.publisher.left_out(report);
+        if whole {
+            tracing::info!(
+                folder = %scan.folder.display(),
+                mode = ?scan.mode,
+                scan_time = ?took,
+                "folder scanned"
+            );
+            self.send_write(Write::RecordScan {
+                folder: scan.folder,
+                at: (self.now)(),
+                mode: scan.mode,
+                took,
+            });
+        }
+        if changed && scan.watched {
+            self.publisher.library_soon();
+        } else if changed || (!scan.watched && self.publisher.due().is_some()) {
+            self.publish_library();
         }
     }
 
     fn publish_folders(&self) {
-        let folders = &self.folders;
-        let scans = match &self.library {
-            Some(library) => library.folder_scans(folders).unwrap_or_else(|err| {
-                tracing::warn!(%err, "could not read when the folders were last scanned");
-                vec![None; folders.len()]
-            }),
-            None => vec![None; folders.len()],
-        };
-        let folders = folders
-            .iter()
-            .zip(scans)
-            .map(|(path, scan)| Folder {
-                path: path.clone(),
-                scan,
-            })
-            .collect();
-        (self.notify)(Update::Folders(folders));
+        self.publisher
+            .folders(self.folders.paths(), self.library.as_ref());
     }
 
-    pub(super) fn publish_left_out(&self) {
-        (self.notify)(Update::LeftOut(Arc::clone(&self.left_out)));
-    }
-
-    fn deleted(&self, ids: Vec<i64>) -> bool {
-        if ids.is_empty() {
-            return false;
+    fn publish_library(&mut self) {
+        if let Some(library) = &self.library {
+            self.publisher.library(library);
         }
-        (self.notify)(Update::Deleted(ids));
-        true
-    }
-
-    pub(super) fn publish_library(&mut self) {
-        self.publish_due = None;
-        let Some(library) = &self.library else {
-            return;
-        };
-        match library.track_list() {
-            Ok(tracks) => {
-                let catalog = Catalog::with_sort_order(tracks, self.sort_order);
-                (self.notify)(Update::Library(catalog));
-            }
-            Err(err) => self.error(format!("Could not read the library: {err}")),
-        }
-        self.publish_missing();
-    }
-
-    fn publish_missing(&self) {
-        let Some(library) = &self.library else {
-            return;
-        };
-        match library.missing_tracks() {
-            Ok(tracks) => (self.notify)(Update::Missing(tracks)),
-            Err(err) => self.error(format!("Could not read the unavailable tracks: {err}")),
-        }
-    }
-
-    fn error(&self, message: String) {
-        tracing::error!("{message}");
-        (self.notify)(Update::Error(message));
-    }
-}
-
-/// How long to wait for a rescan due at `due`, or `None` if it is due now.
-fn rescan_wait(due: SystemTime, now: SystemTime) -> Option<Duration> {
-    match due.duration_since(now) {
-        Ok(left) if !left.is_zero() => Some(left.min(MAX_WAIT)),
-        _ => None,
     }
 }
 

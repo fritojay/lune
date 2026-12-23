@@ -1,5 +1,6 @@
-//! The scan queue and the scans: one at a time, each on a thread of its own,
-//! set aside when it stops coming back from its folder.
+//! The scans of the library folders, waiting and running: one at a time, each
+//! on a thread of its own, set aside when it stops coming back from its
+//! folder.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -7,35 +8,45 @@ use std::iter;
 use std::mem::{self, Discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use lune_core::{CoreError, Library, ScanMode, ScanProgress, ScanReport};
 
-use super::coordinator::Coordinator;
-use super::reach::Watching;
-use super::status::{merge_left_out, progress_status};
+use super::status::progress_status;
 use super::writer::{Write, Writes};
-use super::{Event, Notify, RESCAN_EVERY, Resolve, Update};
+use super::{Event, Notify, Resolve, Update};
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// A directory to scan, inside the library folder `folder`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Scan {
     pub(super) dir: PathBuf,
     pub(super) folder: PathBuf,
     pub(super) mode: ScanMode,
     /// Asked for only by the watchers, so a change it finds is sent
-    /// `publish_delay` later, with the next ones.
+    /// a little later, with the next ones.
     pub(super) watched: bool,
 }
 
-pub(super) struct Running {
+impl Scan {
+    /// Of all of `folder`.
+    pub(super) fn whole(folder: PathBuf, mode: ScanMode) -> Self {
+        Self {
+            dir: folder.clone(),
+            folder,
+            mode,
+            watched: false,
+        }
+    }
+}
+
+struct Running {
     id: u64,
-    pub(super) scan: Scan,
-    pub(super) stop: Arc<AtomicBool>,
+    scan: Scan,
+    stop: Arc<AtomicBool>,
     alive: Arc<Alive>,
 }
 
@@ -65,96 +76,149 @@ impl Alive {
     }
 }
 
-impl Coordinator {
+/// A scan no longer waited for, whose thread may be stuck in a call into its
+/// folder that can't be interrupted. The writer must refuse its writes before
+/// the next scan starts.
+#[derive(Debug)]
+pub(super) struct SetAside {
+    pub(super) id: u64,
+    pub(super) scan: Scan,
+}
+
+pub(super) struct Scans {
+    /// What to scan after the running scan, with none inside another.
+    waiting: Vec<Scan>,
+    running: Option<Running>,
+    /// The folders of scans set aside whose threads haven't ended, by scan
+    /// id. Such a folder isn't scanned again until its thread ends, so a
+    /// share that stopped answering holds one thread at most.
+    set_aside: HashMap<u64, PathBuf>,
+    started: u64,
+    stall_deadline: Duration,
+    db_path: PathBuf,
+    resolve: Resolve,
+    writes: Writes,
+    events: Sender<Event>,
+    notify: Notify,
+}
+
+impl Scans {
+    pub(super) fn new(
+        db_path: PathBuf,
+        stall_deadline: Duration,
+        resolve: Resolve,
+        writes: Writes,
+        events: Sender<Event>,
+        notify: Notify,
+    ) -> Self {
+        Self {
+            waiting: Vec::new(),
+            running: None,
+            set_aside: HashMap::new(),
+            started: 0,
+            stall_deadline,
+            db_path,
+            resolve,
+            writes,
+            events,
+            notify,
+        }
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Whether none is running or waiting.
+    pub(super) fn is_empty(&self) -> bool {
+        self.running.is_none() && self.waiting.is_empty()
+    }
+
+    /// Whether the whole of `folder` is being scanned thoroughly.
     pub(super) fn running_thorough(&self, folder: &Path) -> bool {
         self.running.as_ref().is_some_and(|running| {
             running.scan.dir == folder && running.scan.mode == ScanMode::Thorough
         })
     }
 
-    /// Queues a scan of `dir`, inside the library folder `folder`, merged
-    /// with a queued one that covers it or that it covers. A directory
-    /// covering a thorough one is scanned thoroughly.
-    pub(super) fn enqueue(&mut self, folder: &Path, dir: &Path, mode: ScanMode, watched: bool) {
-        if self.library.is_none()
-            || self.writes.is_closed()
-            || !self.folders.iter().any(|f| f == folder)
+    /// Adds `scan` to the ones waiting, merged with one that covers it or
+    /// that it covers. A directory covering a thorough one is scanned
+    /// thoroughly.
+    pub(super) fn add(&mut self, mut scan: Scan) {
+        if let Some(waiting) = self
+            .waiting
+            .iter_mut()
+            .find(|waiting| scan.dir.starts_with(&waiting.dir))
         {
-            return;
-        }
-        let (folder, dir) = (folder.to_path_buf(), dir.to_path_buf());
-        if let Some(queued) = self.queue.iter_mut().find(|q| dir.starts_with(&q.dir)) {
-            if mode == ScanMode::Thorough {
-                queued.mode = mode;
+            if scan.mode == ScanMode::Thorough {
+                waiting.mode = scan.mode;
             }
-            queued.watched &= watched;
+            waiting.watched &= scan.watched;
             return;
         }
-        let mut scan = Scan {
-            dir,
-            folder,
-            mode,
-            watched,
-        };
-        self.queue.retain(|queued| {
-            let covered = queued.dir.starts_with(&scan.dir);
+        self.waiting.retain(|waiting| {
+            let covered = waiting.dir.starts_with(&scan.dir);
             if covered {
-                if queued.mode == ScanMode::Thorough {
+                if waiting.mode == ScanMode::Thorough {
                     scan.mode = ScanMode::Thorough;
                 }
-                scan.watched &= queued.watched;
+                scan.watched &= waiting.watched;
             }
             !covered
         });
-        self.queue.push(scan);
+        self.waiting.push(scan);
     }
 
-    /// Starts the first queued scan whose folder a probe just found, unless
-    /// a scan is running or a write or prune is waiting: a scan reads the
-    /// library as it starts, and a prune still to come would remove tracks
-    /// it then takes as known. Otherwise probes the queued folders, so a
-    /// share that stopped answering holds only its own scans. A folder
-    /// whose abandoned scan hasn't ended waits for it.
-    pub(super) fn dispatch(&mut self) {
-        if self.running.is_some() || self.waiting > 0 || self.prune_due || self.queue.is_empty() {
-            return;
-        }
-        let now = Instant::now();
-        let held = |abandoned: &HashMap<u64, PathBuf>, folder: &PathBuf| {
-            abandoned.values().any(|f| f == folder)
-        };
-        let Some(next) = self.queue.iter().position(|scan| {
-            !held(&self.abandoned, &scan.folder)
-                && self.reach.get(&scan.folder).is_some_and(|r| r.fresh(now))
-        }) else {
-            let folders: Vec<PathBuf> = self.queue.iter().map(|s| s.folder.clone()).collect();
-            for folder in &folders {
-                if !held(&self.abandoned, folder) {
-                    self.probe(folder);
-                }
-            }
-            let waiting_for = folders.iter().find(|folder| {
-                held(&self.abandoned, folder)
-                    || self.reach.get(*folder).is_some_and(|r| r.overdue(now))
-            });
-            if let Some(folder) = waiting_for {
-                (self.notify)(Update::Status(Some(format!(
-                    "Waiting for {}",
-                    folder.display()
-                ))));
-            }
-            return;
-        };
-        let scan = self.queue.remove(next);
-        if matches!(self.watching.get(&scan.folder), Some(Watching::Unwatched)) {
-            self.start_watching(scan.folder.clone());
-        }
-        self.start_scan(scan);
+    /// Takes the first scan waiting whose folder is `ready`. A folder whose
+    /// set aside scan hasn't ended waits for it.
+    pub(super) fn take_next(&mut self, ready: impl Fn(&Path) -> bool) -> Option<Scan> {
+        let next = self
+            .waiting
+            .iter()
+            .position(|scan| !self.stuck(&scan.folder) && ready(&scan.folder))?;
+        Some(self.waiting.remove(next))
     }
 
-    fn start_scan(&mut self, scan: Scan) {
-        self.scans += 1;
-        let id = self.scans;
+    /// The folders of the scans waiting.
+    pub(super) fn waiting_folders(&self) -> Vec<PathBuf> {
+        self.waiting.iter().map(|s| s.folder.clone()).collect()
+    }
+
+    /// Whether a scan of `folder` set aside hasn't ended.
+    pub(super) fn stuck(&self, folder: &Path) -> bool {
+        self.set_aside.values().any(|f| f == folder)
+    }
+
+    /// Drops the scans waiting in `folder`.
+    pub(super) fn drop_waiting(&mut self, folder: &Path) {
+        self.waiting.retain(|scan| scan.folder != folder);
+    }
+
+    /// Drops the scans of folders not `listed`, setting aside the running
+    /// one.
+    pub(super) fn keep_folders(&mut self, listed: impl Fn(&Path) -> bool) -> Option<SetAside> {
+        self.waiting.retain(|scan| listed(&scan.folder));
+        let running = self.running.as_ref()?;
+        if listed(&running.scan.folder) {
+            return None;
+        }
+        self.set_aside_running()
+    }
+
+    /// Drops the scans waiting and stops the running one, which still ends
+    /// by itself.
+    pub(super) fn stop(&mut self) {
+        self.waiting.clear();
+        if let Some(running) = &self.running {
+            running.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Runs `scan` on a thread of its own, which sends [`Event::Scanned`].
+    /// None may be running.
+    pub(super) fn start(&mut self, scan: Scan) {
+        self.started += 1;
+        let id = self.started;
         let stop = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(Alive::new());
         let thread = ScanThread {
@@ -190,6 +254,15 @@ impl Coordinator {
         }
     }
 
+    /// The scan `id`, which ended; `None` if it was set aside.
+    pub(super) fn finished(&mut self, id: u64) -> Option<Scan> {
+        if self.set_aside.remove(&id).is_some() {
+            return None;
+        }
+        let running = self.running.take_if(|running| running.id == id)?;
+        Some(running.scan)
+    }
+
     /// When the running scan is set aside unless it comes back from its
     /// folder first; `None` while it waits for the writer.
     pub(super) fn stall_due(&self) -> Option<Instant> {
@@ -197,82 +270,19 @@ impl Coordinator {
         Some(last + self.stall_deadline)
     }
 
-    /// Sets the running scan aside if it has stalled, and queues it again
-    /// for when its folder answers.
-    pub(super) fn abandon_stalled(&mut self) {
-        if !self.stall_due().is_some_and(|due| due <= Instant::now()) {
-            return;
+    /// Sets the running scan aside if it has stalled.
+    pub(super) fn take_stalled(&mut self, now: Instant) -> Option<SetAside> {
+        if self.stall_due()? > now {
+            return None;
         }
-        let Some(scan) = self.abandon() else {
-            return;
-        };
-        tracing::warn!(dir = %scan.dir.display(), "scan stopped answering; set aside");
-        if let Some(reach) = self.reach.get_mut(&scan.folder) {
-            reach.answered = None;
-        }
-        self.enqueue(&scan.folder, &scan.dir, scan.mode, scan.watched);
+        self.set_aside_running()
     }
 
-    /// Stops waiting for the running scan, whose thread may be stuck in a
-    /// call into its folder that can't be interrupted. The writer refuses
-    /// its writes before the next scan starts.
-    pub(super) fn abandon(&mut self) -> Option<Scan> {
+    fn set_aside_running(&mut self) -> Option<SetAside> {
         let Running { id, scan, stop, .. } = self.running.take()?;
         stop.store(true, Ordering::Relaxed);
-        self.abandoned.insert(id, scan.folder.clone());
-        self.send_write(Write::Abandon(id));
-        Some(scan)
-    }
-
-    pub(super) fn scanned(
-        &mut self,
-        id: u64,
-        scanned: lune_core::Result<ScanReport>,
-        took: Duration,
-    ) {
-        if self.abandoned.remove(&id).is_some() {
-            return;
-        }
-        let Some(Running { scan, .. }) = self.running.take_if(|running| running.id == id) else {
-            return;
-        };
-        if scan.dir == scan.folder {
-            self.rescans
-                .insert(scan.folder.clone(), (self.now)() + RESCAN_EVERY);
-        }
-        let report = match scanned {
-            Ok(report) => report,
-            // A folder that is gone (e.g. an unmounted drive) keeps its
-            // tracks until it is removed from the list.
-            Err(err) => {
-                tracing::warn!(%err, dir = %scan.dir.display(), "could not scan");
-                return;
-            }
-        };
-        let changed = library_changed(&report);
-        if merge_left_out(&mut self.left_out, report) {
-            self.publish_left_out();
-        }
-        if scan.dir == scan.folder {
-            tracing::info!(
-                folder = %scan.folder.display(),
-                mode = ?scan.mode,
-                scan_time = ?took,
-                "folder scanned"
-            );
-            self.send_write(Write::RecordScan {
-                folder: scan.folder,
-                at: (self.now)(),
-                mode: scan.mode,
-                took,
-            });
-        }
-        if changed && scan.watched {
-            self.publish_due
-                .get_or_insert_with(|| Instant::now() + self.publish_delay);
-        } else if changed || (!scan.watched && self.publish_due.is_some()) {
-            self.publish_library();
-        }
+        self.set_aside.insert(id, scan.folder.clone());
+        Some(SetAside { id, scan })
     }
 }
 
@@ -359,7 +369,8 @@ fn existing_ancestor(dir: &Path, folder: &Path, resolve: &Resolve) -> Option<Pat
         .map(Path::to_path_buf)
 }
 
-fn library_changed(report: &ScanReport) -> bool {
+/// Whether the scan `report` is of changed the library.
+pub(super) fn library_changed(report: &ScanReport) -> bool {
     report.added + report.updated + report.missing + report.restored + report.dated + report.removed
         > 0
 }

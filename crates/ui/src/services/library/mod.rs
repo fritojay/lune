@@ -1,19 +1,22 @@
 //! The library thread: loads the library and saved queue, then keeps the DB
 //! in line with the configured folders, reacting to the folder list, the
 //! watchers, and the clock. It never scans, writes, or reads the folders
-//! itself: each folder is watched and probed ([`reach`]) on threads of its
+//! itself: each folder is watched and probed ([`folders`]) on threads of its
 //! own, each scan runs on a thread of its own, one at a time ([`scans`]), and
 //! the [`writer`] saves. The UI only receives [`Update`]s, and saves the
 //! folder list each [`Update::Folders`] carries. No UI toolkit here, so it is
 //! tested directly.
 //!
 //! The API is [`LibraryService`], the [`Request`]s it takes, and the
-//! [`Update`]s it sends. The [`coordinator`] runs the thread; [`status`] words what it
-//! shows; [`connections`] opens the other, read-only connections.
+//! [`Update`]s it sends. The [`coordinator`] runs the thread, with the
+//! folders in [`folders`], the scans in [`scans`], and what the UI is sent in
+//! [`publisher`]; [`status`] words what it shows; [`connections`] opens the
+//! other, read-only connections.
 
 pub mod connections;
 mod coordinator;
-mod reach;
+mod folders;
+mod publisher;
 mod scans;
 mod status;
 pub mod writer;
