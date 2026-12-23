@@ -254,7 +254,7 @@ impl AudioOutputBufferHandler {
         if !self.playing_out() || left == 0 {
             return Wait::Poll;
         }
-        if self.shared.paused.load(Ordering::Relaxed) {
+        if self.shared.holding() {
             return Wait::UntilCommand;
         }
         Wait::For(frames_to_duration(left, self.spec.rate).min(RING_FULL_WAIT))
@@ -284,7 +284,7 @@ impl AudioOutputBufferHandler {
             Command::Shutdown => return false,
             Command::Play(entry, position) => {
                 self.discard_all();
-                self.shared.paused.store(false, Ordering::Relaxed);
+                self.shared.play_taken();
                 if position.is_zero() {
                     self.start_entry(Some(entry), Duration::ZERO);
                 } else {
@@ -295,7 +295,6 @@ impl AudioOutputBufferHandler {
             }
             Command::Stop => {
                 self.discard_all();
-                self.shared.paused.store(false, Ordering::Relaxed);
                 lock(&self.timeline).end = Some(self.written);
             }
             Command::Seek(position) => {

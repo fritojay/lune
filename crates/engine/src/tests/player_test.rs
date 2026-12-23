@@ -1,8 +1,8 @@
 use std::time::Instant;
 
 use super::*;
-use crate::VecQueue;
 use crate::test_util::{TempDir, capture, play_to_end, play_to_end_with, wait_stopped, write_wav};
+use crate::{EntryId, VecQueue};
 
 #[test]
 fn a_decoder_panic_skips_to_the_next_track() {
@@ -107,4 +107,120 @@ fn without_gapless_a_resume_while_a_track_plays_out_goes_on_to_the_next() {
     player.resume();
     wait_stopped(&player);
     assert_eq!(player.status().underruns, 0);
+}
+
+/// A queue whose first `next_after` tells `reached`, then waits for
+/// `release`, keeping the output buffer handler busy.
+struct Blocking {
+    queue: VecQueue,
+    reached: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl PlayQueue for Blocking {
+    fn entry(&self, id: EntryId) -> Option<QueueEntry> {
+        self.queue.entry(id)
+    }
+
+    fn next_after(&self, id: EntryId) -> Option<QueueEntry> {
+        let _ = self.reached.send(());
+        // Fails at once after the first call, as the test drops its end.
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        self.queue.next_after(id)
+    }
+
+    fn previous_before(&self, id: EntryId) -> Option<QueueEntry> {
+        self.queue.previous_before(id)
+    }
+}
+
+#[test]
+fn the_last_of_a_play_and_a_pause_wins_while_the_handler_is_busy() {
+    type Controls = fn(&Player, QueueEntry);
+    let cases: [(&str, Controls, PlaybackState); 5] = [
+        (
+            "play, pause",
+            |player, b| {
+                player.play(b).unwrap();
+                player.pause();
+            },
+            PlaybackState::Paused,
+        ),
+        (
+            "pause, play",
+            |player, b| {
+                player.pause();
+                player.play(b).unwrap();
+            },
+            PlaybackState::Playing,
+        ),
+        (
+            "pause, play, pause",
+            |player, b| {
+                player.pause();
+                player.play(b).unwrap();
+                player.pause();
+            },
+            PlaybackState::Paused,
+        ),
+        (
+            "pause, play, toggle",
+            |player, b| {
+                player.pause();
+                player.play(b).unwrap();
+                player.toggle_pause();
+            },
+            PlaybackState::Paused,
+        ),
+        (
+            "stop, play, pause",
+            |player, b| {
+                player.stop().unwrap();
+                player.play(b).unwrap();
+                player.pause();
+            },
+            PlaybackState::Paused,
+        ),
+    ];
+    for (name, controls, want) in cases {
+        let dir = TempDir::new();
+        let (a, b) = (dir.join("a.wav"), dir.join("b.wav"));
+        write_wav(&a, 48_000, 2, 0, 4_800);
+        write_wav(&b, 48_000, 2, 0, 480_000);
+        let (reached_tx, reached) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let queue = Arc::new(Blocking {
+            queue: VecQueue::from_paths([a, b]),
+            reached: reached_tx,
+            release: Mutex::new(release_rx),
+        });
+        let first = queue.queue.first().unwrap();
+        let second = queue.queue.next_after(first.id).unwrap();
+        let config = PlayerConfig {
+            output: OutputKind::Capture {
+                path: None,
+                rate: 48_000,
+                channels: 2,
+                realtime: true,
+            },
+            ..PlayerConfig::default()
+        };
+        let player = Player::new(config, queue).unwrap();
+        player.play(first).unwrap();
+        reached.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        controls(&player, second.clone());
+        assert_eq!(player.status().state, want, "{name}: before it is handled");
+        drop(release);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while player.status().entry != Some(second.id) {
+            assert!(Instant::now() < deadline, "{name}: B never started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(player.status().state, want, "{name}");
+    }
 }

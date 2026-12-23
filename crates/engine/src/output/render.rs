@@ -3,17 +3,25 @@
 //! It only reads from lock-free SPSC rings (rtrb) and touches atomics.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use rtrb::Consumer;
+
+/// Values of [`Shared::pause`].
+const UNPAUSED: u8 = 0;
+const PAUSED: u8 = 1;
+/// Silent like [`PAUSED`], until the output buffer handler takes the play
+/// request sent since.
+const PAUSED_UNTIL_PLAY: u8 = 2;
 
 #[derive(Debug)]
 pub(crate) struct Shared {
     /// Frames consumed from the ring (played or discarded). Written only by
     /// the callback.
     pub(crate) consumed: AtomicU64,
-    /// When set, the callback outputs silence and consumes nothing.
-    pub(crate) paused: AtomicBool,
+    /// Unless [`UNPAUSED`], the callback outputs silence and consumes
+    /// nothing.
+    pause: AtomicU8,
     /// Output volume, as `f32` bits.
     volume: AtomicU32,
     /// Set by the output buffer handler while more audio is coming, so an
@@ -40,7 +48,7 @@ impl Shared {
     pub(crate) fn new() -> Self {
         Self {
             consumed: AtomicU64::new(0),
-            paused: AtomicBool::new(false),
+            pause: AtomicU8::new(UNPAUSED),
             volume: AtomicU32::new(1.0f32.to_bits()),
             expecting_data: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
@@ -51,10 +59,49 @@ impl Shared {
         }
     }
 
+    pub(crate) fn pause(&self) {
+        self.pause.store(PAUSED, Ordering::Relaxed);
+    }
+
+    pub(crate) fn resume(&self) {
+        self.pause.store(UNPAUSED, Ordering::Relaxed);
+    }
+
+    /// Call before sending a play request. A pause is lifted once the output
+    /// buffer handler takes the request, so the old track isn't heard again.
+    pub(crate) fn unpause_on_play(&self) {
+        self.replace_pause(PAUSED, PAUSED_UNTIL_PLAY);
+    }
+
+    /// The output buffer handler took a play request. A pause made after the
+    /// request was sent stays.
+    pub(crate) fn play_taken(&self) {
+        self.replace_pause(PAUSED_UNTIL_PLAY, UNPAUSED);
+    }
+
+    fn replace_pause(&self, from: u8, to: u8) {
+        // Fails when there is nothing to replace.
+        let _ = self
+            .pause
+            .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Whether the output holds still, also while a play request that lifts
+    /// the pause is pending.
+    pub(crate) fn holding(&self) -> bool {
+        self.pause.load(Ordering::Relaxed) != UNPAUSED
+    }
+
+    /// Whether playback is paused, as far as the user is concerned: not once
+    /// they asked to play something else.
+    pub(crate) fn paused(&self) -> bool {
+        self.pause.load(Ordering::Relaxed) == PAUSED
+    }
+
     /// Paused, or out of audio with none coming, so the device stream may
     /// sleep. Not used by the callback.
     pub(crate) fn idle(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+        self.holding()
             || (self.silent.load(Ordering::Acquire)
                 && !self.expecting_data.load(Ordering::Acquire)
                 && !self.starting.load(Ordering::Acquire))
@@ -123,7 +170,7 @@ impl Renderer {
     pub(crate) fn render(&mut self, out: &mut [f32]) -> usize {
         self.apply_discards();
 
-        if self.shared.paused.load(Ordering::Relaxed) {
+        if self.shared.holding() {
             out.fill(0.0);
             self.shared.silent.store(true, Ordering::Release);
             return 0;

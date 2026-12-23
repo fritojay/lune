@@ -144,19 +144,20 @@ impl Player {
     }
 
     pub fn play_from(&self, entry: QueueEntry, position: Duration) -> Result<()> {
+        self.shared.unpause_on_play();
         self.shared.starting.store(true, Ordering::Release);
         self.send(Command::Play(entry, position))
     }
 
     pub fn pause(&self) {
         if self.status().state == PlaybackState::Playing {
-            self.shared.paused.store(true, Ordering::Relaxed);
+            self.shared.pause();
         }
     }
 
     pub fn resume(&self) {
         self.wake_output();
-        self.shared.paused.store(false, Ordering::Relaxed);
+        self.shared.resume();
         // Only fails once the output buffer handler has stopped.
         let _ = self.commands.send(Command::Resumed);
     }
@@ -238,7 +239,7 @@ impl Player {
         if !starting && timeline.end.is_some_and(|end| consumed >= end) {
             return stopped;
         }
-        let state = if self.shared.paused.load(Ordering::Relaxed) {
+        let state = if self.shared.paused() {
             PlaybackState::Paused
         } else {
             PlaybackState::Playing

@@ -275,7 +275,7 @@ fn a_discard_wakes_the_output_so_a_sleeping_stream_still_applies_it() {
         sim.pump();
     }
     sim.render(256);
-    sim.handler.shared.paused.store(true, Ordering::Relaxed);
+    sim.handler.shared.pause();
     while sim.wakes.try_recv().is_ok() {}
 
     sim.command(Command::Seek(Duration::from_millis(500)));
@@ -728,7 +728,7 @@ fn without_gapless_a_pause_while_a_track_plays_out_holds_the_next_one_back() {
     let before = sim.captured;
 
     let shared = sim.renderer.shared();
-    shared.paused.store(true, Ordering::Relaxed);
+    shared.pause();
     for _ in 0..1_000 {
         sim.pump();
         sim.render(256);
@@ -741,7 +741,7 @@ fn without_gapless_a_pause_while_a_track_plays_out_holds_the_next_one_back() {
         "no timed wakeups while paused"
     );
 
-    shared.paused.store(false, Ordering::Relaxed);
+    shared.resume();
     sim.command(Command::Resumed);
     assert!(
         matches!(sim.wait, Wait::For(wait) if wait <= RING_FULL_WAIT),

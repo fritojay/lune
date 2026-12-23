@@ -37,7 +37,7 @@ fn discarded_frames_are_skipped_but_counted_as_consumed() {
 #[test]
 fn paused_output_is_silent_and_consumes_nothing() {
     let (mut r, _discards, shared) = setup(10);
-    shared.paused.store(true, Ordering::Relaxed);
+    shared.pause();
     let mut out = vec![-1.0; 8];
     assert_eq!(r.render(&mut out), 0);
     assert!(out.iter().all(|s| *s == 0.0));
@@ -58,7 +58,11 @@ fn render_never_allocates() {
     shared.expecting_data.store(true, Ordering::Release);
     let before = alloc_counter::count();
     for i in 0..20 {
-        shared.paused.store(i % 5 == 4, Ordering::Relaxed);
+        if i % 5 == 4 {
+            shared.pause();
+        } else {
+            shared.resume();
+        }
         let _ = r.render(&mut out); // includes discards and, at the end, underruns
     }
     assert_eq!(alloc_counter::count(), before, "Renderer::render allocated");
@@ -122,14 +126,25 @@ fn an_underrun_or_a_loading_track_is_not_idle() {
 }
 
 #[test]
+fn a_play_request_lifts_a_pause_only_once_it_is_taken() {
+    let (mut r, _discards, shared) = setup(10);
+    let mut out = vec![0.0; 8];
+    shared.pause();
+    shared.unpause_on_play();
+    assert_eq!(r.render(&mut out), 0, "the old track stays silent");
+    shared.play_taken();
+    assert_eq!(r.render(&mut out), 4);
+}
+
+#[test]
 fn a_paused_output_is_idle_even_with_audio_left() {
     let (mut r, _discards, shared) = setup(10);
     let mut out = vec![0.0; 8];
     r.render(&mut out);
     shared.expecting_data.store(true, Ordering::Release);
-    shared.paused.store(true, Ordering::Relaxed);
+    shared.pause();
     assert!(shared.idle());
-    shared.paused.store(false, Ordering::Relaxed);
+    shared.resume();
     assert!(!shared.idle());
 }
 
