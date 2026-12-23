@@ -48,7 +48,7 @@ impl PlayerBar {
         let mut bar = Self::unopened(cx);
         // `GpuiThread` redraws the bar, so there is nothing to sync.
         let ui = Part::new(
-            GpuiThread::redrawing_changes(cx, |bar: &Self| bar.player.shown()),
+            GpuiThread::redrawing_changes(cx, |bar: &Self| bar.player.shown().clone()),
             |bar: &mut Self| &mut bar.player,
             |_| {},
         );

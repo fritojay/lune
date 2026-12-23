@@ -28,21 +28,7 @@ use crate::services::ticker;
 use crate::services::ui_thread::{AnyUiThread, UiThread};
 
 pub struct Player {
-    available: bool,
-    playing: bool,
-    has_track: bool,
-    position: f64,
-    duration: f64,
-    title: String,
-    artist: String,
-    album: String,
-    cover: Option<PathBuf>,
-    current_track_id: Option<i64>,
-    queue_index: Option<usize>,
-    shuffle: bool,
-    repeat: Repeat,
-    volume: f64,
-    muted: bool,
+    shown: Shown,
     player: Option<Arc<Engine>>,
     closing: Vec<JoinHandle<()>>,
     opening: Opening,
@@ -59,7 +45,7 @@ pub struct Player {
 }
 
 /// Everything the UI shows of a [`Player`], to redraw only once it changes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     available: bool,
     playing: bool,
@@ -82,21 +68,11 @@ impl Default for Player {
     fn default() -> Self {
         let (volume, muted) = session::volume();
         Self {
-            available: false,
-            playing: false,
-            has_track: false,
-            position: 0.0,
-            duration: 0.0,
-            title: String::new(),
-            artist: String::new(),
-            album: String::new(),
-            cover: None,
-            current_track_id: None,
-            queue_index: None,
-            shuffle: false,
-            repeat: Repeat::Off,
-            volume,
-            muted,
+            shown: Shown {
+                volume,
+                muted,
+                ..Shown::default()
+            },
             player: None,
             closing: Vec::new(),
             opening: Opening::default(),
@@ -141,88 +117,72 @@ fn close(player: impl Send + 'static) -> Option<JoinHandle<()>> {
 }
 
 impl Player {
-    pub fn shown(&self) -> Shown {
-        Shown {
-            available: self.available,
-            playing: self.playing,
-            has_track: self.has_track,
-            position: self.position,
-            duration: self.duration,
-            title: self.title.clone(),
-            artist: self.artist.clone(),
-            album: self.album.clone(),
-            cover: self.cover.clone(),
-            current_track_id: self.current_track_id,
-            queue_index: self.queue_index,
-            shuffle: self.shuffle,
-            repeat: self.repeat,
-            volume: self.volume,
-            muted: self.muted,
-        }
+    pub fn shown(&self) -> &Shown {
+        &self.shown
     }
 
     pub fn available(&self) -> bool {
-        self.available
+        self.shown.available
     }
 
     pub fn playing(&self) -> bool {
-        self.playing
+        self.shown.playing
     }
 
     pub fn has_track(&self) -> bool {
-        self.has_track
+        self.shown.has_track
     }
 
     /// In seconds.
     pub fn position(&self) -> f64 {
-        self.position
+        self.shown.position
     }
 
     /// In seconds.
     pub fn duration(&self) -> f64 {
-        self.duration
+        self.shown.duration
     }
 
     pub fn title(&self) -> &str {
-        &self.title
+        &self.shown.title
     }
 
     pub fn artist(&self) -> &str {
-        &self.artist
+        &self.shown.artist
     }
 
     pub fn album(&self) -> &str {
-        &self.album
+        &self.shown.album
     }
 
     /// The cover's thumbnail, once it is made.
     pub fn cover(&self) -> Option<&Path> {
-        self.cover.as_deref()
+        self.shown.cover.as_deref()
     }
 
     pub fn current_track_id(&self) -> Option<i64> {
-        self.current_track_id
+        self.shown.current_track_id
     }
 
     pub fn queue_index(&self) -> Option<usize> {
-        self.queue_index
+        self.shown.queue_index
     }
 
     pub fn shuffle(&self) -> bool {
-        self.shuffle
+        self.shown.shuffle
     }
 
     pub fn repeat(&self) -> Repeat {
-        self.repeat
+        self.shown.repeat
     }
 
     /// From 0 to 1.
     pub fn volume(&self) -> f64 {
-        self.volume
+        self.shown.volume
     }
 
     pub fn muted(&self) -> bool {
-        self.muted
+        self.shown.muted
     }
 
     /// Opens the audio output and starts following playback.
@@ -253,8 +213,8 @@ impl Player {
         let output = self.volume_state().output();
         if let Some(media) = &mut self.media {
             media.set_volume(output);
-            media.set_shuffle(self.shuffle);
-            media.set_repeat(self.repeat);
+            media.set_shuffle(self.shown.shuffle);
+            media.set_repeat(self.shown.repeat);
         }
         session::on_change(ui.clone(), Change::Catalog, Self::refresh).detach();
         // Also edited from outside, when tracks are deleted from the library.
@@ -383,7 +343,7 @@ impl Player {
     pub fn toggle_pause(&mut self) {
         let Some(player) = &self.player else {
             if let Some(playing) = self.opening.toggle_resume() {
-                self.playing = playing;
+                self.shown.playing = playing;
             }
             return;
         };
@@ -435,7 +395,7 @@ impl Player {
 
     /// Seeks `seconds` (negative for back) from the position.
     pub fn seek_by(&mut self, seconds: f64) {
-        let target = (self.position + seconds).clamp(0.0, self.duration.max(0.0));
+        let target = (self.shown.position + seconds).clamp(0.0, self.shown.duration.max(0.0));
         self.seek(target);
     }
 
@@ -454,14 +414,14 @@ impl Player {
 
     fn volume_state(&self) -> Volume {
         Volume {
-            level: self.volume,
-            muted: self.muted,
+            level: self.shown.volume,
+            muted: self.shown.muted,
         }
     }
 
     fn apply_volume(&mut self, state: Volume) {
-        self.volume = state.level;
-        self.muted = state.muted;
+        self.shown.volume = state.level;
+        self.shown.muted = state.muted;
         session::set_volume(state.level, state.muted);
         let output = state.output();
         if let Some(player) = &self.player {
@@ -494,7 +454,7 @@ impl Player {
                 session::queue().stop();
             }
             // MPRIS: a position past the end of the track is ignored.
-            MediaCommand::Seek(position) if position.as_secs_f64() > self.duration => {}
+            MediaCommand::Seek(position) if position.as_secs_f64() > self.shown.duration => {}
             MediaCommand::Seek(position) => self.seek(position.as_secs_f64()),
             MediaCommand::SeekBy(seconds) => self.seek_by(seconds),
             MediaCommand::SetVolume(volume) => self.set_volume(volume),
@@ -529,7 +489,7 @@ impl Player {
             return;
         };
         let playing = status.state == PlaybackState::Playing;
-        self.playing = playing;
+        self.shown.playing = playing;
         self.poll_fast.store(playing, Ordering::Relaxed);
         let position = match status.entry {
             Some(entry) => {
@@ -538,9 +498,9 @@ impl Player {
             }
             None => session::queue().get().resume_position(),
         };
-        self.position = position.as_secs_f64();
+        self.shown.position = position.as_secs_f64();
         if let Some(duration) = status.duration {
-            self.duration = duration.as_secs_f64();
+            self.shown.duration = duration.as_secs_f64();
         }
         // Only state changes: the OS extrapolates the position while playing.
         if self.media_state != Some(status.state) {
@@ -614,7 +574,7 @@ impl Player {
                 let player = Arc::new(player);
                 session::queue().connect(player.clone());
                 self.player = Some(player);
-                self.available = true;
+                self.shown.available = true;
                 if let Some((entry, position, playing)) = resume {
                     session::queue().go_on_from(SlotId(entry.0), position, playing);
                     self.show_queue();
@@ -626,7 +586,7 @@ impl Player {
                         "No sound output could be opened, so playback waits for one: {err}"
                     ));
                 }
-                self.available = false;
+                self.shown.available = false;
             }
         }
     }
@@ -642,13 +602,13 @@ impl Player {
             session::queue().disconnect();
             self.close(player);
         }
-        self.available = false;
+        self.shown.available = false;
         self.open_output(resume);
     }
 
     fn forget_resume(&mut self) {
         if self.opening.forget_resume() {
-            self.playing = false;
+            self.shown.playing = false;
         }
     }
 
@@ -675,15 +635,15 @@ impl Player {
             (queue.shuffle(), queue.repeat())
         };
         if let Some(media) = &mut self.media {
-            if shuffle != self.shuffle {
+            if shuffle != self.shown.shuffle {
                 media.set_shuffle(shuffle);
             }
-            if repeat != self.repeat {
+            if repeat != self.shown.repeat {
                 media.set_repeat(repeat);
             }
         }
-        self.shuffle = shuffle;
-        self.repeat = repeat;
+        self.shown.shuffle = shuffle;
+        self.shown.repeat = repeat;
     }
 
     /// Shows the queue's current track, whether or not it is playing.
@@ -696,10 +656,10 @@ impl Player {
             )
         };
         let track = track_id.and_then(|id| Some(session::catalog()?.by_id(id)?.clone()));
-        self.queue_index = queue_index;
-        self.current_track_id = track_id;
+        self.shown.queue_index = queue_index;
+        self.shown.current_track_id = track_id;
         session::set_now_playing(track_id);
-        self.has_track = track.is_some();
+        self.shown.has_track = track.is_some();
         let (title, artist, album) = match &track {
             Some(t) => (
                 t.title.clone(),
@@ -708,11 +668,11 @@ impl Player {
             ),
             None => Default::default(),
         };
-        self.title = title;
-        self.artist = artist;
-        self.album = album;
+        self.shown.title = title;
+        self.shown.artist = artist;
+        self.shown.album = album;
         if let Some(t) = &track {
-            self.duration = t.duration_ms as f64 / 1000.0;
+            self.shown.duration = t.duration_ms as f64 / 1000.0;
         }
         let cover_id = track.and_then(|t| t.art_id);
         self.cover_id = cover_id;
@@ -727,14 +687,15 @@ impl Player {
 
     fn show_cover(&mut self) {
         let path = self.cover_id.and_then(|id| covers::covers().path(id));
-        self.cover.clone_from(&path);
+        self.shown.cover.clone_from(&path);
         let now = NowPlaying {
-            title: self.title.clone(),
-            artist: self.artist.clone(),
-            album: self.album.clone(),
+            title: self.shown.title.clone(),
+            artist: self.shown.artist.clone(),
+            album: self.shown.album.clone(),
             duration: self
+                .shown
                 .has_track
-                .then(|| Duration::from_secs_f64(self.duration.max(0.0))),
+                .then(|| Duration::from_secs_f64(self.shown.duration.max(0.0))),
             cover: path,
         };
         if now != self.media_now {

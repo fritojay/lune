@@ -16,7 +16,7 @@ fn the_os_can_seek_up_to_the_end_of_the_track_but_not_past_it() {
         (Duration::MAX, start),
     ] {
         let mut player = Player::default();
-        player.duration = end.as_secs_f64();
+        player.shown.duration = end.as_secs_f64();
         player
             .opening
             .start(None, Some((EntryId(3), start, false)), Instant::now());
@@ -54,7 +54,7 @@ fn the_os_can_change_shuffle_and_repeat_and_is_told_only_of_changes() {
     let told = Rc::new(RefCell::new(Vec::new()));
     let mut player = Player::default();
     player.media = Some(Box::new(FakeControls(Rc::clone(&told))));
-    player.shuffle = true;
+    player.shown.shuffle = true;
 
     for _ in 0..2 {
         player.media_command(MediaCommand::SetShuffle(false));
