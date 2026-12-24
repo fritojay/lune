@@ -35,6 +35,7 @@ use lune_core::{
 use self::coordinator::Coordinator;
 pub use self::status::left_out_summary;
 use self::writer::Writes;
+use crate::services::errors::Errors;
 
 /// How long changes must settle before a watched folder is rescanned.
 const WATCH_DELAY: Duration = Duration::from_secs(2);
@@ -212,6 +213,8 @@ pub struct Options {
     pub thumbnail_dir: Option<PathBuf>,
     pub startup_scan: StartupScan,
     pub sort_order: SortOrder,
+    /// Where the writer reports a queue or playlists that couldn't be saved.
+    pub errors: Errors,
 }
 
 /// The clock, delays, and folder access, which tests swap.

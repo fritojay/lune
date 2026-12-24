@@ -1,8 +1,9 @@
-use lune_core::ListTrack;
+use lune_core::{Gains, ListTrack, TrackRef};
 
 use super::*;
 
-use crate::test_util::{TempDir, list_track};
+use crate::services::library::SavedPlaylists;
+use crate::test_util::{TempDir, list_track, services};
 
 #[test]
 fn a_suggested_name_is_the_first_one_not_taken() {
@@ -296,5 +297,129 @@ fn only_a_path_starting_with_two_separators_names_another_machine_and_only_on_wi
         "",
     ] {
         assert!(!names_another_machine(Path::new(path)), "{path}");
+    }
+}
+
+fn id(id: &str) -> ListId {
+    id.parse().unwrap()
+}
+
+fn listing(id: &str, track_ids: Vec<i64>) -> Playlist {
+    Playlist {
+        id: self::id(id),
+        name: format!("list {id}"),
+        track_ids,
+    }
+}
+
+/// A collection of `playlists`, with `unused_id` for the next.
+fn collection(playlists: Vec<Playlist>, unused_id: &str) -> Collection {
+    let mut collection = Collection::new(services());
+    collection.load_playlists(SavedPlaylists {
+        playlists,
+        unused_id: id(unused_id),
+    });
+    collection.services.changes.take();
+    collection
+}
+
+#[test]
+fn a_playlist_edit_shows_at_once_and_is_announced() {
+    let mut collection = collection(vec![listing("2", vec![5]), listing("3", vec![1])], "4");
+    collection.edit_playlists(|playlists| {
+        playlists[0].track_ids.push(1);
+        playlists.remove(1);
+    });
+    assert_eq!(collection.playlists(), [listing("2", vec![5, 1])]);
+    assert_eq!(collection.services.changes.take(), [Change::Playlists]);
+}
+
+#[test]
+fn before_the_playlists_load_nothing_can_change_them() {
+    let mut collection = Collection::new(services());
+    collection.edit_playlists(|playlists| playlists.push(listing("2", Vec::new())));
+    assert_eq!(collection.create_playlist("Mix", vec![1]), None);
+    assert!(collection.playlists().is_empty());
+    assert_eq!(collection.services.changes.take(), []);
+}
+
+#[test]
+fn new_playlists_take_the_unused_id_then_the_ones_after_it() {
+    let mut collection = collection(vec![listing("2", Vec::new())], "9");
+    assert_eq!(collection.create_playlist(" A ", vec![1]), Some(id("9")));
+    assert_eq!(collection.create_playlist("  ", vec![1]), None);
+    assert_eq!(collection.create_playlist("B", Vec::new()), Some(id("10")));
+    let made: Vec<(ListId, &str, &[i64])> = collection
+        .playlists()
+        .iter()
+        .map(|p| (p.id, p.name.as_str(), &p.track_ids[..]))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            (id("2"), "list 2", &[][..]),
+            (id("9"), "A", &[1][..]),
+            (id("10"), "B", &[][..])
+        ]
+    );
+}
+
+#[test]
+fn listed_counts_each_track_once_and_says_what_deleting_takes_out() {
+    let mut queue = Queue::default();
+    let _ = queue.add([1, 1, 4].map(|id| TrackRef {
+        id,
+        path: PathBuf::from(format!("{id}.flac")),
+        replaygain: Gains::default(),
+    }));
+    let lists = [
+        listing("2", vec![1, 2, 2]),
+        listing("3", vec![2, 9]),
+        listing("4", vec![9]),
+    ];
+    let listed = |in_playlists, playlists, queued| Listed {
+        in_playlists,
+        playlists,
+        queued,
+    };
+    let cases: [(&[i64], Listed, Option<&str>); 8] = [
+        (&[], Listed::default(), None),
+        (&[7], Listed::default(), None),
+        (
+            &[1, 1],
+            listed(1, 1, 1),
+            Some("1 track(s) will be taken out of 1 playlist(s), and 1 out of the queue."),
+        ),
+        (
+            &[2],
+            listed(1, 2, 0),
+            Some("1 track(s) will be taken out of 2 playlist(s)."),
+        ),
+        (
+            &[4],
+            listed(0, 0, 1),
+            Some("1 track(s) will be taken out of the queue."),
+        ),
+        (
+            &[1, 2, 4, 7],
+            listed(2, 2, 2),
+            Some("2 track(s) will be taken out of 2 playlist(s), and 2 out of the queue."),
+        ),
+        (
+            &[2, 9],
+            listed(2, 3, 0),
+            Some("2 track(s) will be taken out of 3 playlist(s)."),
+        ),
+        (
+            &[4, 7],
+            listed(0, 0, 1),
+            Some("1 track(s) will be taken out of the queue."),
+        ),
+    ];
+    for (ids, expected, summary) in cases {
+        let found = Listed::of(ids, &lists, &queue);
+        assert_eq!(found.summary().as_deref(), summary, "{ids:?}");
+        assert_eq!(found.any(), summary.is_some(), "{ids:?}");
+        assert_eq!(found, expected, "{ids:?}");
     }
 }

@@ -10,12 +10,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, Entity, FontWeight, IntoElement, MouseButton, Pixels, Render, SharedString,
-    Window, div, prelude::*, px,
+    App, Context, FontWeight, IntoElement, MouseButton, Pixels, Render, SharedString, Window, div,
+    prelude::*, px,
 };
 
+use lune_ui::services::changes::Change;
+
 use crate::layout::record_width;
-use crate::player_bar::PlayerBar;
+use crate::lune::LuneEntity;
+use crate::player_bar;
 use crate::theme::Theme;
 
 /// Between the line and its copy.
@@ -42,26 +45,29 @@ struct Shown {
 }
 
 impl Shown {
-    fn of(player: &Entity<PlayerBar>, cx: &App) -> Self {
-        let bar = player.read(cx);
-        let (heading, detail) = bar.heading();
+    fn of(lune: &LuneEntity, cx: &App) -> Self {
+        let player = lune.read(cx).player();
+        let (heading, detail) = player_bar::heading(player);
         Self {
             heading,
             detail,
-            playing: bar.player.playing(),
+            playing: player.playing(),
         }
     }
 }
 
 impl NowPlayingLine {
-    pub fn new(player: &Entity<PlayerBar>, cx: &mut Context<Self>) -> Self {
-        // The bar redraws as the position moves, which the line doesn't show.
-        cx.observe(player, |line, player, cx| {
-            line.show(Shown::of(&player, cx), cx);
-        })
-        .detach();
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        let shown = Shown::of(&lune, cx);
+        lune.clone()
+            .on_change(cx, move |line, change, cx| {
+                if change == Change::Playback {
+                    line.show(Shown::of(&lune, cx), cx);
+                }
+            })
+            .detach();
         Self {
-            shown: Shown::of(player, cx),
+            shown,
             started: None,
             line_width: Rc::default(),
             room: Rc::default(),

@@ -1,6 +1,5 @@
 //! The settings file, owned by the UI thread: the only place that writes it.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 
 use lune_core::Settings;
@@ -75,32 +74,20 @@ impl Store {
         }
         saved
     }
-}
 
-thread_local! {
-    // Loaded on first use. Callers don't call into the UI while it is borrowed.
-    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
-}
-
-/// Sets the setting `field` picks to `value`, saving if it changed.
-pub fn save_setting<T: PartialEq>(
-    value: T,
-    field: impl FnOnce(&mut Settings) -> &mut T,
-) -> Result<(), String> {
-    with_store(|store| {
-        store.update(|settings| {
+    /// Sets the setting `field` picks to `value`, saving if it changed.
+    pub fn set<T: PartialEq>(
+        &mut self,
+        value: T,
+        field: impl FnOnce(&mut Settings) -> &mut T,
+    ) -> Result<(), String> {
+        self.update(|settings| {
             let field = field(settings);
             let changed = *field != value;
             *field = value;
             changed
         })
-    })
-}
-
-pub fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> R {
-    STORE.with_borrow_mut(|store| {
-        f(store.get_or_insert_with(|| Store::load(crate::config().config_path.clone())))
-    })
+    }
 }
 
 #[cfg(test)]

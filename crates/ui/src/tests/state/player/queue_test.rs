@@ -5,7 +5,6 @@ use std::sync::mpsc::{self, Receiver};
 use lune_engine::{OutputKind, Player as Engine, PlayerConfig};
 
 use super::*;
-use crate::services::session::subscribe;
 use crate::test_util::{TempDir, wav_bytes};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,32 +58,29 @@ struct Fixture {
     queue: QueueManager,
     player: Arc<FakePlayer>,
     saves: Rc<RefCell<Vec<&'static str>>>,
-    /// What the UI was told of.
-    changes: Rc<RefCell<Vec<Change>>>,
+    /// What the UI is told of.
+    changes: Changes,
 }
 
 /// Tracks 0 to 3, in slots of the same numbers, of which 1 is current.
 fn fixture() -> Fixture {
     let saves = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&saves);
-    let queue = QueueManager::new(move |save| {
+    let changes = Changes::default();
+    let save = move |save| {
         sink.borrow_mut().push(match save {
             Save::Queue(_) => "queue",
             Save::Cursor(_) => "cursor",
             Save::TrackChanged(_) => "track",
             Save::Play(..) | Save::Playlists(_) => "other",
         });
-    });
+    };
+    let queue = QueueManager::new(save, changes.clone());
     let mut saved = Queue::default();
     let _ = saved.replace((0..4).map(track), 1);
     queue.load(saved);
     let player = Arc::new(FakePlayer::default());
     queue.connect(player.clone());
-    let changes = Rc::new(RefCell::new(Vec::new()));
-    for change in [Change::Queue, Change::Played] {
-        let sink = Rc::clone(&changes);
-        subscribe(change, move || sink.borrow_mut().push(change)).detach();
-    }
     Fixture {
         queue,
         player,
@@ -113,13 +109,14 @@ impl Fixture {
         self.queue.get().current().map(|item| item.slot.0)
     }
 
-    /// The engine says it, for what it was last told to play.
-    fn started(&self, entry: u64, playthrough: u64) {
+    /// The engine says it, for what it was last told to play. Returns the
+    /// track that counts as played.
+    fn started(&self, entry: u64, playthrough: u64) -> Option<i64> {
         self.queue.on_event(Event::Started {
             play: self.queue.play.get(),
             entry: EntryId(entry),
             playthrough,
-        });
+        })
     }
 }
 
@@ -165,7 +162,7 @@ fn each_edit_tells_the_engine_saves_and_tells_the_ui_once_unless_it_changes_noth
         };
         assert_eq!(told, [expected], "{name}");
         assert_eq!(*f.saves.borrow(), saved, "{name}");
-        assert_eq!(f.changes.borrow().len(), usize::from(shown), "{name}");
+        assert_eq!(f.changes.take().len(), usize::from(shown), "{name}");
     }
     let nothing: [(&str, Edit); 7] = [
         ("add", |q| q.add(Vec::new())),
@@ -181,7 +178,7 @@ fn each_edit_tells_the_engine_saves_and_tells_the_ui_once_unless_it_changes_noth
         edit(&f.queue);
         assert_eq!(f.told(), [], "{name}");
         assert!(f.saves.borrow().is_empty(), "{name}");
-        assert!(f.changes.borrow().is_empty(), "{name}");
+        assert!(f.changes.take().is_empty(), "{name}");
     }
 }
 
@@ -190,18 +187,17 @@ fn a_track_heard_becomes_current_and_counts_as_played_once_for_each_playthrough(
     let f = fixture();
     f.queue.play();
     assert_eq!(f.told(), [Told::Play(1, Duration::ZERO)]);
-    f.started(1, 1);
-    f.started(2, 2);
+    assert_eq!(f.started(1, 1), Some(1));
+    assert_eq!(f.started(2, 2), Some(2));
     assert_eq!(f.current(), Some(2));
-    f.started(2, 2);
-    f.started(2, 3);
+    assert_eq!(f.started(2, 2), None);
+    assert_eq!(f.started(2, 3), Some(2), "a repeat");
     let upcoming = |after, ids: &[u64]| Told::Upcoming(after, ids.to_vec());
     let after_2 = || upcoming(2, &[3]);
     assert_eq!(
         f.told(),
         [upcoming(1, &[2, 3]), after_2(), after_2(), after_2()]
     );
-    assert_eq!(*f.changes.borrow(), [Change::Played; 3]);
     assert_eq!(*f.saves.borrow(), ["track"; 4]);
 }
 
@@ -281,10 +277,8 @@ fn going_back_starts_from_the_one_just_gone_back_to() {
     );
 
     // None of them could be opened, so the engine restarted the last one.
-    f.changes.take();
-    f.started(3, 1);
+    assert_eq!(f.started(3, 1), None, "not played once more");
     assert_eq!(f.current(), Some(3));
-    assert!(f.changes.borrow().is_empty(), "not played once more");
 }
 
 #[test]
@@ -412,7 +406,7 @@ impl Playing {
             let _ = sender.send(event);
         });
         let engine = Arc::new(engine.unwrap());
-        let queue = QueueManager::new(|_| {});
+        let queue = QueueManager::new(|_| {}, Changes::default());
         queue.connect(engine.clone());
         Self {
             queue,

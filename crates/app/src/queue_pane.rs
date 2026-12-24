@@ -4,85 +4,66 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, Pixels, Point, Render,
-    UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, IntoElement, Pixels, Point, Render, UniformListScrollHandle,
+    Window, div, img, prelude::*, px, uniform_list,
 };
 
-use lune_ui::services::covers;
+use lune_ui::services::changes::Change;
 use lune_ui::services::selection::TrackSource;
-use lune_ui::services::session::{self, Change};
 use lune_ui::state::properties::Selected;
 use lune_ui::state::queue::QueueList;
 use lune_ui::state::track_selection::Rows;
 
-use crate::filter_pane::FilterPane;
 use crate::icons::icon;
+use crate::lune::LuneEntity;
 use crate::menu::{ContextMenu, Entry};
-use crate::player_bar::PlayerBar;
 use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
 use crate::tooltip;
 use crate::track_list::empty_hint;
-use crate::track_menu::{self, on_player};
+use crate::track_menu::{self, on_lune};
 use crate::track_rows::{self, RowList, TrackRows};
-use crate::ui_thread::{GpuiThread, on_change};
 
 const ROW_HEIGHT: f32 = 38.;
 const THUMBNAIL: f32 = 32.;
 
 pub struct QueuePane {
     list: QueueList,
-    player: Entity<PlayerBar>,
-    filters: Entity<FilterPane>,
+    lune: LuneEntity,
     track_rows: TrackRows,
     menu: ContextMenu,
-    /// The row playing, as last drawn.
-    playing: Option<usize>,
     scroll: UniformListScrollHandle,
 }
 
 impl QueuePane {
     /// Follows the queue, the covers, and the row playing.
-    pub fn new(
-        player: Entity<PlayerBar>,
-        filters: Entity<FilterPane>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
-        for change in [Change::Catalog, Change::Missing, Change::Queue] {
-            on_change(change, cx, |pane: &mut Self, cx| {
-                pane.list = queue_list(&pane.player, cx);
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, |pane, change, cx| match change {
+            Change::Catalog | Change::Missing | Change::Queue => {
+                pane.list = queue_list(&pane.lune, cx);
                 // Rows move on every change.
                 pane.track_rows.selection.edit(Rows::clear);
-            })
-            .detach();
-        }
-        // The bar redraws as the position moves: only a new row matters here.
-        cx.observe(&player, |pane, player, cx| {
-            let playing = player.read(cx).player.queue_index();
-            if playing != pane.playing {
-                pane.playing = playing;
                 cx.notify();
             }
+            Change::NowPlaying | Change::Covers => cx.notify(),
+            _ => {}
         })
         .detach();
-        let playing = player.read(cx).player.queue_index();
         Self {
-            list: queue_list(&player, cx),
-            player,
-            filters,
+            list: queue_list(&lune, cx),
+            lune,
             track_rows: TrackRows::default(),
             menu: ContextMenu::default(),
-            playing,
             scroll: UniformListScrollHandle::new(),
         }
     }
 
     fn rows(&self, range: Range<usize>, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.lune.read(cx).player().queue_index();
         range
             .filter_map(|row| {
                 let queued = self.list.get(row)?;
-                let playing = self.playing == Some(row);
+                let playing = current == Some(row);
                 let selected = self.track_rows.is_selected(row);
                 let last_row = self.list.len().checked_sub(1);
                 let muted = if selected {
@@ -92,7 +73,7 @@ impl QueuePane {
                 };
                 let cover = queued
                     .art_id()
-                    .and_then(|id| covers::covers().path(id))
+                    .and_then(|id| self.lune.read(cx).services().covers.path(id))
                     .map(|path| img(path).size(px(THUMBNAIL)).into_any_element())
                     .unwrap_or_else(|| {
                         div()
@@ -149,17 +130,19 @@ impl QueuePane {
         track_menu::selected(
             TrackSource::Queue,
             &self.track_rows.selection,
-            &self.player,
+            &self.lune,
             cx,
         )
     }
 }
 
-fn queue_list(player: &Entity<PlayerBar>, cx: &gpui::App) -> QueueList {
+fn queue_list(lune: &LuneEntity, cx: &gpui::App) -> QueueList {
+    let lune = lune.read(cx);
+    let collection = lune.collection();
     QueueList::of(
-        &player.read(cx).player.queue(),
-        session::catalog(),
-        &session::missing(),
+        &lune.player().queue(),
+        collection.catalog(),
+        collection.missing(),
     )
 }
 
@@ -174,19 +157,18 @@ impl RowList for QueuePane {
     /// Clear Queue.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<usize> = self.track_rows.selection.rows().rows().collect();
-        let mut entries =
-            track_menu::entries(TrackSource::Queue, &rows, &self.player, &self.filters, cx);
+        let mut entries = track_menu::entries(TrackSource::Queue, &rows, &self.lune, cx);
         entries.extend([
             Entry::Separator,
             Entry::item(
                 "Remove",
-                on_player(&self.player, move |player| {
-                    player.remove_queue_rows(&rows);
+                on_lune(&self.lune, move |lune| {
+                    lune.player_mut().remove_queue_rows(&rows);
                 }),
             ),
             Entry::item(
                 "Clear Queue",
-                on_player(&self.player, |player| player.clear_queue()),
+                on_lune(&self.lune, |lune| lune.player_mut().clear_queue()),
             ),
         ]);
         self.menu = ContextMenu::open(entries, at, |pane: &mut Self| &mut pane.menu, window, cx);
@@ -194,17 +176,13 @@ impl RowList for QueuePane {
     }
 
     fn play(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            bar.player.play(TrackSource::Queue, row);
-            cx.notify();
-        });
+        self.lune
+            .update(cx, |lune| lune.play(TrackSource::Queue, row));
     }
 
     fn move_rows(&mut self, rows: &[usize], to: usize, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            bar.player.move_queue_rows(rows, to);
-            cx.notify();
-        });
+        self.lune
+            .update(cx, |lune| lune.player_mut().move_queue_rows(rows, to));
     }
 }
 
@@ -247,13 +225,9 @@ impl Render for QueuePane {
                     .when(count == 0, |b| b.text_color(theme.tint(0.4)))
                     .child("Clear")
                     .on_click(cx.listener(move |pane, _, _, cx| {
-                        if count == 0 {
-                            return;
+                        if count > 0 {
+                            pane.lune.update(cx, |lune| lune.player_mut().clear_queue());
                         }
-                        pane.player.update(cx, |bar, cx| {
-                            bar.player.clear_queue();
-                            cx.notify();
-                        });
                     })),
             );
         div()

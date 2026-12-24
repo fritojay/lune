@@ -82,7 +82,7 @@ fn a_scan_saves_only_what_is_under_a_library_folder() {
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
     let (events, _) = mpsc::channel();
-    spawn(library, writes.clone(), events);
+    spawn(library, writes.clone(), events, Errors::default());
 
     let scan = |folders: Vec<PathBuf>| {
         let roots = folders
@@ -126,7 +126,7 @@ fn an_abandoned_scan_saves_nothing_from_then_on() {
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
     let (events, answers) = mpsc::channel();
-    spawn(library, writes.clone(), events);
+    spawn(library, writes.clone(), events, Errors::default());
     writes.send(Write::Folders {
         folders: vec![a.clone()],
         roots: vec![a.clone(), std::fs::canonicalize(&a).unwrap()],
@@ -164,7 +164,7 @@ fn a_flush_returns_once_the_saves_sent_before_it_are_written() {
     let reader = Library::open_read_only(&db).unwrap();
     let writes = Writes::default();
     let (events, _) = mpsc::channel();
-    spawn(library, writes.clone(), events);
+    spawn(library, writes.clone(), events, Errors::default());
     let playlist = lune_core::Playlist {
         id: "2".parse().unwrap(),
         name: "list".to_owned(),

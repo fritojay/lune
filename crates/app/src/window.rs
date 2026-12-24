@@ -12,8 +12,10 @@ use gpui::{
 };
 
 use lune_core::WindowState;
-use lune_ui::services::session::{self, Change, QueueManager};
+use lune_ui::lune::Lune;
+use lune_ui::services::changes::Change;
 use lune_ui::state::player::Player;
+use lune_ui::state::preferences::Preferences;
 use lune_ui::state::window_layout;
 
 use crate::about;
@@ -22,7 +24,7 @@ use crate::error_lists;
 use crate::filter_pane::FilterPane;
 use crate::grouping_bar::GroupingBar;
 use crate::layout::record_bounds;
-use crate::library::LibraryState;
+use crate::lune::LuneEntity;
 use crate::menu_bar::{self, MenuBar};
 use crate::menus::{
     self, AlbumsAsGrid, AlbumsAsList, ImportPlaylist, SetSort, ShowAbout, ShowColumn, ShowLeftOut,
@@ -32,16 +34,15 @@ use crate::now_playing_cover::NowPlayingCover;
 use crate::now_playing_line::NowPlayingLine;
 use crate::player_bar::{PlayerBar, QueueToggled};
 use crate::playlists;
-use crate::preferences::{self, PreferencesState};
+use crate::preferences;
 use crate::properties;
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
 use crate::shortcuts::{
     self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, ShowProperties, ShowShortcuts,
 };
-use crate::theme::{TEXT_SIZE, Theme};
+use crate::theme::{self, TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
-use crate::ui_thread::on_change;
 
 gpui::actions!(lune, [FocusSearch]);
 
@@ -93,11 +94,10 @@ pub fn at_quit<T: 'static>(entity: Entity<T>, cx: &App, quit: fn(&T, &App)) {
 }
 
 pub struct MainWindow {
+    lune: LuneEntity,
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
     search: Entity<SearchField>,
-    library: Entity<LibraryState>,
-    preferences: Entity<PreferencesState>,
     grouping: Entity<GroupingBar>,
     filters: Entity<FilterPane>,
     cover: Entity<NowPlayingCover>,
@@ -123,40 +123,34 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
-    /// Loads the library, opens the audio output, and follows changes.
-    pub fn new(layout: &WindowState, cx: &mut Context<Self>) -> Self {
-        let play_queue: Rc<QueueManager> = Rc::default();
-        let library = cx.new(|cx| LibraryState::new(Rc::clone(&play_queue), cx));
-        let preferences = cx.new(PreferencesState::new);
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
-        cx.observe(&library, |window, _, cx| {
-            window.update_menus(cx);
-            cx.notify();
+    pub fn new(lune: LuneEntity, layout: &WindowState, cx: &mut Context<Self>) -> Self {
+        theme::set_scheme(lune.read(cx).preferences().color_scheme());
+        lune.on_change(cx, |window: &mut Self, change, cx| match change {
+            Change::Errors => cx.notify(),
+            Change::Browse
+            | Change::Columns
+            | Change::Playlists
+            | Change::Missing
+            | Change::LeftOut => window.update_menus(cx),
+            _ => {}
         })
         .detach();
-        let player = cx.new(|cx| PlayerBar::new(play_queue, cx));
-        let filters = cx.new(FilterPane::new);
-        let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
-        let search = cx.new(|cx| SearchField::new(filters.clone(), cx));
-        let cover = cx.new(|cx| NowPlayingCover::new(player.clone(), filters.clone(), cx));
-        let tracks =
-            cx.new(|cx| TrackList::new(filters.clone(), player.clone(), library.clone(), cx));
-        let line = cx.new(|cx| NowPlayingLine::new(&player, cx));
-        let queue = cx.new(|cx| QueuePane::new(player.clone(), filters.clone(), cx));
-        cx.observe(&filters, |window, _, cx| window.update_menus(cx))
-            .detach();
+        let player = cx.new(|cx| PlayerBar::new(lune.clone(), cx));
+        let filters = cx.new(|cx| FilterPane::new(lune.clone(), cx));
+        let grouping = cx.new(|cx| GroupingBar::new(lune.clone(), filters.clone(), cx));
+        let search = cx.new(|cx| SearchField::new(lune.clone(), filters.clone(), cx));
+        let cover = cx.new(|cx| NowPlayingCover::new(lune.clone(), cx));
+        let tracks = cx.new(|cx| TrackList::new(lune.clone(), cx));
+        let line = cx.new(|cx| NowPlayingLine::new(lune.clone(), cx));
+        let queue = cx.new(|cx| QueuePane::new(lune.clone(), cx));
         cx.observe(&tracks, |window, _, cx| window.update_menus(cx))
             .detach();
-        for change in [Change::Playlists, Change::Columns] {
-            on_change(change, cx, |window: &mut Self, cx| window.update_menus(cx)).detach();
-        }
         cx.subscribe(&player, |_, _, _: &QueueToggled, cx| cx.notify())
             .detach();
         Self {
             focus: cx.focus_handle(),
+            lune,
             search,
-            library,
-            preferences,
             grouping,
             filters,
             cover,
@@ -186,24 +180,19 @@ impl MainWindow {
 
     /// Saves the layout and the queue's position, and waits for all saves.
     pub fn save_on_quit(&self, cx: &App) {
-        self.save_layout(cx);
-        // Before the library loads, the queue in memory is empty, not the saved one.
-        if session::catalog().is_some() {
-            self.player.read(cx).player.save_position();
-        }
-        session::finish_saving();
+        self.lune.read(cx).quit(self.layout(cx).as_ref());
     }
 
-    /// Saves the layout for the next launch.
-    fn save_layout(&self, cx: &App) {
+    /// The layout to save for the next launch.
+    fn layout(&self, cx: &App) -> Option<window_layout::Window> {
         let (bounds, maximized) = match self.window_bounds {
             Some(WindowBounds::Maximized(bounds)) => (bounds, true),
             Some(WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds)) => {
                 (bounds, false)
             }
-            None => return,
+            None => return None,
         };
-        let layout = window_layout::Window {
+        Some(window_layout::Window {
             width: f64::from(f32::from(bounds.size.width)),
             height: f64::from(f32::from(bounds.size.height)),
             maximized,
@@ -212,9 +201,7 @@ impl MainWindow {
             queue_shown: self.queue_shown(cx),
             album_grid: self.tracks.read(cx).album_grid,
             open_album: self.tracks.read(cx).album_to_save(),
-            search: self.filters.read(cx).browser.search_text().to_owned(),
-        };
-        window_layout::save(layout);
+        })
     }
 
     fn queue_shown(&self, cx: &App) -> bool {
@@ -315,22 +302,21 @@ impl MainWindow {
     }
 
     fn on_player(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut Player)) {
-        self.player.update(cx, |bar, cx| {
-            act(&mut bar.player);
-            cx.notify();
-        });
+        self.lune.update(cx, |lune| act(lune.player_mut()));
     }
 
     /// Sets the menus again when the sort or the hidden columns changed, so
     /// their checks follow.
     pub fn update_menus(&mut self, cx: &mut Context<Self>) {
+        let lune = self.lune.read(cx);
+        let (browser, collection) = (lune.browser(), lune.collection());
         let shown = menus::Shown {
-            sort: self.filters.read(cx).browser.shown_sort().menu.clone(),
-            hidden: session::hidden_columns(),
-            playlists_loaded: session::playlists_loaded(),
+            sort: browser.shown_sort().menu.clone(),
+            hidden: browser.hidden_columns().clone(),
+            playlists_loaded: collection.playlists_loaded(),
             album_grid: self.tracks.read(cx).album_grid,
-            missing_count: self.library.read(cx).library.missing_count(),
-            left_out_count: self.library.read(cx).library.left_out_count(),
+            missing_count: collection.missing().len(),
+            left_out_count: collection.left_out().len(),
         };
         if self.menus_built.as_ref() == Some(&shown) {
             return;
@@ -349,15 +335,13 @@ impl MainWindow {
             return root;
         }
         root.on_action(cx.listener(|this, sort: &SetSort, _, cx| {
-            this.filters.update(cx, |filters, cx| {
-                filters.set_sort(sort.column, sort.descending, cx)
-            });
+            this.lune
+                .update(cx, |lune| lune.set_sort(sort.column, sort.descending));
         }))
         .on_action(cx.listener(|this, column: &ShowColumn, _, cx| {
-            if window_layout::set_column_shown(column.column, column.shown) {
-                this.tracks.update(cx, |_, cx| cx.notify());
-                this.update_menus(cx);
-            }
+            this.lune.update(cx, |lune| {
+                lune.set_column_shown(column.column, column.shown)
+            });
         }))
         .on_action(cx.listener(|this, _: &AlbumsAsList, _, cx| {
             this.tracks
@@ -384,9 +368,11 @@ impl MainWindow {
         }))
         .on_action(|_: &ShowShortcuts, window, cx| shortcuts::show(window, cx))
         .on_action(cx.listener(|this, _: &ShowUnavailable, window, cx| {
-            error_lists::show_unavailable(this.library.clone(), window, cx);
+            error_lists::show_unavailable(this.lune.clone(), window, cx);
         }))
-        .on_action(|_: &ShowLeftOut, window, cx| error_lists::show_left_out(window, cx))
+        .on_action(cx.listener(|this, _: &ShowLeftOut, window, cx| {
+            error_lists::show_left_out(this.lune.clone(), window, cx);
+        }))
         .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
         .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
         .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
@@ -394,13 +380,13 @@ impl MainWindow {
             let queue = this
                 .queue_shown(cx)
                 .then(|| this.queue.read(cx).selected(cx));
-            properties::show_selected(std::iter::once(view).chain(queue), window, cx);
+            properties::show_selected(&this.lune, std::iter::once(view).chain(queue), window, cx);
         }))
         .on_action(cx.listener(|this, _: &ShowPreferences, window, cx| {
-            preferences::open(this.preferences.clone(), this.library.clone(), window, cx);
+            preferences::open(this.lune.clone(), window, cx);
         }))
         .on_action(cx.listener(|this, _: &ImportPlaylist, window, cx| {
-            playlists::import(this.filters.clone(), window, cx);
+            playlists::import(this.lune.clone(), window, cx);
         }))
         .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
             this.search.focus_handle(cx).focus(window, cx);
@@ -503,32 +489,24 @@ impl Render for MainWindow {
             // from saving a preference.
             .children(Self::error_banner(
                 "dismiss-library-error",
-                self.library
-                    .read(cx)
-                    .library
-                    .error()
-                    .map(|e| e.to_owned().into()),
+                self.lune.read(cx).error().map(|e| e.to_owned().into()),
                 |window, cx| {
-                    window.library.update(cx, |state, cx| {
-                        state.library.clear_error();
-                        cx.notify();
-                    })
+                    window.lune.update(cx, Lune::clear_error);
                 },
                 &theme,
                 cx,
             ))
             .children(Self::error_banner(
                 "dismiss-preferences-error",
-                self.preferences
+                self.lune
                     .read(cx)
-                    .preferences
+                    .preferences()
                     .error()
                     .map(|e| e.to_owned().into()),
                 |window, cx| {
-                    window.preferences.update(cx, |state, cx| {
-                        state.preferences.clear_error();
-                        cx.notify();
-                    })
+                    window.lune.update(cx, |lune| {
+                        lune.change_preferences(Preferences::clear_error);
+                    });
                 },
                 &theme,
                 cx,

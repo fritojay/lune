@@ -1,8 +1,7 @@
 //! The filter pane: the values of the grouping shown
-//! (artists, albums, and so on), which choose the main pane's tracks. It
-//! holds the browser, which the grouping bar and the track pane use too.
+//! (artists, albums, and so on), or the playlists, which choose the main
+//! pane's tracks.
 
-use std::collections::HashSet;
 use std::ops::Range;
 
 use gpui::{
@@ -10,26 +9,19 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use lune_core::{FilterValue, ListId, SortColumn};
+use lune_core::FilterValue;
+use lune_ui::services::changes::Change;
 use lune_ui::services::format;
-use lune_ui::services::session::Change;
-use lune_ui::state::filters::{Browsed, Browser};
-use lune_ui::state::playlists::Playlists;
 use lune_ui::state::sources::Tab;
 
+use crate::lune::LuneEntity;
 use crate::menu::ContextMenu;
 use crate::playlists;
 use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
-use crate::ui_thread::{GpuiThread, on_change};
 
 /// Every row the same, as `uniform_list` needs.
 const ROW_HEIGHT: f32 = 28.;
-
-/// The search was cleared other than from the field, which empties it.
-pub struct SearchCleared;
-
-impl gpui::EventEmitter<SearchCleared> for FilterPane {}
 
 gpui::actions!(lune, [SelectPrevious, SelectNext]);
 
@@ -41,105 +33,46 @@ pub fn bind_keys(cx: &mut gpui::App) {
 }
 
 pub struct FilterPane {
-    pub browser: Browser,
+    lune: LuneEntity,
     /// The list's, which a click on a row or Escape in the search gives it.
     pub focus: gpui::FocusHandle,
-    /// Listed in place of the browser's rows on the Playlists tab.
-    playlists: Playlists,
+    /// Whether the library has loaded.
+    loaded: bool,
     menu: ContextMenu,
     scroll: UniformListScrollHandle,
 }
 
 impl FilterPane {
-    /// Starts the search thread, and follows the library from now on.
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut pane = Self {
-            browser: Browser::default(),
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, |pane, change, cx| match change {
+            Change::Catalog => {
+                let browser = pane.lune.read(cx).browser();
+                if !pane.loaded
+                    && let Some(row) = browser.current_row()
+                {
+                    pane.scroll
+                        .scroll_to_item(row, gpui::ScrollStrategy::Center);
+                }
+                pane.loaded = true;
+                cx.notify();
+            }
+            Change::Browse | Change::Playlists => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        Self {
+            lune,
             focus: cx.focus_handle(),
-            playlists: Playlists::default(),
+            loaded: false,
             menu: ContextMenu::default(),
             scroll: UniformListScrollHandle::new(),
-        };
-        pane.playlists.set(Playlists::current());
-        pane.browser
-            .start_search(GpuiThread::new(cx), Self::apply_search);
-        on_change(Change::Catalog, cx, |pane: &mut Self, _| {
-            let first = pane.browser.loading();
-            pane.rebuild(first);
-            pane.browser.loaded();
-            if first && let Some(row) = pane.current_row() {
-                pane.scroll
-                    .scroll_to_item(row, gpui::ScrollStrategy::Center);
-            }
-        })
-        .detach();
-        on_change(Change::Played, cx, |pane: &mut Self, _| {
-            if pane.browser.played() {
-                pane.rebuild(false);
-            }
-        })
-        .detach();
-        on_change(Change::Browse, cx, |pane: &mut Self, _| {
-            pane.playlists.show_current();
-        })
-        .detach();
-        on_change(Change::Playlists, cx, |pane: &mut Self, _| {
-            pane.playlists.set(Playlists::current());
-            if pane.browser.playlists_changed() {
-                pane.rebuild(false);
-            }
-        })
-        .detach();
-        on_change(Change::Folders, cx, |pane: &mut Self, _| {
-            pane.browser.show_empty_pane();
-        })
-        .detach();
-        pane
-    }
-
-    fn apply_search(&mut self, generation: u64, matches: HashSet<i64>) {
-        if self.browser.apply_search(generation, matches) {
-            self.rebuild(true);
         }
     }
 
+    /// Shows a grouping bar tab, from its first row.
     pub fn show_source(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.browser.show_source(tab);
-        self.rebuild(true);
+        self.lune.update(cx, |lune| lune.show_source(tab));
         self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
-        cx.notify();
-    }
-
-    /// The search field's text. A blank one is applied here at once; the
-    /// rest comes back from the search thread.
-    pub fn set_search(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.browser.set_search(text) {
-            self.rebuild(true);
-        }
-        cx.notify();
-    }
-
-    pub fn show_playlist(&mut self, id: ListId, cx: &mut Context<Self>) {
-        self.browser.show_playlist(id);
-        self.rebuild(true);
-        self.playlists.show_current();
-        cx.notify();
-    }
-
-    fn len(&self) -> usize {
-        if self.browser.shows_playlists() {
-            self.playlists.len()
-        } else {
-            self.browser.len()
-        }
-    }
-
-    fn current_row(&self) -> Option<usize> {
-        if self.browser.shows_playlists() {
-            self.playlists.current_row()
-        } else {
-            Some(self.browser.current_row())
-        }
     }
 
     fn open_menu(
@@ -149,7 +82,7 @@ impl FilterPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = playlists::menu(row, &self.playlists);
+        let entries = playlists::menu(row, &self.lune, cx);
         if !entries.is_empty() {
             self.menu =
                 ContextMenu::open(entries, at, |pane: &mut Self| &mut pane.menu, window, cx);
@@ -157,72 +90,13 @@ impl FilterPane {
         }
     }
 
-    /// Shows the album of track `track_id`, clearing the search.
-    pub fn show_album(&mut self, track_id: i64, cx: &mut Context<Self>) {
-        if self.browser.show_album(track_id) {
-            self.rebuild(true);
-            cx.emit(SearchCleared);
-        }
-        cx.notify();
-    }
-
-    /// A pick in the sort menu: `column` is `None` for album order.
-    pub fn set_sort(
-        &mut self,
-        column: Option<SortColumn>,
-        descending: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.browser.set_sort(column, descending) {
-            self.rebuild(true);
-        }
-        cx.notify();
-    }
-
-    pub fn sort_by(&mut self, column: SortColumn, cx: &mut Context<Self>) {
-        self.browser.sort_by(column);
-        cx.notify();
-    }
-
-    /// Rebuilds the pane, keeping the selection if it still has tracks
-    /// (otherwise "All"), and then the view.
-    fn rebuild(&mut self, reset: bool) {
-        let Some(Browsed {
-            rows,
-            selected_row,
-            view,
-        }) = self.browser.rebuild()
-        else {
-            return;
-        };
-        self.browser.show_rows(rows, selected_row);
-        self.browser.show_view(view, reset);
-    }
-
     /// Up or Down: the entry before or after the current one.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let current = self.current_row();
-        let row = match (current, forward) {
-            (None, _) => 0,
-            (Some(row), true) => (row + 1).min(self.len().saturating_sub(1)),
-            (Some(row), false) => row.saturating_sub(1),
-        };
-        if self.len() > 0 && Some(row) != current {
-            self.select(row, cx);
+        if let Some(row) = self.lune.read(cx).browser().next_row(forward) {
+            self.lune.update(cx, |lune| lune.select(row));
             self.scroll
                 .scroll_to_item(row, gpui::ScrollStrategy::Center);
         }
-    }
-
-    fn select(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.browser.shows_playlists() {
-            if let Some(id) = self.playlists.select(row) {
-                self.show_playlist(id, cx);
-            }
-        } else {
-            self.browser.select(row);
-        }
-        cx.notify();
     }
 
     fn rows(
@@ -231,18 +105,25 @@ impl FilterPane {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let playlists = self.browser.shows_playlists();
-        let current = self.current_row();
-        range
+        let browser = self.lune.read(cx).browser();
+        let playlists = browser.shows_playlists();
+        let current = browser.current_row();
+        let labels: Vec<_> = range
             .filter_map(|row| {
-                let (label, count, all) = if playlists {
-                    let playlist = self.playlists.get(row)?;
-                    (playlist.name.clone(), playlist.track_ids.len(), false)
+                Some(if playlists {
+                    let playlist = browser.playlists().get(row)?;
+                    let tracks = playlist.track_ids.len();
+                    (row, playlist.name.clone(), tracks, false)
                 } else {
-                    let filter = self.browser.get(row)?;
+                    let filter = browser.get(row)?;
                     let all = filter.value == FilterValue::All;
-                    (format::filter_label(filter), filter.tracks, all)
-                };
+                    (row, format::filter_label(filter), filter.tracks, all)
+                })
+            })
+            .collect();
+        labels
+            .into_iter()
+            .map(|(row, label, count, all)| {
                 let item = div()
                     .id(row)
                     .w_full()
@@ -252,7 +133,9 @@ impl FilterPane {
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.select(row, cx)))
+                    .on_click(cx.listener(move |pane, _, _, cx| {
+                        pane.lune.update(cx, |lune| lune.select(row));
+                    }))
                     .when(playlists, |item| {
                         item.on_mouse_down(
                             MouseButton::Right,
@@ -270,18 +153,16 @@ impl FilterPane {
                     let hover = theme.hover();
                     (item.hover(move |s| s.bg(hover)), theme.muted())
                 };
-                Some(
-                    item.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(all, |label| label.font_weight(FontWeight::BOLD))
-                            .child(label),
-                    )
-                    .child(div().flex_none().text_color(muted).child(count.to_string()))
-                    .into_any_element(),
+                item.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(all, |label| label.font_weight(FontWeight::BOLD))
+                        .child(label),
                 )
+                .child(div().flex_none().text_color(muted).child(count.to_string()))
+                .into_any_element()
             })
             .collect()
     }
@@ -290,8 +171,10 @@ impl FilterPane {
 impl Render for FilterPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let new_playlist = self.browser.shows_playlists().then(|| {
-            let loaded = self.playlists.loaded();
+        let lune = self.lune.read(cx);
+        let rows = lune.browser().len();
+        let loaded = lune.collection().playlists_loaded();
+        let new_playlist = lune.browser().shows_playlists().then(|| {
             let hover = theme.hover();
             div().px(px(6.)).pb(px(6.)).child(
                 div()
@@ -306,9 +189,9 @@ impl Render for FilterPane {
                     .when(loaded, |b| b.cursor_pointer().hover(move |s| s.bg(hover)))
                     .when(!loaded, |b| b.text_color(theme.tint(0.4)))
                     .child("New Playlist…")
-                    .on_click(cx.listener(move |_, _, window, cx| {
+                    .on_click(cx.listener(move |pane, _, window, cx| {
                         if loaded {
-                            playlists::create(Vec::new(), Some(cx.entity()), window, cx);
+                            playlists::create(&pane.lune, Vec::new(), true, window, cx);
                         }
                     })),
             )
@@ -330,7 +213,7 @@ impl Render for FilterPane {
                     .child(
                         uniform_list(
                             "filters",
-                            self.len(),
+                            rows,
                             cx.processor(move |pane, range: Range<usize>, _window, cx| {
                                 pane.rows(range, &theme, cx)
                             }),

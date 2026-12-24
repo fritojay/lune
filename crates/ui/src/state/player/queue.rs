@@ -13,8 +13,8 @@ use lune_core::{
 };
 use lune_engine::{EntryId, Event, PlayId, QueueEntry, Upcoming};
 
-use super::saves::{Save, save};
-use super::{Change, notify, record_play};
+use crate::services::changes::{Change, Changes};
+use crate::services::saves::Save;
 
 /// Entries the engine is told of ahead: enough to fill its buffer with short
 /// tracks, and to play on for long while the UI thread is busy.
@@ -39,6 +39,7 @@ pub struct QueueManager {
     player: RefCell<Option<Arc<dyn QueuePlayer>>>,
     gain_source: RefCell<Arc<dyn GainSource>>,
     save: Box<dyn Fn(Save)>,
+    changes: Changes,
     /// Of the last thing the engine was told to play or stop. Events of
     /// earlier ones, or of an engine since closed, are out of date.
     play: Cell<PlayId>,
@@ -48,20 +49,15 @@ pub struct QueueManager {
     heard: Cell<Option<(EntryId, u64)>>,
 }
 
-impl Default for QueueManager {
-    /// An empty queue, whose edits are saved in the library.
-    fn default() -> Self {
-        Self::new(save)
-    }
-}
-
 impl QueueManager {
-    fn new(save: impl Fn(Save) + 'static) -> Self {
+    /// An empty queue. `save` is called with what to save after each edit.
+    pub fn new(save: impl Fn(Save) + 'static, changes: Changes) -> Self {
         Self {
             queue: RefCell::default(),
             player: RefCell::default(),
             gain_source: RefCell::new(Arc::new(Unity)),
             save: Box::new(save),
+            changes,
             play: Cell::default(),
             active: Cell::new(false),
             heard: Cell::new(None),
@@ -239,13 +235,14 @@ impl QueueManager {
         (self.save)(Save::Cursor(self.get().cursor_state()));
     }
 
-    pub fn on_event(&self, event: Event) {
+    /// Returns the track whose playback started, if one did.
+    pub fn on_event(&self, event: Event) -> Option<i64> {
         match event {
             Event::Started {
                 play,
                 entry,
                 playthrough,
-            } if play == self.play.get() => self.started(entry, playthrough),
+            } if play == self.play.get() => return self.started(entry, playthrough),
             Event::Ended { play } if play == self.play.get() => {
                 self.active.set(false);
                 if let Some((entry, _)) = self.heard.take() {
@@ -258,17 +255,18 @@ impl QueueManager {
                 self.tell_player(|player| player.set_upcoming(upcoming));
             }
         }
+        None
     }
 
-    fn started(&self, entry: EntryId, playthrough: u64) {
+    fn started(&self, entry: EntryId, playthrough: u64) -> Option<i64> {
         let slot = SlotId(entry.0);
         // The same entry with a new playthrough is a repeat, and one still in
         // the last playthrough heard went back to its start.
         let new = self.heard.replace(Some((entry, playthrough))) != Some((entry, playthrough));
         self.edit(|queue| queue.set_current(slot));
-        if new && let Some(item) = self.get().current().filter(|item| item.slot == slot) {
-            record_play(item.track_id);
-        }
+        let queue = self.get();
+        let item = queue.current().filter(|item| new && item.slot == slot);
+        item.map(|item| item.track_id)
     }
 
     /// The one way the queue is edited.
@@ -287,11 +285,11 @@ impl QueueManager {
             // The queue is saved unshuffled, so its order hasn't changed.
             QueueChange::Modes => {
                 (self.save)(Save::Cursor(self.get().cursor_state()));
-                notify(Change::Queue);
+                self.changes.add(Change::Queue);
             }
             QueueChange::Items => {
                 (self.save)(Save::Queue(self.get().snapshot()));
-                notify(Change::Queue);
+                self.changes.add(Change::Queue);
             }
         }
     }
@@ -361,5 +359,5 @@ fn slots(queue: &Queue, rows: &[usize]) -> Vec<SlotId> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/services/session/queue_test.rs"]
+#[path = "../../tests/state/player/queue_test.rs"]
 mod tests;

@@ -47,7 +47,7 @@ fn a_tip_never_covers_the_pointer_and_stays_in_the_window(cx: &mut TestAppContex
 struct Toggle(bool);
 
 impl Toggle {
-    fn tip(&self) -> SharedString {
+    fn tip(&self, _: &App) -> SharedString {
         if self.0 { "Shuffle is on" } else { "Off" }.into()
     }
 }

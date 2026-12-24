@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use gpui::{Action, App, KeyBinding, Menu, MenuItem};
 use lune_core::SortColumn;
-use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::columns::COLUMNS;
+use lune_ui::state::sort_menu::{SortItem, SortMenu};
 
 gpui::actions!(
     lune,

@@ -34,7 +34,7 @@ fn a_batch_of_saves_stores_the_last_queue_and_the_last_cursor() {
     let old = queue(vec![track(0)], 0, Repeat::One);
     let new = queue(vec![track(0), track(1)], 0, Repeat::Off);
     let moved = queue(vec![track(0), track(1)], 1, Repeat::All);
-    let mut saver = Saver::new(&library);
+    let mut saver = Saver::new(&library, Errors::default());
     let stored = |library: &Library| library.load_queue().unwrap().snapshot();
 
     saver.write(
@@ -77,4 +77,56 @@ fn only_a_first_busy_save_at_a_track_change_fails_quietly() {
     let mut failures = QueueSaveFailures::default();
     assert!(!failures.is_quiet(false, true));
     assert!(!failures.is_quiet(true, true), "after another failure");
+}
+
+fn saved_playlist(id: &str, track_ids: Vec<i64>) -> Playlist {
+    Playlist {
+        id: id.parse().unwrap(),
+        name: format!("list {id}"),
+        track_ids,
+    }
+}
+
+/// A library with one track, and its id.
+fn library_with_a_track(dir: &TempDir) -> (Library, i64) {
+    dir.wav("music/1.wav");
+    let mut library = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    library
+        .scan(
+            &dir.path().join("music"),
+            lune_core::ScanMode::Thorough,
+            |_| {},
+        )
+        .unwrap();
+    let id = library.track_list().unwrap()[0].id;
+    (library, id)
+}
+
+#[test]
+fn a_batch_of_saves_records_every_play_and_the_last_playlists() {
+    let dir = TempDir::new();
+    let (mut library, track) = library_with_a_track(&dir);
+    let at = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    let mut saver = Saver::new(&library, Errors::default());
+    saver.write(
+        &mut library,
+        &[
+            Save::Playlists(vec![saved_playlist("2", vec![track])]),
+            Save::Play(track, at(10)),
+            Save::Playlists(vec![saved_playlist("3", vec![track, track])]),
+            Save::Play(track, at(20)),
+        ],
+    );
+    assert_eq!(
+        library.playlists().unwrap(),
+        [saved_playlist("3", vec![track, track])]
+    );
+    assert_eq!(
+        library.track_list().unwrap()[0].played_ns,
+        Some(20_000_000_000)
+    );
+
+    // Saved against what is stored now, so dropping the last one deletes it.
+    saver.write(&mut library, &[Save::Playlists(Vec::new())]);
+    assert!(library.playlists().unwrap().is_empty());
 }

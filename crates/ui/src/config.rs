@@ -3,7 +3,6 @@
 //! either.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::Instant;
 
 use anyhow::bail;
@@ -20,22 +19,6 @@ pub struct Config {
     /// The launcher's activation token, which a later launch passes on so
     /// the running app may take focus on Wayland.
     pub activation_token: String,
-}
-
-static CONFIG: OnceLock<Config> = OnceLock::new();
-
-/// The command-line settings, for the services and state that need them
-/// without each UI object passing them on.
-pub fn config() -> &'static Config {
-    CONFIG.get_or_init(|| Config {
-        db_path: PathBuf::new(),
-        config_path: PathBuf::new(),
-        window_state_path: PathBuf::new(),
-        thumbnail_dir: PathBuf::new(),
-        started: Instant::now(),
-        instance_address: String::new(),
-        activation_token: String::new(),
-    })
 }
 
 /// Lune, a music player.
@@ -116,14 +99,6 @@ pub fn from_command_line(started: Instant) -> anyhow::Result<Config> {
         Err(err) => err.exit(),
     };
     config_from(args, Env::read(), started)
-}
-
-/// Makes `config` the one [`config()`] returns. Must come before anything reads it.
-pub fn set(config: Config) -> anyhow::Result<()> {
-    if CONFIG.set(config).is_err() {
-        bail!("configuration was read before it was set");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

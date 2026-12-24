@@ -9,6 +9,7 @@ use lune_ui::state::properties::{GONE, Reader, Selected, Shown, UNREADABLE, sele
 
 use crate::dates;
 use crate::dialog::{self, button, frame, overlay};
+use crate::lune::LuneEntity;
 use crate::scroll_bar::with_bar;
 use crate::theme::Theme;
 use crate::ui_thread::GpuiThread;
@@ -27,8 +28,8 @@ pub struct Properties {
 }
 
 /// Shows track `track_id`'s properties, reading them in the background.
-pub fn show(track_id: i64, window: &mut Window, cx: &mut App) {
-    let view = dialog_view(cx);
+pub fn show(lune: &LuneEntity, track_id: i64, window: &mut Window, cx: &mut App) {
+    let view = dialog_view(lune, cx);
     view.update(cx, |properties, cx| {
         let generation = properties.open(Shown::default(), true);
         let read =
@@ -45,14 +46,19 @@ pub fn show(track_id: i64, window: &mut Window, cx: &mut App) {
 
 /// As Ctrl+I: the properties of the first selected track of the list
 /// selected last.
-pub fn show_selected(lists: impl IntoIterator<Item = Selected>, window: &mut Window, cx: &mut App) {
+pub fn show_selected(
+    lune: &LuneEntity,
+    lists: impl IntoIterator<Item = Selected>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     match selected_last(lists) {
         Some(Selected {
             track_id: Some(track_id),
             ..
-        }) => show(track_id, window, cx),
+        }) => show(lune, track_id, window, cx),
         Some(_) => {
-            let dialog = dialog_view(cx);
+            let dialog = dialog_view(lune, cx);
             dialog.update(cx, |properties, cx| {
                 properties.open(Shown::message(GONE), false);
                 cx.notify();
@@ -63,12 +69,13 @@ pub fn show_selected(lists: impl IntoIterator<Item = Selected>, window: &mut Win
     }
 }
 
-fn dialog_view(cx: &mut App) -> Entity<Properties> {
+fn dialog_view(lune: &LuneEntity, cx: &mut App) -> Entity<Properties> {
     if let Some(open) = cx.try_global::<Open>() {
         return open.0.clone();
     }
+    let reader = Reader::new(lune.read(cx).services());
     let view = cx.new(|cx| Properties {
-        reader: Reader::default(),
+        reader,
         shown: Shown::default(),
         loading: false,
         scroll: ScrollHandle::new(),
@@ -231,9 +238,11 @@ impl Render for Properties {
                         ),
                     )
                     .child(
-                        button("reveal", reveal, false, revealable, &theme).on_click(
-                            cx.listener(|properties, _, _, _| properties.shown.show_in_folder()),
-                        ),
+                        button("reveal", reveal, false, revealable, &theme).on_click(cx.listener(
+                            |properties, _, _, _| {
+                                properties.shown.show_in_folder(properties.reader.errors());
+                            },
+                        )),
                     ),
             );
         let close = button("close-properties", "Close", true, true, &theme)

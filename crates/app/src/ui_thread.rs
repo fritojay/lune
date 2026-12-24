@@ -1,12 +1,10 @@
 //! gpui's side of [`UiThread`]: other threads queue calls on an entity, and
-//! a task on the main thread runs each one and redraws the entity, unless
-//! it is asked to redraw changes only.
+//! a task on the main thread runs each one.
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::Context;
 
-use lune_ui::services::session::{self, Change, Subscription};
 use lune_ui::services::ui_thread::UiThread;
 
 type Call<T> = Box<dyn FnOnce(&mut T) + Send>;
@@ -22,6 +20,7 @@ impl<T> Clone for GpuiThread<T> {
 }
 
 impl<T: 'static> GpuiThread<T> {
+    /// Redraws the entity after each call.
     pub fn new(cx: &mut Context<T>) -> Self {
         Self::running(cx, |object, call, cx| {
             call(object);
@@ -29,22 +28,8 @@ impl<T: 'static> GpuiThread<T> {
         })
     }
 
-    /// One whose calls redraw the entity only when they change `shown`, for
-    /// calls that often change nothing.
-    pub fn redrawing_changes<S: PartialEq + 'static>(
-        cx: &mut Context<T>,
-        shown: fn(&T) -> S,
-    ) -> Self {
-        Self::running(cx, move |object, call, cx| {
-            let before = shown(object);
-            call(object);
-            if shown(object) != before {
-                cx.notify();
-            }
-        })
-    }
-
-    fn running(
+    /// Has `run` run each call.
+    pub fn running(
         cx: &mut Context<T>,
         run: impl Fn(&mut T, Call<T>, &mut Context<T>) + 'static,
     ) -> Self {
@@ -67,31 +52,6 @@ impl<T: 'static> UiThread<T> for GpuiThread<T> {
         // Fails only once the entity is gone, when there's nothing to update.
         let _ = self.0.unbounded_send(Box::new(call));
     }
-}
-
-/// Calls `changed` on the entity with each `change`, then redraws it. It is
-/// queued, so it never runs inside another entity's update.
-pub fn on_change<T: 'static>(
-    change: Change,
-    cx: &mut Context<T>,
-    changed: fn(&mut T, &mut Context<T>),
-) -> Subscription {
-    let (sender, mut changes) = unbounded::<()>();
-    cx.spawn(async move |entity, cx| {
-        while changes.next().await.is_some() {
-            let ran = entity.update(cx, |object, cx| {
-                changed(object, cx);
-                cx.notify();
-            });
-            if ran.is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
-    session::subscribe(change, move || {
-        let _ = sender.unbounded_send(());
-    })
 }
 
 #[cfg(test)]

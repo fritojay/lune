@@ -60,14 +60,10 @@ pub fn text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> 
 /// were when the pointer came, even if a click changes them before it shows.
 pub fn live<T: 'static>(
     cx: &Context<T>,
-    text: fn(&T) -> SharedString,
+    text: fn(&T, &App) -> SharedString,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let entity = cx.weak_entity();
-    showing(move |cx| {
-        entity
-            .read_with(cx, |object, _| text(object))
-            .unwrap_or_default()
-    })
+    showing(move |cx| entity.read_with(cx, text).unwrap_or_default())
 }
 
 fn showing(

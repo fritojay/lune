@@ -60,3 +60,50 @@ fn a_window_closed_before_the_app_quits_is_still_saved(cx: &mut gpui::TestAppCon
     cx.quit();
     assert_eq!(SAVED.get(), 1);
 }
+
+#[gpui::test]
+fn a_position_tick_redraws_only_the_player_bar(cx: &mut gpui::TestAppContext) {
+    let lune = cx.update(crate::test_util::lune);
+    let layout = WindowState::default();
+    let main = cx.new(|cx| MainWindow::new(lune.clone(), &layout, cx));
+    let drawn = Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        fn watch<T: 'static>(
+            name: &'static str,
+            view: &Entity<T>,
+            drawn: &Rc<std::cell::RefCell<Vec<&'static str>>>,
+            cx: &mut App,
+        ) {
+            let drawn = Rc::clone(drawn);
+            cx.observe(view, move |_, _| drawn.borrow_mut().push(name))
+                .detach();
+        }
+        let window = main.read(cx);
+        let (search, grouping, filters) = (
+            window.search.clone(),
+            window.grouping.clone(),
+            window.filters.clone(),
+        );
+        let (cover, tracks, line) = (
+            window.cover.clone(),
+            window.tracks.clone(),
+            window.line.clone(),
+        );
+        let (player, queue) = (window.player.clone(), window.queue.clone());
+        watch("window", &main, &drawn, cx);
+        watch("search", &search, &drawn, cx);
+        watch("grouping", &grouping, &drawn, cx);
+        watch("filters", &filters, &drawn, cx);
+        watch("cover", &cover, &drawn, cx);
+        watch("tracks", &tracks, &drawn, cx);
+        watch("line", &line, &drawn, cx);
+        watch("player", &player, &drawn, cx);
+        watch("queue", &queue, &drawn, cx);
+    });
+    cx.update(|cx| lune.emit(Change::Position, cx));
+    cx.run_until_parked();
+    assert_eq!(drawn.take(), ["player"]);
+    cx.update(|cx| lune.emit(Change::Browse, cx));
+    cx.run_until_parked();
+    assert!(!drawn.take().contains(&"player"));
+}

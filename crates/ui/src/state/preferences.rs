@@ -1,16 +1,18 @@
 //! The preferences, saved in the settings file as they change, and the
-//! audio outputs to choose from.
+//! audio outputs to choose from. [`Lune`](crate::lune::Lune) puts what
+//! changed into effect.
+
+use std::path::PathBuf;
 
 use lune_core::{ColorScheme, ReplayGainMode, ScanMode, SortOrder, clamp_db, clamp_scroll_speed};
 use lune_core::{PREAMP_DB, Settings, UNTAGGED_DB};
 use lune_engine::OutputDevice;
 
-use crate::services::session;
-use crate::services::settings::{save_setting, with_store};
+use crate::services::settings::Store;
 use crate::services::ui_thread::UiThread;
 
-#[derive(Default)]
 pub struct Preferences {
+    store: Store,
     /// Why a setting wasn't saved, or empty.
     error: Option<String>,
     output_devices: Vec<String>,
@@ -23,45 +25,74 @@ pub struct Preferences {
 }
 
 impl Preferences {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            error: None,
+            output_devices: Vec::new(),
+            output_device: 0,
+            output_ids: Vec::new(),
+            listing_outputs: false,
+        }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        self.store.settings()
+    }
+
+    /// See [`Store::startup_folders`].
+    pub fn startup_folders(&self) -> Option<Vec<PathBuf>> {
+        self.store.startup_folders()
+    }
+
+    /// Why the settings file couldn't be read, once.
+    pub fn take_load_error(&mut self) -> Option<String> {
+        self.store.take_load_error()
+    }
+
+    pub fn save_folders(&mut self, folders: &[PathBuf]) -> Result<(), String> {
+        self.store.update(|s| s.set_library_folders(folders))
+    }
+
     pub fn scroll_speed(&self) -> u32 {
-        with_store(|store| store.settings().scroll_speed)
+        self.settings().scroll_speed
     }
 
     pub fn gapless(&self) -> bool {
-        with_store(|store| store.settings().gapless)
+        self.settings().gapless
     }
 
     pub fn replaygain_mode(&self) -> ReplayGainMode {
-        with_store(|store| store.settings().replaygain)
+        self.settings().replaygain
     }
 
     /// In dB.
     pub fn replaygain_preamp(&self) -> f32 {
-        with_store(|store| store.settings().replaygain_preamp_db)
+        self.settings().replaygain_preamp_db
     }
 
     /// In dB.
     pub fn replaygain_untagged(&self) -> f32 {
-        with_store(|store| store.settings().replaygain_untagged_db)
+        self.settings().replaygain_untagged_db
     }
 
     /// The startup scan is thorough; otherwise quick. Takes effect at the
     /// next launch.
     pub fn thorough_startup_scan(&self) -> bool {
-        with_store(|store| store.settings().startup_scan == ScanMode::Thorough)
+        self.settings().startup_scan == ScanMode::Thorough
     }
 
     /// Takes effect at the next launch.
     pub fn daily_thorough_scan(&self) -> bool {
-        with_store(|store| store.settings().daily_thorough_scan)
+        self.settings().daily_thorough_scan
     }
 
     pub fn color_scheme(&self) -> ColorScheme {
-        with_store(|store| store.settings().color_scheme)
+        self.settings().color_scheme
     }
 
     pub fn sort_order(&self) -> SortOrder {
-        with_store(|store| store.settings().sort_order)
+        self.settings().sort_order
     }
 
     /// The last setting that couldn't be saved, until it is dismissed.
@@ -80,7 +111,7 @@ impl Preferences {
 
     pub fn set_scroll_speed(&mut self, speed: u32) {
         let speed = clamp_scroll_speed(speed);
-        let saved = with_store(|store| store.update(|s| s.set_scroll_speed(speed)));
+        let saved = self.store.update(|s| s.set_scroll_speed(speed));
         self.show_save_error(saved);
     }
 
@@ -88,51 +119,32 @@ impl Preferences {
         let Some(id) = self.output_ids.get(index).cloned() else {
             return;
         };
-        let saved = save_setting(id, |s| &mut s.output_device);
-        if index != self.output_device {
-            self.output_device = index;
-            session::output_device_changed();
-        }
+        let saved = self.store.set(id, |s| &mut s.output_device);
+        self.output_device = index;
         self.show_save_error(saved);
     }
 
     pub fn set_gapless(&mut self, gapless: bool) {
-        let changed = gapless != self.gapless();
-        let saved = save_setting(gapless, |s| &mut s.gapless);
-        if changed {
-            session::gapless_changed();
-        }
+        let saved = self.store.set(gapless, |s| &mut s.gapless);
         self.show_save_error(saved);
     }
 
     pub fn set_replaygain_mode(&mut self, mode: ReplayGainMode) {
-        let changed = mode != self.replaygain_mode();
-        let saved = save_setting(mode, |s| &mut s.replaygain);
-        if changed {
-            session::replaygain_changed();
-        }
+        let saved = self.store.set(mode, |s| &mut s.replaygain);
         self.show_save_error(saved);
     }
 
     /// Clamped to [`PREAMP_DB`].
     pub fn set_replaygain_preamp(&mut self, db: f32) {
         let db = clamp_db(db, &PREAMP_DB);
-        let changed = db != self.replaygain_preamp();
-        let saved = save_setting(db, |s| &mut s.replaygain_preamp_db);
-        if changed {
-            session::replaygain_changed();
-        }
+        let saved = self.store.set(db, |s| &mut s.replaygain_preamp_db);
         self.show_save_error(saved);
     }
 
     /// Clamped to [`UNTAGGED_DB`].
     pub fn set_replaygain_untagged(&mut self, db: f32) {
         let db = clamp_db(db, &UNTAGGED_DB);
-        let changed = db != self.replaygain_untagged();
-        let saved = save_setting(db, |s| &mut s.replaygain_untagged_db);
-        if changed {
-            session::replaygain_changed();
-        }
+        let saved = self.store.set(db, |s| &mut s.replaygain_untagged_db);
         self.show_save_error(saved);
     }
 
@@ -142,54 +154,30 @@ impl Preferences {
         } else {
             ScanMode::Quick
         };
-        let saved = save_setting(mode, |s| &mut s.startup_scan);
+        let saved = self.store.set(mode, |s| &mut s.startup_scan);
         self.show_save_error(saved);
     }
 
     pub fn set_daily_thorough_scan(&mut self, daily: bool) {
-        let saved = save_setting(daily, |s| &mut s.daily_thorough_scan);
+        let saved = self.store.set(daily, |s| &mut s.daily_thorough_scan);
         self.show_save_error(saved);
     }
 
-    /// Returns whether the scheme changed, so the UI must apply it.
-    pub fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        let changed = scheme != self.color_scheme();
-        let saved = save_setting(scheme, |s| &mut s.color_scheme);
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        let saved = self.store.set(scheme, |s| &mut s.color_scheme);
         self.show_save_error(saved);
-        changed
     }
 
     pub fn set_sort_order(&mut self, sort_order: SortOrder) {
-        let saved = save_setting(sort_order, |s| &mut s.sort_order);
+        let saved = self.store.set(sort_order, |s| &mut s.sort_order);
         self.show_save_error(saved);
     }
 
-    /// Every setting but the library folders. The UI must apply the color
-    /// scheme and the sort order.
+    /// Every setting but the library folders.
     pub fn restore_defaults(&mut self) {
-        let (before, after, saved) = with_store(|store| {
-            let before = store.settings().clone();
-            let saved = store.update(Settings::restore_defaults);
-            (before, store.settings().clone(), saved)
-        });
+        let saved = self.store.update(Settings::restore_defaults);
         // The system default is always listed first.
         self.output_device = 0;
-        if before.output_device != after.output_device {
-            session::output_device_changed();
-        }
-        if before.gapless != after.gapless {
-            session::gapless_changed();
-        }
-        let gain = |s: &Settings| {
-            (
-                s.replaygain,
-                s.replaygain_preamp_db,
-                s.replaygain_untagged_db,
-            )
-        };
-        if gain(&before) != gain(&after) {
-            session::replaygain_changed();
-        }
         self.show_save_error(saved);
     }
 
@@ -236,8 +224,8 @@ impl Preferences {
         let Some(devices) = devices else {
             return;
         };
-        let saved = with_store(|store| store.settings().output_device.clone());
-        let (choices, chosen) = device_choices(devices, saved.as_deref());
+        let saved = self.settings().output_device.as_deref();
+        let (choices, chosen) = device_choices(devices, saved);
         let (ids, labels): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
         self.output_ids = ids;
         self.output_devices = labels;

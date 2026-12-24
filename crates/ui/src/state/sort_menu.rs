@@ -94,5 +94,5 @@ pub fn headings(column: Option<SortColumn>, descending: bool) -> Vec<Heading> {
 }
 
 #[cfg(test)]
-#[path = "../tests/services/sort_menu_test.rs"]
+#[path = "../tests/state/sort_menu_test.rs"]
 mod tests;

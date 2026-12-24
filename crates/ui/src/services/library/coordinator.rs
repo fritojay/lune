@@ -16,6 +16,7 @@ use super::scans::{Scan, Scans, SetAside, library_changed};
 use super::status::watch_status;
 use super::writer::{self, Write, Writes};
 use super::{Environment, Event, Notify, Options, Request, SavedPlaylists, StartupScan, Update};
+use crate::services::errors::Errors;
 
 pub(super) struct Coordinator {
     folders: Folders,
@@ -35,6 +36,7 @@ pub(super) struct Coordinator {
     unanswered: usize,
     writes: Writes,
     events: Sender<Event>,
+    errors: Errors,
 }
 
 impl Coordinator {
@@ -71,6 +73,7 @@ impl Coordinator {
             unanswered: 0,
             writes,
             events,
+            errors: options.errors,
         }
     }
 
@@ -275,7 +278,12 @@ impl Coordinator {
                     playlists = playlists.playlists.len(),
                     "library loaded"
                 );
-                writer::spawn(library, self.writes.clone(), self.events.clone());
+                writer::spawn(
+                    library,
+                    self.writes.clone(),
+                    self.events.clone(),
+                    self.errors.clone(),
+                );
                 self.publisher
                     .send(Update::Loaded(catalog, queue, Some(playlists)));
                 self.publisher.missing(&reader);

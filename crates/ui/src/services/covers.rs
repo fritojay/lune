@@ -5,10 +5,9 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use crate::services::library::connections;
-use crate::services::ui_thread::UiThread;
+use crate::services::library::connections::Connections;
 
 /// Longest side, in pixels: album covers are 160 logical pixels, and this
 /// keeps them sharp on 2x displays. The now-playing cover can be larger, so
@@ -65,6 +64,22 @@ impl Drop for Subscription {
 }
 
 impl Covers {
+    /// The library's covers, made into thumbnails in `dir`.
+    pub fn of_library(connections: Connections, dir: PathBuf) -> Arc<Self> {
+        Self::start(WORKERS, move || {
+            let library = connections.open("Covers are unavailable");
+            let dir = dir.clone();
+            move |art_id| {
+                library
+                    .as_ref()?
+                    .thumbnail(art_id, &dir, THUMBNAIL_SIZE)
+                    .map_err(|err| tracing::warn!(%err, art_id, "no thumbnail"))
+                    .ok()
+                    .flatten()
+            }
+        })
+    }
+
     pub fn start<M>(workers: usize, make: impl Fn() -> M + Send + Sync + 'static) -> Arc<Self>
     where
         M: FnMut(i64) -> Option<PathBuf>,
@@ -168,34 +183,6 @@ impl Covers {
         // Plain maps; a panic elsewhere can't leave them inconsistent.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// Calls `ready` with the object behind `ui` and each finished cover id.
-pub fn on_ready<T: 'static>(
-    ui: impl UiThread<T>,
-    ready: impl Fn(&mut T, i64) + Copy + Send + Sync + 'static,
-) -> Subscription {
-    covers().subscribe(move |art_id| ui.invoke(move |object| ready(object, art_id)))
-}
-
-/// The app's cover cache, reading the library at the configured path.
-pub fn covers() -> &'static Arc<Covers> {
-    static COVERS: OnceLock<Arc<Covers>> = OnceLock::new();
-    COVERS.get_or_init(|| {
-        let dir = crate::config().thumbnail_dir.clone();
-        Covers::start(WORKERS, move || {
-            let library = connections::open("Covers are unavailable");
-            let dir = dir.clone();
-            move |art_id| {
-                library
-                    .as_ref()?
-                    .thumbnail(art_id, &dir, THUMBNAIL_SIZE)
-                    .map_err(|err| tracing::warn!(%err, art_id, "no thumbnail"))
-                    .ok()
-                    .flatten()
-            }
-        })
-    })
 }
 
 #[cfg(test)]

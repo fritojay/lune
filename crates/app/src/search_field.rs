@@ -7,9 +7,11 @@ use gpui::{
 };
 use gpui_elements::editable_text::actions::Escape;
 use gpui_elements::editable_text::{EditableTextState, StringStorage, TextChanged, text_input};
+use lune_ui::services::changes::Change;
 
-use crate::filter_pane::{FilterPane, SearchCleared};
+use crate::filter_pane::FilterPane;
 use crate::icons::icon;
+use crate::lune::LuneEntity;
 use crate::theme::Theme;
 
 pub struct SearchField {
@@ -18,18 +20,22 @@ pub struct SearchField {
 }
 
 impl SearchField {
-    pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
-        let saved = StringStorage::from(filters.read(cx).browser.search_text());
+    pub fn new(lune: LuneEntity, filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
+        let saved = StringStorage::from(lune.read(cx).browser().search_text());
         let text = cx.new(|cx| EditableTextState::new(saved, cx));
-        let searched = filters.clone();
+        let searched = lune.clone();
         cx.subscribe(&text, move |_, text, _: &TextChanged, cx| {
             let search = text.read(cx).as_str().to_owned();
-            searched.update(cx, |filters, cx| filters.set_search(search, cx));
+            searched.update(cx, |lune| lune.set_search(search));
             cx.notify();
         })
         .detach();
-        cx.subscribe(&filters, |field, _, _: &SearchCleared, cx| field.clear(cx))
-            .detach();
+        lune.on_change(cx, |field, change, cx| {
+            if change == Change::SearchCleared {
+                field.clear(cx);
+            }
+        })
+        .detach();
         Self { text, filters }
     }
 

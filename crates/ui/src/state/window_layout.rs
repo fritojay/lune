@@ -1,12 +1,13 @@
 //! The main window's size and pane layout, restored from the last run and
-//! saved, with the browse position (`session::browse`), when the app quits.
+//! saved when the app quits, and the widths of its columns.
 
 use std::collections::BTreeSet;
 
 use lune_core::{MAX_VOLUME_PERCENT, SortColumn, WindowState};
 
-use crate::services::session;
+use crate::state::browser::Browser;
 use crate::state::columns::{self, Column, SPACING};
+use crate::state::player::Player;
 
 /// The window as the UI has it when the app quits. Sizes are the UI's,
 /// in logical pixels; `width` and `height` are the size when not maximized.
@@ -19,49 +20,26 @@ pub struct Window {
     pub queue_shown: bool,
     pub album_grid: bool,
     pub open_album: Option<i64>,
-    pub search: String,
 }
 
-/// The saved layout fitted to the screen (`WindowState::fitted`).
-pub fn fitted(available_width: u32, available_height: u32, main_pane_width: f64) -> WindowState {
-    session::saved_window().clone().fitted(
-        available_width,
-        available_height,
-        pixels(main_pane_width),
-    )
-}
-
-/// Saves the layout for the next run.
-pub fn save(window: Window) {
-    let (volume, muted) = session::volume();
-    let state = WindowState {
-        width: pixels(window.width),
-        height: pixels(window.height),
-        maximized: window.maximized,
-        filter_pane_width: pixels(window.filter_pane_width),
-        queue_pane_width: pixels(window.queue_pane_width),
-        queue_shown: window.queue_shown,
-        hidden_columns: session::hidden_columns(),
-        album_grid: window.album_grid,
-        open_album: window.open_album,
-        search: window.search,
-        browse: session::browse(),
-        volume_percent: percent(volume),
-        muted,
-    };
-    if let Err(err) = state.save(&crate::config().window_state_path) {
-        tracing::warn!(%err, "the window layout was not saved");
-    }
-}
-
-/// Shows or hides `column`. Returns whether that changed the hidden columns.
-pub fn set_column_shown(column: SortColumn, shown: bool) -> bool {
-    match with_column_shown(session::hidden_columns(), column, shown) {
-        Some(hidden) => {
-            session::set_hidden_columns(hidden);
-            true
+impl Window {
+    /// What to save for the next run, with what `browser` and `player` show.
+    pub fn state(&self, browser: &Browser, player: &Player) -> WindowState {
+        WindowState {
+            width: pixels(self.width),
+            height: pixels(self.height),
+            maximized: self.maximized,
+            filter_pane_width: pixels(self.filter_pane_width),
+            queue_pane_width: pixels(self.queue_pane_width),
+            queue_shown: self.queue_shown,
+            hidden_columns: browser.hidden_columns().clone(),
+            album_grid: self.album_grid,
+            open_album: self.open_album,
+            search: browser.search_text().to_owned(),
+            browse: browser.state().clone(),
+            volume_percent: percent(player.volume()),
+            muted: player.muted(),
         }
-        None => false,
     }
 }
 
@@ -74,7 +52,7 @@ pub fn names(columns: &BTreeSet<SortColumn>) -> Vec<String> {
 
 /// `hidden` with `column` shown or hidden, or `None` for a column that
 /// doesn't exist or no change.
-fn with_column_shown(
+pub fn with_column_shown(
     mut hidden: BTreeSet<SortColumn>,
     column: SortColumn,
     shown: bool,
@@ -152,7 +130,7 @@ pub fn column_widths(available: f64, hidden: &BTreeSet<SortColumn>) -> Vec<f64> 
 }
 
 /// The UI's sizes are reals. The cast saturates, and NaN becomes 0.
-fn pixels(value: f64) -> u32 {
+pub fn pixels(value: f64) -> u32 {
     value.round() as u32
 }
 

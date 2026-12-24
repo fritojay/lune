@@ -3,11 +3,10 @@
 
 pub mod config;
 pub mod logging;
+pub mod lune;
 pub mod platform;
 pub mod services;
 pub mod state;
 #[cfg(test)]
 #[path = "tests/test_util.rs"]
 mod test_util;
-
-pub use config::config;

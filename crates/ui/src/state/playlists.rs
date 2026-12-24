@@ -1,18 +1,19 @@
 //! The playlists by name, for the Playlists pane and the menus that add
-//! tracks to one, and the edits made to them there.
+//! tracks to one, and the edits made to them in the collection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use lune_core::{Catalog, ListId, MissingTrack, Playlist, Source, m3u};
+use lune_core::{Catalog, ListId, MissingTrack, Playlist, Queue, Source, View, m3u};
 
-use crate::services::session;
+use crate::services::changes::Change;
+use crate::services::saves::Save;
+use crate::state::collection::Collection;
 
 #[derive(Default)]
 pub struct Playlists {
     /// By name.
     playlists: Vec<Playlist>,
-    loaded: bool,
     /// The row of the playlist the main pane shows.
     current_row: Option<usize>,
 }
@@ -30,89 +31,27 @@ impl Playlists {
         self.playlists.get(row)
     }
 
-    pub fn loaded(&self) -> bool {
-        self.loaded
+    pub fn iter(&self) -> impl Iterator<Item = &Playlist> {
+        self.playlists.iter()
     }
 
     pub fn current_row(&self) -> Option<usize> {
         self.current_row
     }
 
-    /// The session's playlists as they are now. Shown with [`Self::set`].
-    pub fn current() -> Vec<Playlist> {
-        Playlist::by_name(&session::playlists())
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-
-    pub fn set(&mut self, playlists: Vec<Playlist>) {
-        self.playlists = playlists;
-        self.loaded = session::playlists_loaded();
-        self.show_current();
+    /// Lists `playlists`, while the main pane shows `source`.
+    pub fn set(&mut self, playlists: &[Playlist], source: Source) {
+        self.playlists = Playlist::by_name(playlists).into_iter().cloned().collect();
+        self.show_current(source);
     }
 
     /// Follows the playlist the main pane shows.
-    pub fn show_current(&mut self) {
-        self.current_row = match session::browse().source {
+    pub fn show_current(&mut self, source: Source) {
+        self.current_row = match source {
             Source::Playlist { id: Some(id) } => self.playlists.iter().position(|p| p.id == id),
             _ => None,
         };
     }
-
-    /// The id of the playlist at `row` to show, unless it is shown already.
-    pub fn select(&self, row: usize) -> Option<ListId> {
-        if Some(row) == self.current_row {
-            return None;
-        }
-        self.get(row).map(|p| p.id)
-    }
-}
-
-/// The new playlist's id; `None` when the name is blank or the playlists
-/// haven't loaded.
-pub fn create(name: &str, track_ids: Vec<i64>) -> Option<ListId> {
-    session::create_playlist(playlist_name(name)?, track_ids)
-}
-
-pub fn rename(id: ListId, name: &str) {
-    let Some(name) = playlist_name(name) else {
-        return;
-    };
-    session::edit_playlists(|playlists| {
-        if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
-            playlist.name = name;
-        }
-    });
-}
-
-pub fn remove(id: ListId) {
-    session::edit_playlists(|playlists| playlists.retain(|p| p.id != id));
-}
-
-/// Takes the main pane's `rows` out of the playlist it shows.
-pub fn remove_tracks(rows: &[usize]) {
-    edit_shown(|playlist, positions| remove_rows(playlist, positions, rows));
-}
-
-/// Moves the main pane's `rows` to before its row `to` in the playlist it
-/// shows.
-pub fn move_tracks(rows: &[usize], to: usize) {
-    edit_shown(|playlist, positions| move_rows(playlist, positions, rows, to));
-}
-
-/// Writes playlist `id` to `target`, and says how that went; `None` for an
-/// unknown playlist.
-pub fn export(id: ListId, target: &Path) -> Option<String> {
-    let playlists = session::playlists();
-    let playlist = playlists.iter().find(|p| p.id == id)?;
-    let catalog = session::catalog();
-    let missing = session::missing();
-    let (entries, gone) = export_entries(playlist, catalog.as_deref(), &missing);
-    Some(match lune_core::m3u::export(target, entries) {
-        Ok(unwritable) => export_message(target, playlist.track_ids.len(), gone + unwritable),
-        Err(err) => format!("Could not export “{}”: {err}", playlist.name),
-    })
 }
 
 /// What importing a playlist file did.
@@ -123,53 +62,203 @@ pub struct Import {
     pub made: Option<ListId>,
 }
 
-/// Makes a playlist of the library's tracks that the playlist file at
-/// `path` lists.
-pub fn import(path: &Path) -> Import {
-    let shown = path.display();
-    let not_made = |message| Import {
-        message,
-        made: None,
-    };
-    let listed = match lune_core::m3u::read(path) {
-        Ok(listed) => listed,
-        Err(err) => return not_made(format!("Could not read “{shown}”: {err}")),
-    };
-    let catalog = session::catalog();
-    let found = import_ids(&listed, catalog.as_deref(), &session::missing());
-    let name = numbered_name(&imported_name(path), &session::playlists());
-    match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
-        Imported::Nothing(message) => not_made(message),
-        Imported::Playlist(message) => match session::create_playlist(name, found) {
-            Some(id) => Import {
-                message,
-                made: Some(id),
+/// The playlists, whose edits show at once and are saved in the background.
+/// `Lune` makes the edits, as the browser follows them.
+impl Collection {
+    /// Does nothing before the playlists have loaded: a save would replace
+    /// the stored ones with none.
+    pub(crate) fn edit_playlists(&mut self, edit: impl FnOnce(&mut Vec<Playlist>)) {
+        if !self.playlists_loaded() {
+            tracing::warn!("a playlist edit before the playlists loaded is dropped");
+            return;
+        }
+        edit(&mut self.playlists);
+        self.services
+            .saves
+            .save(Save::Playlists(self.playlists.clone()));
+        self.services.changes.add(Change::Playlists);
+    }
+
+    pub(crate) fn edit_playlist(&mut self, id: ListId, edit: impl FnOnce(&mut Playlist)) {
+        self.edit_playlists(|playlists| {
+            if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
+                edit(playlist);
+            }
+        });
+    }
+
+    /// The new playlist's id; `None` when the name is blank or the playlists
+    /// haven't loaded.
+    pub(crate) fn create_playlist(&mut self, name: &str, track_ids: Vec<i64>) -> Option<ListId> {
+        let name = playlist_name(name)?;
+        let id = self.unused_playlist_id?;
+        self.unused_playlist_id = Some(id.next());
+        self.edit_playlists(|playlists| {
+            playlists.push(Playlist {
+                id,
+                name,
+                track_ids,
+            });
+        });
+        Some(id)
+    }
+
+    pub(crate) fn rename_playlist(&mut self, id: ListId, name: &str) {
+        if let Some(name) = playlist_name(name) {
+            self.edit_playlist(id, |playlist| playlist.name = name);
+        }
+    }
+
+    pub(crate) fn remove_playlist(&mut self, id: ListId) {
+        self.edit_playlists(|playlists| playlists.retain(|p| p.id != id));
+    }
+
+    /// Takes `rows` of `view`, which shows playlist `id`, out of it.
+    pub(crate) fn remove_from_playlist(&mut self, id: ListId, view: &View, rows: &[usize]) {
+        self.edit_shown(id, view, |playlist, positions| {
+            remove_rows(playlist, positions, rows);
+        });
+    }
+
+    /// Moves `rows` of `view`, which shows playlist `id`, to before its row
+    /// `to`.
+    pub(crate) fn move_in_playlist(&mut self, id: ListId, view: &View, rows: &[usize], to: usize) {
+        self.edit_shown(id, view, |playlist, positions| {
+            move_rows(playlist, positions, rows, to);
+        });
+    }
+
+    /// Edits playlist `id`, given the position in it of each row of `view`.
+    fn edit_shown(
+        &mut self,
+        id: ListId,
+        view: &View,
+        edit: impl FnOnce(&mut Playlist, &[Option<usize>]),
+    ) {
+        let Some(catalog) = self.catalog() else {
+            return;
+        };
+        self.edit_playlist(id, |playlist| {
+            let positions = catalog.playlist_positions(view, &playlist.track_ids);
+            edit(playlist, &positions);
+        });
+    }
+
+    /// Takes tracks deleted from the library out of the playlists.
+    pub(crate) fn forget_tracks(&mut self, deleted: &HashSet<i64>) {
+        let listed = |playlist: &Playlist| playlist.track_ids.iter().any(|id| deleted.contains(id));
+        if self.playlists.iter().any(listed) {
+            self.edit_playlists(|playlists| {
+                for playlist in playlists {
+                    playlist.track_ids.retain(|id| !deleted.contains(id));
+                }
+            });
+        }
+    }
+
+    /// Writes playlist `id` to `target`, and says how that went; `None` for
+    /// an unknown playlist.
+    pub fn export_playlist(&self, id: ListId, target: &Path) -> Option<String> {
+        let playlist = self.playlist(id)?;
+        let catalog = self.catalog();
+        let (entries, gone) = export_entries(playlist, catalog.as_deref(), self.missing());
+        Some(match lune_core::m3u::export(target, entries) {
+            Ok(unwritable) => export_message(target, playlist.track_ids.len(), gone + unwritable),
+            Err(err) => format!("Could not export “{}”: {err}", playlist.name),
+        })
+    }
+
+    /// Makes a playlist of the library's tracks that the playlist file at
+    /// `path` lists.
+    pub(crate) fn import_playlist(&mut self, path: &Path) -> Import {
+        let shown = path.display();
+        let not_made = |message| Import {
+            message,
+            made: None,
+        };
+        let listed = match lune_core::m3u::read(path) {
+            Ok(listed) => listed,
+            Err(err) => return not_made(format!("Could not read “{shown}”: {err}")),
+        };
+        let found = import_ids(&listed, self.catalog().as_deref(), self.missing());
+        let name = self.suggested_name(&imported_name(path));
+        match import_outcome(&shown.to_string(), &name, listed.len(), found.len()) {
+            Imported::Nothing(message) => not_made(message),
+            Imported::Playlist(message) => match self.create_playlist(&name, found) {
+                Some(id) => Import {
+                    message,
+                    made: Some(id),
+                },
+                None => not_made("The playlists haven't loaded yet.".to_owned()),
             },
-            None => not_made("The playlists haven't loaded yet.".to_owned()),
-        },
+        }
+    }
+
+    /// `base`, or else `base` numbered from 2, whichever no playlist has.
+    pub fn suggested_name(&self, base: &str) -> String {
+        numbered_name(base, self.playlists())
     }
 }
 
-/// `base`, or else `base` numbered from 2, whichever no playlist has.
-pub fn suggested_name(base: &str) -> String {
-    numbered_name(base, &session::playlists())
+/// Where some tracks are listed, to say what deleting them takes out.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// How many of the tracks are in a playlist, and in how many playlists.
+    pub in_playlists: usize,
+    pub playlists: usize,
+    pub queued: usize,
 }
 
-/// Edits the playlist the main pane shows, given each of its rows' position
-/// in the playlist.
-fn edit_shown(edit: impl FnOnce(&mut Playlist, &[Option<usize>])) {
-    let (Source::Playlist { id: Some(id) }, Some(catalog)) =
-        (session::browse().source, session::catalog())
-    else {
-        return;
-    };
-    let view = session::view();
-    session::edit_playlists(|playlists| {
-        if let Some(playlist) = playlists.iter_mut().find(|p| p.id == id) {
-            let positions = catalog.playlist_positions(&view, &playlist.track_ids);
-            edit(playlist, &positions);
+impl Listed {
+    pub fn of(track_ids: &[i64], playlists: &[Playlist], queue: &Queue) -> Self {
+        let tracks: HashSet<i64> = track_ids.iter().copied().collect();
+        let mut in_playlists = HashSet::new();
+        let mut holding = 0;
+        for playlist in playlists {
+            let mut held = false;
+            for &id in playlist.track_ids.iter().filter(|id| tracks.contains(id)) {
+                in_playlists.insert(id);
+                held = true;
+            }
+            holding += usize::from(held);
         }
-    });
+        let queued: HashSet<i64> = queue
+            .items()
+            .iter()
+            .map(|item| item.track_id)
+            .filter(|id| tracks.contains(id))
+            .collect();
+        Self {
+            in_playlists: in_playlists.len(),
+            playlists: holding,
+            queued: queued.len(),
+        }
+    }
+
+    /// Whether deleting the tracks takes anything out of the queue or a playlist.
+    pub fn any(&self) -> bool {
+        self.in_playlists > 0 || self.queued > 0
+    }
+
+    /// What deleting the tracks takes them out of, if anything.
+    pub fn summary(&self) -> Option<String> {
+        let from_playlists = format!(
+            "{} track(s) will be taken out of {} playlist(s)",
+            self.in_playlists, self.playlists
+        );
+        match (self.in_playlists > 0, self.queued > 0) {
+            (true, true) => Some(format!(
+                "{from_playlists}, and {} out of the queue.",
+                self.queued
+            )),
+            (true, false) => Some(format!("{from_playlists}.")),
+            (false, true) => Some(format!(
+                "{} track(s) will be taken out of the queue.",
+                self.queued
+            )),
+            (false, false) => None,
+        }
+    }
 }
 
 /// Removes the tracks a view of `playlist` shows at `rows`, given each of

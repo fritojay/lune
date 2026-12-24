@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render, ScrollHandle,
+    App, Bounds, Context, Div, FocusHandle, IntoElement, Pixels, Render, ScrollHandle,
     SharedString, WeakEntity, Window, div, point, prelude::*, px,
 };
 use lune_core::{ColorScheme, PREAMP_DB, ReplayGainMode, SortOrder, UNTAGGED_DB};
-use lune_ui::state::library::{scan_times, shown_path};
+use lune_ui::services::changes::Change;
+use lune_ui::state::collection::{scan_times, shown_path};
 use lune_ui::state::preferences::{Preferences, mode_label};
 
 use crate::controls::{checkbox, divider, dropdown, explanation, flat_button, heading, radio};
@@ -20,38 +21,13 @@ use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
 use crate::error_lists;
 use crate::layout::record_bounds;
-use crate::library::{self, LibraryState};
+use crate::library;
+use crate::lune::LuneEntity;
 use crate::menu::{ContextMenu, Entry};
 use crate::scroll_bar::with_bar;
 use crate::slider::slider;
 use crate::theme::{self, Theme, scaled};
 use crate::tooltip;
-use crate::ui_thread::GpuiThread;
-
-/// The preferences, and the audio outputs listed for them.
-pub struct PreferencesState {
-    pub preferences: Preferences,
-}
-
-impl PreferencesState {
-    /// Lists the outputs now, so they are there when Preferences opens.
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let preferences = Preferences::default();
-        theme::set_scheme(preferences.color_scheme());
-        let mut state = Self { preferences };
-        state.refresh_outputs(cx);
-        state
-    }
-
-    fn refresh_outputs(&mut self, cx: &mut Context<Self>) {
-        self.preferences.refresh_output_devices(
-            GpuiThread::new(cx),
-            |state: &mut Self, devices| {
-                state.preferences.show_output_devices(devices.as_deref());
-            },
-        );
-    }
-}
 
 /// The two ReplayGain sliders.
 #[derive(Clone, Copy, PartialEq)]
@@ -84,8 +60,7 @@ impl Gain {
 }
 
 pub struct PreferencesDialog {
-    state: Entity<PreferencesState>,
-    library: Entity<LibraryState>,
+    lune: LuneEntity,
     focus: FocusHandle,
     menu: ContextMenu,
     /// Where each drop-down was drawn, to open its choices under it.
@@ -99,19 +74,20 @@ pub struct PreferencesDialog {
 }
 
 /// Shows Preferences, with the audio outputs listed again.
-pub fn open(
-    state: Entity<PreferencesState>,
-    library: Entity<LibraryState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    state.update(cx, |state, cx| state.refresh_outputs(cx));
+pub fn open(lune: LuneEntity, window: &mut Window, cx: &mut App) {
+    lune.update(cx, |lune| lune.refresh_output_devices());
     let view = cx.new(|cx| {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        lune.on_change(cx, |_, change, cx| {
+            if matches!(
+                change,
+                Change::Preferences | Change::Library | Change::LeftOut
+            ) {
+                cx.notify();
+            }
+        })
+        .detach();
         PreferencesDialog {
-            state,
-            library,
+            lune,
             focus: cx.focus_handle(),
             menu: ContextMenu::default(),
             output_bounds: Rc::default(),
@@ -126,11 +102,8 @@ pub fn open(
 }
 
 impl PreferencesDialog {
-    fn change(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Preferences)) {
-        self.state.update(cx, |state, cx| {
-            change(&mut state.preferences);
-            cx.notify();
-        });
+    fn change(&self, cx: &mut App, change: impl FnOnce(&mut Preferences)) {
+        self.lune.update(cx, |lune| lune.change_preferences(change));
     }
 
     /// Opens `entries` under the drop-down drawn at `bounds`.
@@ -152,7 +125,7 @@ impl PreferencesDialog {
     }
 
     fn folders(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let library = &self.library.read(cx).library;
+        let library = self.lune.read(cx).collection();
         let rows: Vec<_> = library
             .folders()
             .iter()
@@ -189,7 +162,7 @@ impl PreferencesDialog {
                     .child(div().flex_none().text_color(theme.muted()).child(scanned))
                     .child(flat_button(("remove-folder", i), "Remove", theme).on_click(
                         cx.listener(move |dialog, _, window, cx| {
-                            confirm_remove(&dialog.library, folder_path.clone(), window, cx);
+                            confirm_remove(&dialog.lune, folder_path.clone(), window, cx);
                         }),
                     ))
             })
@@ -219,8 +192,8 @@ impl PreferencesDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let library = &self.library.read(cx).library;
-        let left_out = library.left_out().to_owned();
+        let library = self.lune.read(cx).collection();
+        let left_out = library.left_out_summary().to_owned();
         let has_folders = !library.folders().is_empty();
         let status = library.busy().then(|| library.status().to_owned());
         vec![
@@ -239,7 +212,9 @@ impl PreferencesDialog {
                         .child(div().flex_1().text_color(theme.muted()).child(left_out))
                         .child(
                             flat_button("show-left-out", "Show Files…", theme)
-                                .on_click(|_, window, cx| error_lists::show_left_out(window, cx)),
+                                .on_click(cx.listener(|dialog, _, window, cx| {
+                                    error_lists::show_left_out(dialog.lune.clone(), window, cx);
+                                })),
                         )
                 })
                 .into_any_element(),
@@ -250,7 +225,7 @@ impl PreferencesDialog {
                 .child(
                     button("add-folder", "Add Folder…", false, true, theme).on_click(cx.listener(
                         |dialog, _, window, cx| {
-                            library::add_folder(dialog.library.clone(), window, cx);
+                            library::add_folder(dialog.lune.clone(), window, cx);
                         },
                     )),
                 )
@@ -258,7 +233,7 @@ impl PreferencesDialog {
                     button("rescan", "Rescan Now", false, has_folders, theme).on_click(
                         cx.listener(move |dialog, _, _, cx| {
                             if has_folders {
-                                dialog.library.read(cx).library.rescan();
+                                dialog.lune.read(cx).collection().rescan();
                             }
                         }),
                     ),
@@ -276,7 +251,7 @@ impl PreferencesDialog {
     }
 
     fn scan_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let preferences = &self.state.read(cx).preferences;
+        let preferences = self.lune.read(cx).preferences();
         let thorough = preferences.thorough_startup_scan();
         let daily = preferences.daily_thorough_scan();
         vec![
@@ -328,7 +303,7 @@ impl PreferencesDialog {
     }
 
     fn output_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let preferences = &self.state.read(cx).preferences;
+        let preferences = self.lune.read(cx).preferences();
         let chosen = preferences.output_device();
         let devices = preferences.output_devices().to_vec();
         let gapless = preferences.gapless();
@@ -342,16 +317,15 @@ impl PreferencesDialog {
             dropdown("output-device", shown, theme)
                 .child(record_bounds(self.output_bounds.clone()))
                 .on_click(cx.listener(move |dialog, _, window, cx| {
-                    let state = dialog.state.clone();
+                    let lune = dialog.lune.clone();
                     let entries = devices
                         .iter()
                         .enumerate()
                         .map(|(i, name)| {
-                            let state = state.clone();
+                            let lune = lune.clone();
                             Entry::item(name.clone(), move |_, cx| {
-                                state.update(cx, |state, cx| {
-                                    state.preferences.set_output_device(i);
-                                    cx.notify();
+                                lune.update(cx, |lune| {
+                                    lune.change_preferences(|p| p.set_output_device(i));
                                 });
                             })
                             .checked(i == chosen)
@@ -369,7 +343,7 @@ impl PreferencesDialog {
     }
 
     fn gain_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let preferences = &self.state.read(cx).preferences;
+        let preferences = self.lune.read(cx).preferences();
         let mode = preferences.replaygain_mode();
         let on = mode != ReplayGainMode::Off;
         let bounds = self.gain_mode_bounds.clone();
@@ -394,15 +368,16 @@ impl PreferencesDialog {
                             "Track gain: every track plays about as loud as every other track. Good for shuffle.\n\nAlbum gain: every album plays about as loud as every other album. Inside an album, a soft track stays soft and a loud one stays loud, the way the artist made it. Good for whole albums.\n\nAlbum gain, track gain on shuffle: album gain when the queue plays in order, track gain when it's shuffled.\n\nIf a track only has one of the two, that one is used. Tracks are never made so loud that they crackle.",
                         ))
                         .on_click(cx.listener(move |dialog, _, window, cx| {
-                            let state = dialog.state.clone();
+                            let lune = dialog.lune.clone();
                             let entries = ReplayGainMode::ALL
                                 .into_iter()
                                 .map(|choice| {
-                                    let state = state.clone();
+                                    let lune = lune.clone();
                                     Entry::item(mode_label(choice), move |_, cx| {
-                                        state.update(cx, |state, cx| {
-                                            state.preferences.set_replaygain_mode(choice);
-                                            cx.notify();
+                                        lune.update(cx, |lune| {
+                                            lune.change_preferences(|p| {
+                                                p.set_replaygain_mode(choice);
+                                            });
                                         });
                                     })
                                     .checked(choice == mode)
@@ -444,7 +419,7 @@ impl PreferencesDialog {
     ) -> impl IntoElement {
         let db = match self.dragging {
             Some((dragged, db)) if dragged == gain => db,
-            _ => gain.saved(&self.state.read(cx).preferences),
+            _ => gain.saved(self.lune.read(cx).preferences()),
         };
         let range = gain.range();
         let fraction = (db - range.start()) / (range.end() - range.start());
@@ -489,7 +464,7 @@ impl PreferencesDialog {
     }
 
     fn look_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let preferences = &self.state.read(cx).preferences;
+        let preferences = self.lune.read(cx).preferences();
         let scheme = preferences.color_scheme();
         let sort = preferences.sort_order();
         let schemes = [
@@ -517,12 +492,9 @@ impl PreferencesDialog {
                 .children(schemes.into_iter().map(|(choice, label)| {
                     radio(label, label, choice == scheme, theme).on_click(cx.listener(
                         move |dialog, _, window, cx| {
-                            let mut changed = false;
-                            dialog.change(cx, |p| changed = p.set_color_scheme(choice));
-                            if changed {
-                                theme::set_scheme(choice);
-                                window.refresh();
-                            }
+                            dialog.change(cx, |p| p.set_color_scheme(choice));
+                            theme::set_scheme(choice);
+                            window.refresh();
                         },
                     ))
                 }))
@@ -536,10 +508,7 @@ impl PreferencesDialog {
                     radio(label, label, choice == sort, theme)
                         .tooltip(tooltip::text(tip))
                         .on_click(cx.listener(move |dialog, _, _, cx| {
-                            if choice != sort {
-                                dialog.change(cx, |p| p.set_sort_order(choice));
-                                dialog.library.read(cx).library.resort();
-                            }
+                            dialog.change(cx, |p| p.set_sort_order(choice));
                         }))
                 }))
                 .into_any_element(),
@@ -557,13 +526,11 @@ fn drag_gain(this: &WeakEntity<PreferencesDialog>, gain: Gain, fraction: f32, cx
 
 /// Removing a folder deletes its tracks from the library, and adding it back
 /// gives them new ids, so this asks first, saying what else they leave.
-fn confirm_remove(
-    library: &Entity<LibraryState>,
-    folder: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let listed = library.read(cx).library.listed_in_folder(&folder);
+fn confirm_remove(lune: &LuneEntity, folder: PathBuf, window: &mut Window, cx: &mut App) {
+    let state = lune.read(cx);
+    let listed = state
+        .collection()
+        .listed_in_folder(&folder, &state.player().queue());
     let path = shown_path(&folder);
     let text = [
         format!(
@@ -576,39 +543,28 @@ fn confirm_remove(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-    let library = library.clone();
+    let lune = lune.clone();
     Dialog::confirm(
         "Remove Folder",
         text,
         "Remove",
-        move |_, cx| library.read(cx).library.remove_folder(&folder),
+        move |_, cx| lune.read(cx).collection().remove_folder(&folder),
         window,
         cx,
     );
 }
 
-fn confirm_restore_defaults(
-    state: &Entity<PreferencesState>,
-    library: &Entity<LibraryState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (state, library) = (state.clone(), library.clone());
+fn confirm_restore_defaults(lune: &LuneEntity, window: &mut Window, cx: &mut App) {
+    let lune = lune.clone();
     Dialog::confirm(
         "Restore Defaults",
         "Set all preferences back to their defaults? Your library folders are kept.",
         "Restore",
         move |window, cx| {
-            let sort = state.read(cx).preferences.sort_order();
-            state.update(cx, |state, cx| {
-                state.preferences.restore_defaults();
-                cx.notify();
+            lune.update(cx, |lune| {
+                lune.change_preferences(Preferences::restore_defaults);
             });
-            let preferences = &state.read(cx).preferences;
-            theme::set_scheme(preferences.color_scheme());
-            if preferences.sort_order() != sort {
-                library.read(cx).library.resort();
-            }
+            theme::set_scheme(lune.read(cx).preferences().color_scheme());
             window.refresh();
         },
         window,
@@ -656,7 +612,7 @@ impl Render for PreferencesDialog {
             .flex_col();
         let defaults = button("restore-defaults", "Restore Defaults…", false, true, &theme)
             .on_click(cx.listener(|dialog, _, window, cx| {
-                confirm_restore_defaults(&dialog.state, &dialog.library, window, cx);
+                confirm_restore_defaults(&dialog.lune, window, cx);
             }))
             .into_any_element();
         let close = button("close-preferences", "Close", true, true, &theme)

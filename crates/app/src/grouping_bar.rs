@@ -3,29 +3,35 @@
 
 use gpui::{Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 
-use lune_ui::services::session::Change;
+use lune_ui::services::changes::Change;
 use lune_ui::state::sources::{Tab, sources};
 
 use crate::filter_pane::FilterPane;
+use crate::lune::LuneEntity;
 use crate::theme::Theme;
-use crate::ui_thread::on_change;
 
 pub struct GroupingBar {
+    lune: LuneEntity,
     filters: Entity<FilterPane>,
 }
 
 impl GroupingBar {
     /// Follows the source the main pane shows from now on.
-    pub fn new(filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
-        on_change(Change::Browse, cx, |_: &mut Self, _| {}).detach();
-        Self { filters }
+    pub fn new(lune: LuneEntity, filters: Entity<FilterPane>, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, |_, change, cx| {
+            if change == Change::Browse {
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { lune, filters }
     }
 }
 
 impl Render for GroupingBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let shown = self.filters.read(cx).browser.source();
+        let shown = self.lune.read(cx).browser().source();
         let tabs = sources(shown).into_iter().map(|source| {
             let tab = source.tab;
             let hover = theme.hover();
@@ -49,7 +55,6 @@ impl Render for GroupingBar {
                 .on_click(cx.listener(move |bar, _, _, cx| {
                     bar.filters
                         .update(cx, |filters, cx| filters.show_source(tab, cx));
-                    cx.notify();
                 }));
             let divider = (source.tab == Tab::Playlists)
                 .then(|| div().w(px(1.)).h(px(18.)).mx_1().bg(theme.border));

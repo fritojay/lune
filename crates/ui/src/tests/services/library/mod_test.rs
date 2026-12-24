@@ -39,6 +39,7 @@ impl Harness {
             thumbnail_dir: None,
             startup_scan: StartupScan::from_settings(store.settings()),
             sort_order: store.settings().sort_order,
+            errors: Errors::default(),
         }
     }
 

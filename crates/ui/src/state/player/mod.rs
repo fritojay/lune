@@ -1,10 +1,12 @@
 //! The player: transport, volume, and what the UI and the OS show as playing.
-//! The queue is the [`QueueManager`](session::QueueManager)'s: this asks it
-//! for each edit and passes it the engine's events.
+//! The queue is the [`QueueManager`]'s: this asks it for each edit and passes
+//! it the engine's events.
 
 mod opening;
+mod queue;
 mod volume;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,25 +14,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lune_core::{ListId, Queue, Repeat, SlotId, TrackRef, gain_source};
+use lune_core::{
+    Catalog, MAX_VOLUME_PERCENT, Queue, Repeat, Settings, SlotId, TrackRef, WindowState,
+    gain_source,
+};
 use lune_engine::{
     Event, OutputKind, PlayId, PlaybackState, Player as Engine, PlayerConfig, QueueEntry, Upcoming,
 };
 
 use self::opening::{Finished, Opening, Resume, resume_from};
+use self::queue::{QueueManager, QueuePlayer};
 use self::volume::Volume;
 use crate::platform::media_controls::{self, MediaCommand, MediaControls, NowPlaying, Playback};
-use crate::services::covers;
-use crate::services::format;
-use crate::services::selection::{Selection, TrackSource, selected_tracks};
-use crate::services::session::{self, Change, QueueManager, QueuePlayer};
-use crate::services::settings::with_store;
-use crate::services::ticker;
+use crate::services::changes::Change;
 use crate::services::ui_thread::{AnyUiThread, UiThread};
+use crate::services::{Services, format, ticker};
 
 pub struct Player {
+    services: Services,
     shown: Shown,
-    queue: Rc<QueueManager>,
+    queue: QueueManager,
+    /// The library the queued tracks are in, once it has loaded.
+    catalog: Option<Rc<Catalog>>,
+    /// Tracks whose playback started, until [`Self::take_played`].
+    played: Vec<i64>,
+    /// The device chosen in the settings, or `None` for the default.
+    output_device: Option<String>,
+    gapless: bool,
     player: Option<Arc<Engine>>,
     closing: Vec<JoinHandle<()>>,
     opening: Opening,
@@ -42,7 +52,7 @@ pub struct Player {
     media_state: Option<PlaybackState>,
     /// Polled more often while playing, so the position moves smoothly.
     poll_fast: Arc<AtomicBool>,
-    /// Set by `init`.
+    /// Set by `start`.
     ui: Option<AnyUiThread<Player>>,
 }
 
@@ -66,15 +76,41 @@ pub struct Shown {
     muted: bool,
 }
 
+impl Shown {
+    /// What to say changed from this to `now`, if anything.
+    pub fn change_to(&self, now: &Self) -> Option<Change> {
+        if self == now {
+            return None;
+        }
+        let moved = Self {
+            position: now.position,
+            ..self.clone()
+        };
+        Some(if moved == *now {
+            Change::Position
+        } else {
+            Change::Playback
+        })
+    }
+}
+
 impl Player {
-    /// Plays `queue`, once [`Self::init`] has opened the output.
-    pub fn new(queue: Rc<QueueManager>) -> Self {
-        let (volume, muted) = session::volume();
+    /// An empty queue at the volume of `window`, which plays as `settings`
+    /// say once [`Self::start`] has opened the output.
+    pub fn new(window: &WindowState, settings: &Settings, services: Services) -> Self {
+        let saves = services.saves.clone();
+        let queue = QueueManager::new(move |save| saves.save(save), services.changes.clone());
+        queue.set_gain_source(gain_source(settings));
         Self {
+            services,
             queue,
+            catalog: None,
+            played: Vec::new(),
+            output_device: settings.output_device.clone(),
+            gapless: settings.gapless,
             shown: Shown {
-                volume,
-                muted,
+                volume: f64::from(window.volume_percent) / f64::from(MAX_VOLUME_PERCENT),
+                muted: window.muted,
                 ..Shown::default()
             },
             player: None,
@@ -198,10 +234,9 @@ impl Player {
     }
 
     /// Opens the audio output and starts following playback.
-    pub fn init(&mut self, ui: impl UiThread<Self>) {
+    pub fn start(&mut self, ui: impl UiThread<Self>) {
         let ui = AnyUiThread::new(ui);
         self.ui = Some(ui.clone());
-        self.apply_gain_source();
         self.open_output(None);
         let fast = Arc::clone(&self.poll_fast);
         let interval = move || {
@@ -213,13 +248,13 @@ impl Player {
         };
         // Also reconnects a lost output, so it runs while stopped too.
         if let Err(err) = ticker::every(ui.clone(), interval, Self::poll) {
-            session::report_error(&format!("Playback can't be followed: {err}"));
+            self.services
+                .errors
+                .report(&format!("Playback can't be followed: {err}"));
         }
-        covers::on_ready(ui.clone(), Self::cover_ready).detach();
         // Created on the UI (main) thread, as macOS requires.
-        let commands = ui.clone();
         let media = media_controls::system(move |command| {
-            commands.invoke(move |player| player.media_command(command));
+            ui.invoke(move |player| player.media_command(command));
         });
         self.media = media;
         let output = self.volume_state().output();
@@ -228,70 +263,81 @@ impl Player {
             media.set_shuffle(self.shown.shuffle);
             media.set_repeat(self.shown.repeat);
         }
-        session::on_change(ui.clone(), Change::Catalog, Self::refresh).detach();
-        // Also edited from outside, when tracks are deleted from the library.
-        session::on_change(ui.clone(), Change::Queue, Self::show_queue).detach();
-        session::on_change(ui.clone(), Change::OutputDevice, Self::reopen).detach();
-        session::on_change(ui.clone(), Change::Gapless, |controller| {
-            if let Some(player) = &controller.player {
-                apply_gapless(player);
-            }
-        })
-        .detach();
-        session::on_change(ui.clone(), Change::ReplayGain, Self::apply_gain_source).detach();
     }
 
-    // `rows` are some of `source`'s rows, in any order.
+    /// Starts with the saved queue. The catalog comes next, with
+    /// [`Self::set_catalog`].
+    pub fn load_queue(&mut self, queue: Queue) {
+        self.queue.load(queue);
+    }
 
-    /// From the main pane, replaces the queue with the whole view and plays
-    /// from `row`; from the queue, plays its `row`.
-    pub fn play(&mut self, source: TrackSource, row: usize) {
-        match source {
-            TrackSource::View => self.play_view(row),
-            TrackSource::Queue => self.play_queue_row(row),
+    /// Shows the queued tracks as `catalog` has them.
+    pub fn set_catalog(&mut self, catalog: Rc<Catalog>) {
+        self.catalog = Some(Rc::clone(&catalog));
+        self.show_queue();
+        // A rescan may have read new ReplayGain tags for queued tracks.
+        self.queue
+            .refresh_gains(|id| catalog.by_id(id).map(|track| track.replaygain));
+    }
+
+    /// Takes the settings that changed `before` them into effect.
+    pub fn apply_settings(&mut self, before: &Settings, settings: &Settings) {
+        self.gapless = settings.gapless;
+        if before.gapless != settings.gapless
+            && let Some(player) = &self.player
+        {
+            log_err(player.set_gapless(self.gapless));
+        }
+        let gain = |s: &Settings| {
+            (
+                s.replaygain,
+                s.replaygain_preamp_db,
+                s.replaygain_untagged_db,
+            )
+        };
+        if gain(before) != gain(settings) {
+            self.queue.set_gain_source(gain_source(settings));
+        }
+        if before.output_device != settings.output_device {
+            self.output_device.clone_from(&settings.output_device);
+            self.reopen();
         }
     }
 
-    /// Inserts the rows' tracks after the current track.
-    pub fn play_next(&mut self, source: TrackSource, rows: &[usize]) {
-        self.insert(source, rows, QueueManager::play_next);
+    /// The tracks whose playback started since the last call.
+    pub fn take_played(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.played)
     }
 
-    pub fn add_to_queue(&mut self, source: TrackSource, rows: &[usize]) {
-        self.insert(source, rows, QueueManager::add);
+    /// Replaces the queue with `tracks` and plays from `start`.
+    pub fn play_tracks(&mut self, tracks: Vec<TrackRef>, start: usize) {
+        self.forget_resume();
+        self.queue.play_tracks(tracks, start);
+        self.show_queue();
     }
 
-    pub fn add_to_playlist(&mut self, source: TrackSource, rows: &[usize], playlist: ListId) {
-        let track_ids = self.track_ids(source, rows);
-        if !track_ids.is_empty() {
-            session::edit_playlists(|playlists| {
-                if let Some(playlist) = playlists.iter_mut().find(|p| p.id == playlist) {
-                    playlist.track_ids.extend(track_ids);
-                }
-            });
-        }
+    pub fn play_queue_row(&mut self, row: usize) {
+        self.forget_resume();
+        self.queue.play_row(row);
+        self.show_queue();
     }
 
-    /// The rows' track ids, in list order.
-    pub fn track_ids(&self, source: TrackSource, rows: &[usize]) -> Vec<i64> {
-        self.selected(&Selection::new(source, rows.iter().copied()))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|track| track.id)
-            .collect()
+    /// Inserts `tracks` after the current one.
+    pub fn play_next(&mut self, tracks: Vec<TrackRef>) {
+        self.queue.play_next(tracks);
+        self.show_queue();
     }
 
-    fn selected(&self, selection: &Selection) -> Option<Vec<TrackRef>> {
-        selected_tracks(selection, &self.queue.get())
+    pub fn add_to_queue(&mut self, tracks: Vec<TrackRef>) {
+        self.queue.add(tracks);
+        self.show_queue();
     }
 
-    /// The track at `row`, unless it isn't in the library.
-    pub fn track_id(&self, source: TrackSource, row: usize) -> Option<i64> {
-        let catalog = session::catalog();
-        self.track_ids(source, &[row])
-            .first()
-            .copied()
-            .filter(|&id| catalog.is_some_and(|c| c.by_id(id).is_some()))
+    /// Takes out tracks deleted from the library. A playing one plays on, and
+    /// the one that took its place follows, as when the user removes it.
+    pub fn forget_tracks(&mut self, deleted: &HashSet<i64>) {
+        self.queue.forget_tracks(deleted);
+        self.show_queue();
     }
 
     pub fn remove_queue_rows(&mut self, rows: &[usize]) {
@@ -303,35 +349,6 @@ impl Player {
     /// at `to`.
     pub fn move_queue_rows(&mut self, rows: &[usize], to: usize) {
         self.queue.move_rows(rows, to);
-        self.show_queue();
-    }
-
-    fn play_view(&mut self, start: usize) {
-        let every_row = (0..session::view().len()).collect();
-        let Some(tracks) = self.selected(&Selection::View(every_row)) else {
-            return;
-        };
-        self.forget_resume();
-        self.queue.play_tracks(tracks, start);
-        self.show_queue();
-    }
-
-    fn play_queue_row(&mut self, row: usize) {
-        self.forget_resume();
-        self.queue.play_row(row);
-        self.show_queue();
-    }
-
-    fn insert(
-        &mut self,
-        source: TrackSource,
-        rows: &[usize],
-        insert: fn(&QueueManager, Vec<TrackRef>),
-    ) {
-        let Some(tracks) = self.selected(&Selection::new(source, rows.iter().copied())) else {
-            return;
-        };
-        insert(&self.queue, tracks);
         self.show_queue();
     }
 
@@ -438,7 +455,6 @@ impl Player {
     fn apply_volume(&mut self, state: Volume) {
         self.shown.volume = state.level;
         self.shown.muted = state.muted;
-        session::set_volume(state.level, state.muted);
         let output = state.output();
         if let Some(player) = &self.player {
             player.set_volume(output as f32);
@@ -525,7 +541,7 @@ impl Player {
     }
 
     fn engine_event(&mut self, event: Event) {
-        self.queue.on_event(event);
+        self.played.extend(self.queue.on_event(event));
         match event {
             Event::Started { .. } | Event::Ended { .. } => self.show_queue(),
             Event::NeedsMore { .. } => {}
@@ -536,10 +552,7 @@ impl Player {
     /// on another thread: finding devices can take a while. The new one goes
     /// on from `resume`, or from where an earlier failed open would have.
     fn open_output(&mut self, resume: Option<Resume>) {
-        let (preferred, gapless) = with_store(|store| {
-            let settings = store.settings();
-            (settings.output_device.clone(), settings.gapless)
-        });
+        let (preferred, gapless) = (self.output_device.clone(), self.gapless);
         if !self
             .opening
             .start(preferred.as_deref(), resume, Instant::now())
@@ -586,7 +599,7 @@ impl Player {
             Finished::Opened(player, resume) => {
                 player.set_volume(self.volume_state().output() as f32);
                 // It may have been toggled while the output opened.
-                apply_gapless(&player);
+                log_err(player.set_gapless(self.gapless));
                 let player = Arc::new(player);
                 self.queue.connect(player.clone());
                 self.player = Some(player);
@@ -598,7 +611,7 @@ impl Player {
             }
             Finished::Failed(err, first) => {
                 if first {
-                    session::report_error(&format!(
+                    self.services.errors.report(&format!(
                         "No sound output could be opened, so playback waits for one: {err}"
                     ));
                 }
@@ -622,27 +635,10 @@ impl Player {
         self.open_output(resume);
     }
 
-    fn apply_gain_source(&mut self) {
-        self.queue
-            .set_gain_source(with_store(|store| gain_source(store.settings())));
-    }
-
     fn forget_resume(&mut self) {
         if self.opening.forget_resume() {
             self.shown.playing = false;
         }
-    }
-
-    /// Re-reads the queue and now playing (after the library loads or
-    /// changes).
-    fn refresh(&mut self) {
-        self.show_queue();
-        // A rescan may have read new ReplayGain tags for queued tracks.
-        let Some(catalog) = session::catalog() else {
-            return;
-        };
-        self.queue
-            .refresh_gains(|id| catalog.by_id(id).map(|track| track.replaygain));
     }
 
     /// Shows the queue's modes and its current track.
@@ -677,10 +673,12 @@ impl Player {
                 queue.current_index(),
             )
         };
-        let track = track_id.and_then(|id| Some(session::catalog()?.by_id(id)?.clone()));
+        let track = track_id.and_then(|id| Some(self.catalog.as_ref()?.by_id(id)?.clone()));
+        if (queue_index, track_id) != (self.shown.queue_index, self.shown.current_track_id) {
+            self.services.changes.add(Change::NowPlaying);
+        }
         self.shown.queue_index = queue_index;
         self.shown.current_track_id = track_id;
-        session::set_now_playing(track_id);
         self.shown.has_track = track.is_some();
         let (title, artist, album) = match &track {
             Some(t) => (
@@ -701,14 +699,15 @@ impl Player {
         self.show_cover();
     }
 
-    fn cover_ready(&mut self, art_id: i64) {
+    /// Cover `art_id` was made.
+    pub fn cover_ready(&mut self, art_id: i64) {
         if self.cover_id == Some(art_id) {
             self.show_cover();
         }
     }
 
     fn show_cover(&mut self) {
-        let path = self.cover_id.and_then(|id| covers::covers().path(id));
+        let path = self.cover_id.and_then(|id| self.services.covers.path(id));
         self.shown.cover.clone_from(&path);
         let now = NowPlaying {
             title: self.shown.title.clone(),
@@ -732,10 +731,6 @@ impl Player {
 const PREVIOUS_RESTART_AFTER: Duration = Duration::from_secs(3);
 const POLL_PLAYING: Duration = Duration::from_millis(100);
 const POLL_STOPPED: Duration = Duration::from_millis(250);
-
-fn apply_gapless(player: &Engine) {
-    log_err(player.set_gapless(with_store(|store| store.settings().gapless)));
-}
 
 impl QueuePlayer for Engine {
     fn play(&self, play: PlayId, entry: QueueEntry, position: Duration, upcoming: Upcoming) {

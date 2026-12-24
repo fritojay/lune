@@ -1,12 +1,13 @@
-//! Saving the queue, plays, and playlists. [`save`] is called on the UI
+//! Saving the queue, plays, and playlists. [`Saves`] is used on the UI
 //! thread; the [`Saver`] runs on the library writer's thread.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use lune_core::{Library, Playlist, QueueCursor, QueueSnapshot};
 
-use super::errors::report_error;
+use crate::services::errors::Errors;
 use crate::services::library::writer::{Write, Writes};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,10 +29,11 @@ pub struct Saver {
     /// What is stored, so a save rewrites only what changed.
     saved_playlists: Vec<Playlist>,
     failures: QueueSaveFailures,
+    errors: Errors,
 }
 
 impl Saver {
-    pub fn new(library: &Library) -> Self {
+    pub fn new(library: &Library, errors: Errors) -> Self {
         let saved_playlists = library.playlists().unwrap_or_else(|err| {
             tracing::warn!(%err, "the first playlist save rewrites them all");
             Vec::new()
@@ -39,6 +41,7 @@ impl Saver {
         Self {
             saved_playlists,
             failures: QueueSaveFailures::default(),
+            errors,
         }
     }
 
@@ -58,7 +61,8 @@ impl Saver {
             match library.save_playlists(&self.saved_playlists, playlists) {
                 Ok(()) => self.saved_playlists = playlists.clone(),
                 Err(err) => {
-                    report_error(&format!("The playlists could not be saved: {err}"));
+                    self.errors
+                        .report(&format!("The playlists could not be saved: {err}"));
                 }
             }
         }
@@ -70,7 +74,9 @@ impl Saver {
             Err(err) if self.failures.is_quiet(repeated, err.is_busy()) => {
                 tracing::warn!(%err, "could not save the queue position");
             }
-            Err(err) => report_error(&format!("The queue could not be saved: {err}")),
+            Err(err) => self
+                .errors
+                .report(&format!("The queue could not be saved: {err}")),
         }
     }
 }
@@ -106,16 +112,6 @@ fn save_queue(library: &mut Library, batch: &[Save]) -> Option<(lune_core::Resul
     Some((result, repeated))
 }
 
-fn writes() -> &'static Mutex<Option<Writes>> {
-    static WRITES: OnceLock<Mutex<Option<Writes>>> = OnceLock::new();
-    WRITES.get_or_init(Mutex::default)
-}
-
-/// Where [`save`] sends the saves: the library writer's.
-pub fn set_writes(to: Writes) {
-    *writes().lock().unwrap_or_else(PoisonError::into_inner) = Some(to);
-}
-
 /// Which failed queue saves are only logged: a busy [`Save::TrackChanged`]
 /// on its own is repeated at the next track change, so only a second one in a row is
 /// shown. Any other failure is shown, such as the save on quitting, which
@@ -137,29 +133,32 @@ impl QueueSaveFailures {
     }
 }
 
-/// Saves the queue, a play, or the playlists on the library writer; bursts
-/// of queue or playlist saves are coalesced into one.
-pub fn save(what: Save) {
-    if let Some(writes) = writes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-    {
-        writes.send(Write::Save(what));
-    }
-}
+/// Where the queue, the plays, and the playlists are saved, once the library
+/// thread runs. Clones save to the same place.
+#[derive(Clone, Default)]
+pub struct Saves(Rc<RefCell<Option<Writes>>>);
 
-/// Waits for pending saves; call before exiting.
-pub fn finish_saving() {
-    let writes = writes()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    if let Some(writes) = writes {
-        writes.flush();
+impl Saves {
+    /// Saves to the library writer's `writes` from now on.
+    pub fn start(&self, writes: Writes) {
+        *self.0.borrow_mut() = Some(writes);
+    }
+
+    /// Bursts of queue or playlist saves are coalesced into one.
+    pub fn save(&self, what: Save) {
+        if let Some(writes) = &*self.0.borrow() {
+            writes.send(Write::Save(what));
+        }
+    }
+
+    /// Waits for pending saves; call before exiting.
+    pub fn finish(&self) {
+        if let Some(writes) = self.0.take() {
+            writes.flush();
+        }
     }
 }
 
 #[cfg(test)]
-#[path = "../../tests/services/session/saves_test.rs"]
+#[path = "../tests/services/saves_test.rs"]
 mod tests;

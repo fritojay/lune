@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime};
 use lune_core::{CoreError, Library, ScanApplied, ScanMode, ScanWrite};
 
 use super::Event;
-use crate::services::session::{Save, Saver};
+use crate::services::errors::Errors;
+use crate::services::saves::{Save, Saver};
 
 pub enum Write {
     /// Saved only where it is under a library folder, so a scan of a removed
@@ -145,7 +146,7 @@ impl Writes {
     }
 }
 
-pub(super) fn spawn(library: Library, writes: Writes, events: Sender<Event>) {
+pub(super) fn spawn(library: Library, writes: Writes, events: Sender<Event>, errors: Errors) {
     let closed = CloseOnExit {
         writes: writes.clone(),
         events: events.clone(),
@@ -156,7 +157,7 @@ pub(super) fn spawn(library: Library, writes: Writes, events: Sender<Event>) {
             let writes = closed.writes.clone();
             let _closed = closed;
             let mut writer = Writer {
-                saver: Saver::new(&library),
+                saver: Saver::new(&library, errors),
                 library,
                 folders: Vec::new(),
                 roots: Vec::new(),

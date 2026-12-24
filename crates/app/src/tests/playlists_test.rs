@@ -28,12 +28,13 @@ fn a_file_under_the_added_type_is_replaced_only_once_confirmed(cx: &mut TestAppC
     std::fs::create_dir_all(&dir).unwrap();
     let kept = dir.join("Kept.m3u8");
     std::fs::write(&kept, "#EXTM3U\n").unwrap();
+    let lune = cx.update(crate::test_util::lune);
     let (_, cx) = cx.add_window_view(|_, _| Blank);
     // No such playlist, so nothing is written even once asked.
     let id: ListId = "-1".parse().unwrap();
     let asked = |name: &str, cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| {
-            export_to(id, dir.join(name), window, cx);
+            export_to(&lune, id, dir.join(name), window, cx);
             let asked = !dialog::shown(cx).is_empty();
             dialog::close(window, cx);
             asked

@@ -8,13 +8,12 @@ use gpui::{
     Entity, ListOffset, Modifiers, MouseButton, TestAppContext, TestDispatcher, VisualTestContext,
     point, px, size,
 };
-use lune_core::Catalog;
-use lune_ui::services::session;
+use lune_core::Source;
+use lune_ui::services::library::Update;
+use lune_ui::state::sources::Tab;
 
 use super::*;
-use crate::filter_pane::FilterPane;
-use crate::library::LibraryState;
-use crate::player_bar::PlayerBar;
+use crate::test_util::{self, synthetic_catalog};
 
 const TRACKS: usize = 100_000;
 /// Pixels a frame of steady scrolling moves: 3000 a second at 60 frames.
@@ -41,27 +40,28 @@ fn text_system() -> std::sync::Arc<dyn gpui::PlatformTextSystem> {
 /// The pane in a 1280 by 800 window.
 fn pane(cx: &mut TestAppContext) -> (Entity<TrackList>, &mut VisualTestContext) {
     let (list, cx) = cx.add_window_view(|_, cx| {
-        let filters = cx.new(FilterPane::new);
-        let player = cx.new(|cx| PlayerBar::unopened(Rc::default(), cx));
-        let library = cx.new(|_| LibraryState {
-            library: lune_ui::state::library::Library::new(Rc::default()),
-        });
-        TrackList::new(filters, player, library, cx)
+        let lune = test_util::lune(cx);
+        TrackList::new(lune, cx)
     });
     cx.simulate_resize(size(px(1280.), px(800.)));
     (list, cx)
 }
 
-fn synthetic_catalog(tracks: usize) -> Catalog {
-    let mut library = lune_core::Library::open_in_memory().unwrap();
-    lune_test::synthetic::generate(&mut library, tracks).unwrap();
-    Catalog::new(library.track_list().unwrap())
+fn on_lune(
+    list: &Entity<TrackList>,
+    cx: &mut VisualTestContext,
+    act: impl FnOnce(&mut lune_ui::lune::Lune),
+) {
+    let lune = list.read_with(cx, |list, _| list.lune.clone());
+    cx.update(|_, cx| lune.update(cx, act));
+    cx.run_until_parked();
 }
 
 /// The library loads again, as after a scan: the view is refreshed.
-fn rescan(catalog: &Catalog, cx: &mut VisualTestContext) {
-    session::set_catalog(catalog.clone());
-    cx.run_until_parked();
+fn rescan(list: &Entity<TrackList>, catalog: &Catalog, cx: &mut VisualTestContext) {
+    on_lune(list, cx, |lune| {
+        lune.apply(Update::Library(catalog.clone()));
+    });
     frame(cx);
 }
 
@@ -70,14 +70,14 @@ fn a_refreshed_view_keeps_the_list_where_it_was() {
     let mut app = app();
     let (list, cx) = pane(&mut app);
     let catalog = synthetic_catalog(2_000);
-    rescan(&catalog, cx);
+    rescan(&list, &catalog, cx);
     let to = ListOffset {
         item_ix: 40,
         offset_in_item: px(10.),
     };
     list.read_with(cx, |list, _| list.rows.scroll_to(to));
     frame(cx);
-    rescan(&catalog, cx);
+    rescan(&list, &catalog, cx);
     let top = list.read_with(cx, |list, _| list.rows.logical_scroll_top());
     assert_eq!(top.item_ix, to.item_ix);
 }
@@ -86,7 +86,7 @@ fn a_refreshed_view_keeps_the_list_where_it_was() {
 fn a_resized_grid_keeps_its_first_album_in_view() {
     let mut app = app();
     let (list, cx) = pane(&mut app);
-    rescan(&synthetic_catalog(2_000), cx);
+    rescan(&list, &synthetic_catalog(2_000), cx);
     list.update(cx, |list, cx| list.set_album_grid(true, cx));
     frame(cx);
     let (columns, row) = (list.read_with(cx, |list, _| list.grid.columns()), 20);
@@ -114,7 +114,7 @@ fn a_resized_grid_keeps_its_first_album_in_view() {
 fn an_album_opened_in_the_grid_scrolls_its_tracks_into_view() {
     let mut app = app();
     let (list, cx) = pane(&mut app);
-    rescan(&synthetic_catalog(2_000), cx);
+    rescan(&list, &synthetic_catalog(2_000), cx);
     list.update(cx, |list, cx| list.set_album_grid(true, cx));
     frame(cx);
     frame(cx);
@@ -198,7 +198,7 @@ fn the_album_the_last_run_left_open_opens_until_the_user_goes_elsewhere() {
         "forgotten before the library loads"
     );
 
-    rescan(&catalog, cx);
+    rescan(&list, &catalog, cx);
     assert_eq!(open(cx), (Some(album), Some(album)));
     let shown = list.read_with(cx, |list, _| {
         let top = list.grid_rows.logical_scroll_top().item_ix;
@@ -214,14 +214,17 @@ fn the_album_the_last_run_left_open_opens_until_the_user_goes_elsewhere() {
     assert!(shown, "the open album is out of view");
 
     // As when the saved search's matches arrive after the library.
-    session::set_view((*session::view()).clone(), true);
-    cx.run_until_parked();
+    on_lune(&list, cx, |lune| {
+        let Source::Library(grouping) = lune.browser().source() else {
+            panic!("a playlist shows");
+        };
+        lune.show_source(Tab::Grouping(grouping));
+        assert!(lune.browser().as_saved());
+    });
     frame(cx);
     assert_eq!(open(cx), (Some(album), Some(album)));
 
-    let filters = list.read_with(cx, |list, _| list.filters.clone());
-    filters.update(cx, |filters, _| filters.browser.select(1));
-    cx.run_until_parked();
+    on_lune(&list, cx, |lune| lune.select(1));
     frame(cx);
     assert_eq!(open(cx), (None, None));
 }
@@ -245,7 +248,7 @@ fn click_cover(list: &Entity<TrackList>, row: usize, cx: &mut VisualTestContext)
 fn the_scroll_bar_over_the_rows_takes_the_pointer() {
     let mut app = app();
     let (list, cx) = pane(&mut app);
-    rescan(&synthetic_catalog(2_000), cx);
+    rescan(&list, &synthetic_catalog(2_000), cx);
     // On the bar, at the window's right edge, below the pane's header.
     let x = px(1280. - crate::scroll_bar::WIDTH / 2.);
     cx.simulate_mouse_move(point(x, px(300.)), None, Modifiers::none());
@@ -270,8 +273,7 @@ fn the_track_pane_draws_a_large_library() {
     let catalog = synthetic_catalog(TRACKS);
     println!("{TRACKS} tracks: generated in {:.1?}", generating.elapsed());
     let loading = Instant::now();
-    session::set_catalog(catalog);
-    cx.run_until_parked();
+    on_lune(&list, cx, |lune| lune.apply(Update::Library(catalog)));
     let first = frame(cx);
     println!(
         "loaded and first frame in {:.1?} (the frame {first:.1?})",

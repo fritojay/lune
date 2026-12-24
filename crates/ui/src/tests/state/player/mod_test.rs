@@ -4,6 +4,11 @@ use std::rc::Rc;
 use lune_engine::EntryId;
 
 use super::*;
+use crate::test_util::services;
+
+fn player() -> Player {
+    Player::new(&WindowState::default(), &Settings::default(), services())
+}
 
 #[test]
 fn the_os_can_seek_up_to_the_end_of_the_track_but_not_past_it() {
@@ -15,7 +20,7 @@ fn the_os_can_seek_up_to_the_end_of_the_track_but_not_past_it() {
         (end + Duration::from_micros(1), start),
         (Duration::MAX, start),
     ] {
-        let mut player = Player::new(Rc::default());
+        let mut player = player();
         player.shown.duration = end.as_secs_f64();
         player
             .opening
@@ -52,7 +57,7 @@ impl MediaControls for FakeControls {
 #[test]
 fn the_os_can_change_shuffle_and_repeat_and_is_told_only_of_changes() {
     let told = Rc::new(RefCell::new(Vec::new()));
-    let mut player = Player::new(Rc::default());
+    let mut player = player();
     player.media = Some(Box::new(FakeControls(Rc::clone(&told))));
     player.shown.shuffle = true;
 
@@ -72,4 +77,39 @@ fn the_os_can_change_shuffle_and_repeat_and_is_told_only_of_changes() {
     player.cycle_repeat();
     assert_eq!(told.take(), [Told::Repeat(Repeat::All)]);
     player.set_repeat(Repeat::Off);
+}
+
+#[test]
+fn a_change_of_the_position_alone_is_told_apart_from_the_rest() {
+    let before = Shown {
+        position: 1.,
+        title: "Song".to_owned(),
+        ..Shown::default()
+    };
+    let moved = Shown {
+        position: 2.,
+        ..before.clone()
+    };
+    let playing = Shown {
+        playing: true,
+        ..moved.clone()
+    };
+    assert_eq!(before.change_to(&before), None);
+    assert_eq!(before.change_to(&moved), Some(Change::Position));
+    assert_eq!(moved.change_to(&playing), Some(Change::Playback));
+    assert_eq!(before.change_to(&playing), Some(Change::Playback));
+}
+
+#[test]
+fn changed_settings_take_effect_on_the_player() {
+    let mut player = player();
+    let before = Settings::default();
+    let after = Settings {
+        gapless: !before.gapless,
+        output_device: Some("alsa:usb".to_owned()),
+        ..before.clone()
+    };
+    player.apply_settings(&before, &after);
+    assert_eq!(player.gapless, after.gapless);
+    assert_eq!(player.output_device, after.output_device);
 }

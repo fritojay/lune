@@ -15,6 +15,8 @@ use lune_core::{ListTrack, SortColumn};
 use proptest::prelude::*;
 use proptest::sample::select;
 
+use crate::config::Config;
+use crate::services::Services;
 use crate::services::ui_thread::UiThread;
 
 /// Each test gets a name no earlier one had: Windows can't create a
@@ -131,6 +133,24 @@ pub fn create_fresh_dir(parent: &Path, prefix: &str) -> PathBuf {
             Err(err) => panic!("could not create {}: {err}", path.display()),
         }
     }
+}
+
+/// The app's files, all in `dir`.
+pub fn config(dir: &Path) -> Config {
+    Config {
+        db_path: dir.join("library.sqlite3"),
+        config_path: dir.join("config.toml"),
+        window_state_path: dir.join("window.json"),
+        thumbnail_dir: dir.join("thumbnails"),
+        started: std::time::Instant::now(),
+        instance_address: String::new(),
+        activation_token: String::new(),
+    }
+}
+
+/// The handles of a part on its own, with no library.
+pub fn services() -> Services {
+    Services::new(&config(Path::new("")))
 }
 
 /// A track of album `album_id` ("Album N" by "A").

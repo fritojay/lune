@@ -6,38 +6,35 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ListAlignment,
-    ListOffset, ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, div, img,
-    list, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, ListAlignment, ListOffset,
+    ListState, MouseButton, MouseDownEvent, Pixels, Point, Render, Window, div, img, list,
+    prelude::*, px,
 };
 
-use lune_core::SortColumn;
-use lune_ui::services::covers;
+use lune_core::{Catalog, SortColumn, View};
+use lune_ui::services::changes::Change;
 use lune_ui::services::selection::TrackSource;
-use lune_ui::services::session::{self, Change};
-use lune_ui::services::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::album_grid::AlbumGrid;
 use lune_ui::state::albums::{Album, AlbumList};
+use lune_ui::state::browser::EmptyPane;
 use lune_ui::state::columns::{COLUMNS, SPACING};
-use lune_ui::state::filters::EmptyPane;
-use lune_ui::state::playlists;
 use lune_ui::state::properties::Selected;
+use lune_ui::state::sort_menu::{SortItem, SortMenu};
 use lune_ui::state::track_selection::Rows;
 use lune_ui::state::window_layout::column_widths;
 
-use crate::filter_pane::FilterPane;
 use crate::icons::icon;
 use crate::layout::record_width;
-use crate::library::{self, LibraryState};
+use crate::library;
+use crate::lune::LuneEntity;
 use crate::menu::{ContextMenu, Entry};
 use crate::menus::SetSort;
-use crate::player_bar::{PlayerBar, tool_button};
+use crate::player_bar::tool_button;
 use crate::scroll_bar::scroll_bar;
 use crate::theme::{ALBUM_PADDING, CELL_INSET, COVER_SIZE, ROW_HEIGHT, Theme, scaled};
 use crate::tooltip;
-use crate::track_menu;
+use crate::track_menu::{self, on_lune};
 use crate::track_rows::{self, RowList, TrackRows};
-use crate::ui_thread::{GpuiThread, on_change};
 
 mod grid;
 
@@ -50,9 +47,7 @@ pub struct TrackList {
     /// fit, which can change between the headings and the rows.
     fitted: RefCell<Option<(f32, ColumnWidths)>>,
     rows: ListState,
-    filters: Entity<FilterPane>,
-    player: Entity<PlayerBar>,
-    library: Entity<LibraryState>,
+    lune: LuneEntity,
     /// By the view's track index.
     pub track_rows: TrackRows,
     menu: ContextMenu,
@@ -83,7 +78,7 @@ const HEADER_HEIGHT: f32 = 52.;
 impl TrackList {
     /// Each shown column's width: hideable columns shrink, then drop out when
     /// the pane is narrow.
-    fn widths(&self) -> ColumnWidths {
+    fn widths(&self, cx: &App) -> ColumnWidths {
         let available = if self.grid_shown {
             self.panel_cells_width()
         } else {
@@ -95,7 +90,10 @@ impl TrackList {
         {
             return widths.clone();
         }
-        let widths = column_widths(f64::from(available), &session::hidden_columns());
+        let widths = column_widths(
+            f64::from(available),
+            self.lune.read(cx).browser().hidden_columns(),
+        );
         let widths: ColumnWidths = self
             .albums
             .shown_columns()
@@ -108,78 +106,90 @@ impl TrackList {
         widths
     }
 
+    fn catalog(&self, cx: &App) -> Option<Rc<Catalog>> {
+        self.lune.read(cx).collection().catalog()
+    }
+
+    fn view(&self, cx: &App) -> Rc<View> {
+        self.lune.read(cx).browser().view()
+    }
+
     /// Follows the view, the playing track, the columns and the covers.
-    pub fn new(
-        filters: Entity<FilterPane>,
-        player: Entity<PlayerBar>,
-        library: Entity<LibraryState>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut albums = AlbumList::default().reloaded(session::catalog(), session::view());
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, Self::changed).detach();
+        let state = lune.read(cx);
+        let playing = state.player().current_track_id();
+        let hidden = state.browser().hidden_columns();
+        let mut albums =
+            AlbumList::default().reloaded(state.collection().catalog(), state.browser().view());
         let mut open_album = AlbumList::default();
         open_album.set_shown(true, None);
         for list in [&mut albums, &mut open_album] {
-            list.set_playing(session::now_playing());
-            list.set_hidden_columns(&session::hidden_columns());
+            list.set_playing(playing);
+            list.set_hidden_columns(hidden);
         }
+        let mut grid = AlbumGrid::default();
+        grid.set_playing(playing);
         let rows = ListState::new(albums.len(), ListAlignment::Top, px(400.));
-        // A finished cover only needs a redraw, which every call makes.
-        covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
-        on_change(Change::View, cx, |list: &mut Self, cx| {
-            list.refresh(true);
-            if list.grid_shown {
-                list.reload_grid(true);
-                list.restore_album(cx);
-            }
-        })
-        .detach();
-        on_change(Change::ViewRefreshed, cx, |list: &mut Self, _| {
-            list.refresh(false);
-            if list.grid_shown {
-                list.reload_grid(false);
-            }
-        })
-        .detach();
-        on_change(Change::NowPlaying, cx, |list: &mut Self, _| {
-            let playing = session::now_playing();
-            list.albums.set_playing(playing);
-            list.open_album.set_playing(playing);
-            let rows = list.grid.set_playing(playing);
-            list.grid_rows_changed(&rows);
-        })
-        .detach();
-        on_change(Change::Columns, cx, |list: &mut Self, _| {
-            let hidden = session::hidden_columns();
-            list.albums.set_hidden_columns(&hidden);
-            list.open_album.set_hidden_columns(&hidden);
-            list.rows.remeasure();
-            list.grid_rows.remeasure();
-        })
-        .detach();
-        // The title, counts, and sort come from the filter pane.
-        cx.observe(&filters, |_, _, cx| cx.notify()).detach();
-        // The scan's progress shows in the counts.
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let (album_grid, saved_album) = {
+            let saved = state.saved_window();
+            (saved.album_grid, saved.open_album)
+        };
         Self {
             albums,
             cells_width: Rc::default(),
             fitted: RefCell::default(),
             rows,
-            filters,
-            player,
-            library,
+            lune,
             track_rows: TrackRows::default(),
             menu: ContextMenu::default(),
-            album_grid: session::saved_window().album_grid,
+            album_grid,
             grid_shown: false,
             estimated: false,
-            grid: AlbumGrid::default(),
+            grid,
             grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_width: Rc::default(),
             reveal: Rc::default(),
             open_album,
-            saved_album: session::saved_window().open_album,
+            saved_album,
         }
+    }
+
+    fn changed(&mut self, change: Change, cx: &mut Context<Self>) {
+        match change {
+            Change::View => {
+                self.refresh(true, cx);
+                if self.grid_shown {
+                    self.reload_grid(true, cx);
+                    self.restore_album(cx);
+                }
+            }
+            Change::ViewRefreshed => {
+                self.refresh(false, cx);
+                if self.grid_shown {
+                    self.reload_grid(false, cx);
+                }
+            }
+            Change::NowPlaying => {
+                let playing = self.lune.read(cx).player().current_track_id();
+                self.albums.set_playing(playing);
+                self.open_album.set_playing(playing);
+                let rows = self.grid.set_playing(playing);
+                self.grid_rows_changed(&rows);
+            }
+            Change::Columns => {
+                let hidden = self.lune.read(cx).browser().hidden_columns();
+                self.albums.set_hidden_columns(hidden);
+                self.open_album.set_hidden_columns(hidden);
+                self.rows.remeasure();
+                self.grid_rows.remeasure();
+            }
+            // The title, the counts with the scan's progress, the sort, and
+            // the covers are read as they are drawn.
+            Change::Catalog | Change::Library | Change::Browse | Change::Covers => {}
+            _ => return,
+        }
+        cx.notify();
     }
 
     /// Shows albums as a grid, or as a list.
@@ -189,8 +199,8 @@ impl TrackList {
     }
 
     /// `reset` is false when the list should keep its place.
-    fn refresh(&mut self, reset: bool) {
-        self.albums = self.albums.reloaded(session::catalog(), session::view());
+    fn refresh(&mut self, reset: bool, cx: &App) {
+        self.albums = self.albums.reloaded(self.catalog(cx), self.view(cx));
         self.track_rows.selection.edit(Rows::clear);
         let top = (!reset).then(|| self.rows.logical_scroll_top());
         replace_rows(&self.rows, self.albums.len(), None, top);
@@ -201,13 +211,13 @@ impl TrackList {
         track_menu::selected(
             TrackSource::View,
             &self.track_rows.selection,
-            &self.player,
+            &self.lune,
             cx,
         )
     }
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let browser = &self.filters.read(cx).browser;
+        let browser = self.lune.read(cx).browser();
         let counts = if browser.flat() {
             plural(browser.track_count(), "track")
         } else {
@@ -217,7 +227,7 @@ impl TrackList {
                 plural(browser.track_count(), "track")
             )
         };
-        let library = &self.library.read(cx).library;
+        let library = self.lune.read(cx).collection();
         let counts = if library.busy() {
             format!("{counts} · {}", library.status())
         } else {
@@ -277,9 +287,9 @@ impl TrackList {
     }
 
     fn headings(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let flat = self.filters.read(cx).browser.flat();
-        let headings = self.filters.read(cx).browser.shown_sort().headings.clone();
-        let widths = self.widths();
+        let flat = self.lune.read(cx).browser().flat();
+        let headings = self.lune.read(cx).browser().shown_sort().headings.clone();
+        let widths = self.widths(cx);
         let cells = widths.iter().map(|&(column, width)| {
             let (text, active) = headings
                 .iter()
@@ -297,8 +307,7 @@ impl TrackList {
                 .text_color(if active { theme.text } else { theme.muted() })
                 .child(text)
                 .on_click(cx.listener(move |list, _, _, cx| {
-                    list.filters
-                        .update(cx, |filters, cx| filters.sort_by(column, cx));
+                    list.lune.update(cx, |lune| lune.sort_by(column));
                 }))
         });
         div()
@@ -315,7 +324,7 @@ impl TrackList {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|list, event: &MouseDownEvent, window, cx| {
-                    let sort = list.filters.read(cx).browser.shown_sort().menu.clone();
+                    let sort = list.lune.read(cx).browser().shown_sort().menu.clone();
                     list.menu = ContextMenu::open(
                         sort_entries(&sort),
                         event.position,
@@ -380,6 +389,17 @@ impl TrackList {
         total / count as f32
     }
 
+    fn cover(&self, album: &Album<'_>, theme: &Theme, cx: &App) -> AnyElement {
+        let covers = &self.lune.read(cx).services().covers;
+        match album.cover().and_then(|id| covers.path(id)) {
+            Some(path) => img(path).size(px(COVER_SIZE)).into_any_element(),
+            None => div()
+                .size(px(COVER_SIZE))
+                .bg(theme.tint(0.08))
+                .into_any_element(),
+        }
+    }
+
     /// Row `row` of the list, or with `panel` of the album open in the
     /// grid, which is never flat and can't be reordered.
     fn album_row(
@@ -389,7 +409,7 @@ impl TrackList {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let flat = !panel && self.filters.read(cx).browser.flat();
+        let flat = !panel && self.lune.read(cx).browser().flat();
         let list = if panel {
             &self.open_album
         } else {
@@ -402,9 +422,9 @@ impl TrackList {
         let playing = album.playing_index();
         let columns = album.track_columns();
         let discs = album.disc_starts();
-        let widths = self.widths();
+        let widths = self.widths(cx);
         let count = album.track_count();
-        let browser = &self.filters.read(cx).browser;
+        let browser = self.lune.read(cx).browser();
         let reorderable = !panel && browser.reorderable();
         let last_row = browser.track_count().checked_sub(1);
         let tracks = (0..count).flat_map(|i| {
@@ -478,7 +498,7 @@ impl TrackList {
         let header = header.map(|header| whole_album("album-header", div().child(header)));
         let cover = album
             .is_header()
-            .then(|| whole_album("album-cover", div().child(cover(&album, theme))));
+            .then(|| whole_album("album-cover", div().child(self.cover(&album, theme, cx))));
         div()
             .w_full()
             .flex()
@@ -622,16 +642,6 @@ fn disc_heading(disc: u32, theme: &Theme) -> impl IntoElement {
         .child(format!("Disc {disc}"))
 }
 
-fn cover(album: &Album<'_>, theme: &Theme) -> AnyElement {
-    match album.cover().and_then(|id| covers::covers().path(id)) {
-        Some(path) => img(path).size(px(COVER_SIZE)).into_any_element(),
-        None => div()
-            .size(px(COVER_SIZE))
-            .bg(theme.tint(0.08))
-            .into_any_element(),
-    }
-}
-
 impl RowList for TrackList {
     const SOURCE: TrackSource = TrackSource::View;
 
@@ -640,35 +650,35 @@ impl RowList for TrackList {
     }
 
     fn play(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            bar.player.play(TrackSource::View, index);
-            cx.notify();
-        });
+        self.lune
+            .update(cx, |lune| lune.play(TrackSource::View, index));
     }
 
     /// Opens the track menu for the selected rows at `at`, with the
     /// playlist's own items when a playlist shows.
     fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<usize> = self.track_rows.selection.rows().rows().collect();
-        let mut entries =
-            track_menu::entries(TrackSource::View, &rows, &self.player, &self.filters, cx);
-        let browser = &self.filters.read(cx).browser;
+        let mut entries = track_menu::entries(TrackSource::View, &rows, &self.lune, cx);
+        let browser = self.lune.read(cx).browser();
         if browser.shows_playlists() {
             let reorderable = browser.reorderable();
             let last = browser.track_count();
             let (top, bottom) = (rows.clone(), rows.clone());
             entries.extend([
                 Entry::Separator,
-                Entry::item("Remove from Playlist", move |_, _| {
-                    playlists::remove_tracks(&rows);
-                }),
-                Entry::item("Move to Top", move |_, _| {
-                    playlists::move_tracks(&top, 0);
-                })
+                Entry::item(
+                    "Remove from Playlist",
+                    on_lune(&self.lune, move |lune| lune.remove_from_playlist(&rows)),
+                ),
+                Entry::item(
+                    "Move to Top",
+                    on_lune(&self.lune, move |lune| lune.move_in_playlist(&top, 0)),
+                )
                 .disabled(!reorderable),
-                Entry::item("Move to Bottom", move |_, _| {
-                    playlists::move_tracks(&bottom, last);
-                })
+                Entry::item(
+                    "Move to Bottom",
+                    on_lune(&self.lune, move |lune| lune.move_in_playlist(&bottom, last)),
+                )
                 .disabled(!reorderable),
             ]);
         }
@@ -676,8 +686,8 @@ impl RowList for TrackList {
         cx.notify();
     }
 
-    fn move_rows(&mut self, rows: &[usize], to: usize, _: &mut Context<Self>) {
-        playlists::move_tracks(rows, to);
+    fn move_rows(&mut self, rows: &[usize], to: usize, cx: &mut Context<Self>) {
+        self.lune.update(cx, |lune| lune.move_in_playlist(rows, to));
     }
 }
 
@@ -685,7 +695,7 @@ impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fitted.take();
         let theme = Theme::of(window);
-        let flat = self.filters.read(cx).browser.flat();
+        let flat = self.lune.read(cx).browser().flat();
         if !self.estimated {
             self.estimated = true;
             // So the scroll bar fits all the rows before they are drawn. A
@@ -698,10 +708,10 @@ impl Render for TrackList {
         let grid_shown = self.album_grid && !flat;
         if grid_shown != self.grid_shown {
             self.grid_shown = grid_shown;
-            self.reload_grid(true);
+            self.reload_grid(true, cx);
             self.restore_album(cx);
         } else if grid_shown && self.grid.columns() != self.grid_columns() {
-            self.reload_grid(false);
+            self.reload_grid(false, cx);
         }
         let body = if grid_shown {
             div()
@@ -738,7 +748,7 @@ impl Render for TrackList {
                 .child(scroll_bar("rows-bar", &self.rows, &theme, window, cx))
                 .on_drop(track_rows::on_drop(cx))
         };
-        let empty = self.filters.read(cx).browser.empty_pane();
+        let empty = self.lune.read(cx).browser().empty_pane();
         let body = match empty {
             EmptyPane::Tracks => body.into_any_element(),
             EmptyPane::Hint(hint) => empty_hint(hint, &theme).into_any_element(),
@@ -765,7 +775,7 @@ impl Render for TrackList {
                                 .hover(move |s| s.bg(hover))
                                 .child("Add a Music Folder…")
                                 .on_click(cx.listener(|list, _, window, cx| {
-                                    library::add_folder(list.library.clone(), window, cx);
+                                    library::add_folder(list.lune.clone(), window, cx);
                                 })),
                         )
                     })

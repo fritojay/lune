@@ -15,6 +15,7 @@ mod grouping_bar;
 mod icons;
 mod layout;
 mod library;
+mod lune;
 mod menu;
 mod menu_bar;
 mod menus;
@@ -31,6 +32,9 @@ mod search_field;
 mod shortcuts;
 mod single_instance;
 mod slider;
+#[cfg(test)]
+#[path = "tests/test_util.rs"]
+mod test_util;
 mod theme;
 mod tooltip;
 mod track_list;
@@ -47,9 +51,11 @@ use gpui::{
     size,
 };
 
-use lune_ui::state::window_layout;
-use lune_ui::{config, logging};
+use lune_ui::config::{self, Config};
+use lune_ui::logging;
+use lune_ui::lune::Lune;
 
+use crate::lune::LuneEntity;
 use crate::window::MainWindow;
 
 fn main() -> anyhow::Result<()> {
@@ -80,14 +86,13 @@ fn run(started: Instant) -> anyhow::Result<()> {
         }
         Err(err) => bail!("couldn't lock the library: {err}"),
     };
-    config::set(config)?;
     #[cfg(target_os = "linux")]
     lune_pulse_cookie::ensure();
 
     gpui_platform::application()
         .with_assets(icons::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             cx.bind_keys(
                 gpui_elements::editable_text::actions::default_bindings().as_keybindings(Some(
                     gpui_elements::editable_text::actions::DEFAULT_INPUT_CONTEXT,
@@ -101,23 +106,26 @@ fn run(started: Instant) -> anyhow::Result<()> {
                 window::FocusSearch,
                 None,
             )]);
+            let instance_address = config.instance_address.clone();
             // Not from this callback: gpui-ce 0.3.0 on macOS calls it while
             // holding its platform lock, which opening a window takes too, so
             // it would wait forever (gpui-ce/gpui-ce#432). This runs just
             // after the callback returns.
-            cx.spawn(async |cx| cx.update(open_main_window)).detach();
-            single_instance::listen(&lune_ui::config().instance_address, cx);
+            cx.spawn(async move |cx| cx.update(|cx| open_main_window(config, cx)))
+                .detach();
+            single_instance::listen(&instance_address, cx);
         });
     Ok(())
 }
 
-fn open_main_window(cx: &mut App) {
+fn open_main_window(config: Config, cx: &mut App) {
+    let lune = LuneEntity::new(Lune::new(config), cx);
     // The last run's layout, fitted to the screen.
     let available = cx
         .primary_display()
         .map(|display| display.visible_bounds().size)
         .unwrap_or_default();
-    let layout = window_layout::fitted(
+    let layout = lune.read(cx).fitted_window(
         f32::from(available.width) as u32,
         f32::from(available.height) as u32,
         f64::from(window::MIN_MAIN_WIDTH),
@@ -144,12 +152,13 @@ fn open_main_window(cx: &mut App) {
         icon: window_icon(),
         ..Default::default()
     };
-    if let Err(err) = cx.open_window(options, |window, cx| {
-        let main = cx.new(|cx| MainWindow::new(&layout, cx));
+    if let Err(err) = cx.open_window(options, move |window, cx| {
+        let main = cx.new(|cx| MainWindow::new(lune.clone(), &layout, cx));
         main.update(cx, |main, cx| {
             main.update_menus(cx);
             main.follow_bounds(window, cx);
         });
+        lune.start(cx);
         window::at_quit(main.clone(), cx, MainWindow::save_on_quit);
         window.focus(&main.focus_handle(cx), cx);
         main

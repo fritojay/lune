@@ -16,8 +16,8 @@ fn a_pass_waits_then_moves_the_copy_into_place() {
 #[gpui::test]
 fn only_a_line_too_long_to_fit_asks_for_frames_and_only_while_playing(cx: &mut TestAppContext) {
     let (line, cx) = cx.add_window_view(|_, cx| {
-        let player = cx.new(|cx| PlayerBar::unopened(Rc::default(), cx));
-        NowPlayingLine::new(&player, cx)
+        let lune = crate::test_util::lune(cx);
+        NowPlayingLine::new(lune, cx)
     });
     let mut frames = |heading: String, playing| {
         line.update(cx, |line, cx| {

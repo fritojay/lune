@@ -1,35 +1,33 @@
-//! The search and filter state: the source, the filter pane's values, the
-//! selected value, the search text, and the column sort. Each change
-//! recomputes the main pane's view (`session::set_view`).
+//! What the main pane shows: the source, the filter pane's values and
+//! playlists, the selected one, the search, the sort, and the columns. Each
+//! change works out the main pane's view again.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 
 use lune_core::{
     BrowseState, Filter, FilterValue, Grouping, ListId, MenuChoice, Playlist, Sort, SortColumn,
-    Source, TrackFilter, View, menu_choice, sort_state,
+    Source, TrackFilter, View, WindowState, menu_choice, sort_state,
 };
 
-use crate::services::format;
-use crate::services::library::connections;
-use crate::services::session;
-use crate::services::sort_menu::{Heading, SortMenu, headings, sort_menu};
+use crate::services::changes::{Change, Changes};
+use crate::services::errors::Errors;
+use crate::services::library::connections::Connections;
 use crate::services::ui_thread::UiThread;
+use crate::services::{Services, format};
+use crate::state::collection::Collection;
+use crate::state::playlists::Playlists;
+use crate::state::sort_menu::{Heading, SortMenu, headings, sort_menu};
 use crate::state::sources::Tab;
+use crate::state::window_layout::with_column_shown;
 
 /// The sort menu and the column headings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownSort {
     pub menu: SortMenu,
     pub headings: Vec<Heading>,
-}
-
-/// The filter pane's values after a rebuild, and the view of the selected one.
-pub struct Browsed {
-    pub rows: Vec<Filter>,
-    pub selected_row: usize,
-    pub view: View,
 }
 
 pub struct Browser {
@@ -44,18 +42,26 @@ pub struct Browser {
     /// What the pane shows. Until the first rebuild, the last run's.
     state: BrowseState,
     rows: Vec<Filter>,
+    /// Listed in place of `rows` on the Playlists tab.
+    playlists: Playlists,
     last_playlist: Option<ListId>,
+    view: Rc<View>,
+    hidden_columns: BTreeSet<SortColumn>,
     /// As typed. Until the first search, the last run's.
     search_text: String,
     /// Tracks matching the search; `All` without a search.
     search: TrackFilter,
     search_generation: u64,
     searches: Option<Sender<(u64, String)>>,
+    /// As the last run left them.
+    saved: (BrowseState, String),
+    changes: Changes,
 }
 
-impl Default for Browser {
-    fn default() -> Self {
-        let state = session::browse();
+impl Browser {
+    /// Shows what the last run did, once the library loads.
+    pub fn new(window: &WindowState, changes: Changes) -> Self {
+        let state = window.browse.clone();
         Self {
             loading: true,
             current_row: 0,
@@ -67,23 +73,48 @@ impl Default for Browser {
             empty_pane: EmptyPane::Tracks,
             state,
             rows: Vec::new(),
+            playlists: Playlists::default(),
             last_playlist: None,
-            search_text: session::saved_window().search.clone(),
+            view: Rc::default(),
+            hidden_columns: window.hidden_columns.clone(),
+            search_text: window.search.clone(),
             search: TrackFilter::All,
             search_generation: 0,
             searches: None,
+            saved: (window.browse.clone(), window.search.clone()),
+            changes,
         }
     }
-}
 
-impl Browser {
     /// Until the library first loads.
     pub fn loading(&self) -> bool {
         self.loading
     }
 
-    pub fn current_row(&self) -> usize {
-        self.current_row
+    /// The filter pane's selected row: a playlist's on the Playlists tab.
+    pub fn current_row(&self) -> Option<usize> {
+        if self.shows_playlists() {
+            self.playlists.current_row()
+        } else {
+            Some(self.current_row)
+        }
+    }
+
+    pub fn playlists(&self) -> &Playlists {
+        &self.playlists
+    }
+
+    /// The main pane's track list: what a double-click puts in the queue.
+    pub fn view(&self) -> Rc<View> {
+        Rc::clone(&self.view)
+    }
+
+    pub fn hidden_columns(&self) -> &BTreeSet<SortColumn> {
+        &self.hidden_columns
+    }
+
+    pub fn state(&self) -> &BrowseState {
+        &self.state
     }
 
     /// The main pane's heading.
@@ -129,113 +160,153 @@ impl Browser {
     /// Whether the last run's view still shows: the same source, selection,
     /// sort and search.
     pub fn as_saved(&self) -> bool {
-        let saved = session::saved_window();
-        self.state == saved.browse && self.search_text == saved.search
+        let (state, search) = &self.saved;
+        self.state == *state && self.search_text == *search
     }
 
+    /// How many rows the filter pane has.
     pub fn len(&self) -> usize {
-        self.rows.len()
+        if self.shows_playlists() {
+            self.playlists.len()
+        } else {
+            self.rows.len()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// The filter at `row`, unless the pane lists the playlists.
     pub fn get(&self, row: usize) -> Option<&Filter> {
-        self.rows.get(row)
+        self.rows.get(row).filter(|_| !self.shows_playlists())
+    }
+
+    /// The row after the selected one, or before it; `None` at the end.
+    pub fn next_row(&self, forward: bool) -> Option<usize> {
+        let current = self.current_row();
+        let row = match (current, forward) {
+            (None, _) => 0,
+            (Some(row), true) => row + 1,
+            (Some(row), false) => row.checked_sub(1)?,
+        };
+        (row < self.len()).then_some(row)
     }
 
     /// Starts the search thread, which calls `matched` on `ui`'s object with
     /// each search's generation and matches, and runs the last run's search.
     pub fn start_search<T: 'static>(
         &mut self,
+        services: &Services,
         ui: impl UiThread<T>,
         matched: fn(&mut T, u64, HashSet<i64>),
     ) {
-        self.searches = start_search(ui, matched);
-        self.set_search(self.search_text.clone());
+        let (connections, errors) = (services.connections.clone(), services.errors.clone());
+        self.searches = start_search(connections, errors, ui, matched);
+        // No matches show yet, so a blank one leaves nothing to rebuild.
+        self.search_for(self.search_text.clone());
     }
 
-    /// The library loaded.
-    pub fn loaded(&mut self) {
+    /// The library loaded or changed.
+    pub fn catalog_changed(&mut self, collection: &Collection) {
+        let first = self.loading;
+        self.rebuild(first, collection);
         self.loading = false;
-        self.show_empty_pane();
+        self.show_empty_pane(collection);
     }
 
-    /// Returns whether the pane must be rebuilt.
-    pub fn apply_search(&mut self, generation: u64, matches: HashSet<i64>) -> bool {
-        if generation != self.search_generation {
-            return false;
+    pub fn playlists_changed(&mut self, collection: &Collection) {
+        self.playlists
+            .set(collection.playlists(), self.state.source);
+        if self.shows_playlists() {
+            self.rebuild(false, collection);
         }
-        self.search = TrackFilter::Ids(Arc::new(matches));
-        true
     }
 
-    /// Shows a grouping bar tab; the pane must then be rebuilt.
-    pub fn show_source(&mut self, tab: Tab) {
+    /// A track was played.
+    pub fn played(&mut self, collection: &Collection) {
+        if self.state.source == Source::Library(Grouping::RecentlyPlayed) {
+            self.rebuild(false, collection);
+        }
+    }
+
+    /// The matches of search `generation`, dropped if it isn't the latest.
+    pub fn apply_search(
+        &mut self,
+        generation: u64,
+        matches: HashSet<i64>,
+        collection: &Collection,
+    ) {
+        if generation == self.search_generation {
+            self.search = TrackFilter::Ids(Arc::new(matches));
+            self.rebuild(true, collection);
+        }
+    }
+
+    /// Shows a grouping bar tab.
+    pub fn show_source(&mut self, tab: Tab, collection: &Collection) {
         let source = match tab {
             Tab::Grouping(grouping) => Source::Library(grouping),
             Tab::Playlists => Source::Playlist {
                 id: self.last_playlist,
             },
         };
-        self.show(source, FilterValue::All);
+        self.show(source, FilterValue::All, collection);
     }
 
-    /// Shows playlist `id`; the pane must then be rebuilt.
-    pub fn show_playlist(&mut self, id: ListId) {
-        self.show(Source::Playlist { id: Some(id) }, FilterValue::All);
+    pub fn show_playlist(&mut self, id: ListId, collection: &Collection) {
+        let source = Source::Playlist { id: Some(id) };
+        self.show(source, FilterValue::All, collection);
     }
 
     /// Selects track `track_id`'s album in the Albums grouping, and drops
-    /// the search, which could hide it. Returns whether it did, and so the
-    /// pane must be rebuilt.
-    pub fn show_album(&mut self, track_id: i64) -> bool {
-        let Some(album) = session::catalog().and_then(|catalog| catalog.album_of(track_id)) else {
-            return false;
-        };
-        self.drop_search();
-        self.show(Source::Library(Grouping::Album), album);
-        true
+    /// the search, which could hide it.
+    pub fn show_album(&mut self, track_id: i64, collection: &Collection) {
+        let album = collection
+            .catalog()
+            .and_then(|catalog| catalog.album_of(track_id));
+        if let Some(album) = album {
+            self.drop_search();
+            self.changes.add(Change::SearchCleared);
+            self.show(Source::Library(Grouping::Album), album, collection);
+        }
     }
 
-    fn show(&mut self, source: Source, selected: FilterValue) {
+    fn show(&mut self, source: Source, selected: FilterValue, collection: &Collection) {
         self.state.source = source;
         self.state.selected = selected;
+        self.rebuild(true, collection);
     }
 
-    /// Selects the value at `row`, and shows its tracks.
-    pub fn select(&mut self, row: usize) {
-        if row == self.current_row {
+    /// Selects the filter pane's `row`, and shows its tracks.
+    pub fn select(&mut self, row: usize, collection: &Collection) {
+        if Some(row) == self.current_row() {
             return;
         }
-        let Some(value) = self.get(row).map(|f| f.value.clone()) else {
-            return;
-        };
-        self.state.selected = value;
-        self.current_row = row;
-        self.update_view();
-    }
-
-    /// A track was played. Returns whether the pane must be rebuilt.
-    pub fn played(&self) -> bool {
-        self.state.source == Source::Library(Grouping::RecentlyPlayed)
-    }
-
-    /// Returns whether the pane must be rebuilt.
-    pub fn playlists_changed(&self) -> bool {
-        self.shows_playlists()
+        if self.shows_playlists() {
+            if let Some(id) = self.playlists.get(row).map(|playlist| playlist.id) {
+                self.show_playlist(id, collection);
+            }
+        } else if let Some(value) = self.get(row).map(|filter| filter.value.clone()) {
+            self.state.selected = value;
+            self.current_row = row;
+            self.update_view(collection);
+        }
     }
 
     /// A click on column `column`'s heading.
-    pub fn sort_by(&mut self, column: SortColumn) {
+    pub fn sort_by(&mut self, column: SortColumn, collection: &Collection) {
         self.state.sort = Sort::after_click(self.state.sort, column);
-        self.update_view();
+        self.update_view(collection);
     }
 
-    /// A pick in the sort menu: `column` is `None` for album order. Returns
-    /// whether the pane must be rebuilt.
-    pub fn set_sort(&mut self, column: Option<SortColumn>, descending: bool) -> bool {
+    /// A pick in the sort menu: `column` is `None` for album order.
+    pub fn set_sort(
+        &mut self,
+        column: Option<SortColumn>,
+        descending: bool,
+        collection: &Collection,
+    ) {
         let choice = menu_choice(
             self.state.sort,
             self.state.album_descending,
@@ -246,21 +317,35 @@ impl Browser {
         match choice {
             Some(MenuChoice::Sort(sort)) => {
                 self.state.sort = sort;
-                self.update_view();
-                false
+                self.update_view(collection);
             }
             Some(MenuChoice::AlbumDescending(descending)) => {
                 self.state.album_descending = descending;
-                true
+                self.rebuild(true, collection);
             }
-            None => false,
+            None => {}
+        }
+    }
+
+    /// The search field's text. A blank one shows at once; the rest wait for
+    /// the search thread's matches.
+    pub fn set_search(&mut self, text: String, collection: &Collection) {
+        if self.search_for(text) {
+            self.rebuild(true, collection);
+        }
+    }
+
+    pub fn set_column_shown(&mut self, column: SortColumn, shown: bool) {
+        if let Some(hidden) = with_column_shown(self.hidden_columns.clone(), column, shown) {
+            self.hidden_columns = hidden;
+            self.changes.add(Change::Columns);
         }
     }
 
     /// A blank search is applied here rather than by the search thread, so
     /// emptying an already empty search doesn't rebuild the view. Returns
     /// whether the pane must be rebuilt.
-    pub fn set_search(&mut self, text: String) -> bool {
+    fn search_for(&mut self, text: String) -> bool {
         if text.trim().is_empty() {
             return self.drop_search();
         }
@@ -282,62 +367,50 @@ impl Browser {
     }
 
     /// Rebuilds the filter pane's values, keeping the selection if it still
-    /// has tracks (otherwise "All"). `None` until the library loads. Show
-    /// them with [`Self::show_rows`].
-    pub fn rebuild(&mut self) -> Option<Browsed> {
-        let playlists = session::playlists();
-        // Only once the library has loaded: until then there are no
-        // playlists, and the saved one would be forgotten.
-        if let Source::Playlist { id } = self.state.source
-            && session::catalog().is_some()
-        {
-            let id = Playlist::existing_or_first(id, &playlists);
-            self.state.source = Source::Playlist { id };
-        }
-        let browsed =
-            session::catalog().map(|catalog| catalog.browse(&self.state, &playlists, &self.search));
-        if let Some(browsed) = &browsed {
-            let selected = browsed.filters[browsed.selected_row].value.clone();
-            self.state.selected = selected;
-        }
-        self.show_state();
-        browsed.map(|browsed| Browsed {
-            rows: browsed.filters,
-            selected_row: browsed.selected_row,
-            view: browsed.view,
-        })
-    }
-
-    /// Shows the values [`Self::rebuild`] made. Their view comes next, with
-    /// [`Self::show_view`].
-    pub fn show_rows(&mut self, rows: Vec<Filter>, selected_row: usize) {
-        self.rows = rows;
-        self.current_row = selected_row;
-    }
-
-    fn update_view(&mut self) {
-        self.show_state();
-        let Some(catalog) = session::catalog() else {
+    /// has tracks (otherwise "All"), and then the view. `reset` is false when
+    /// the main pane should keep its position. Until the library loads there
+    /// is nothing to show, and the saved playlist mustn't be forgotten.
+    fn rebuild(&mut self, reset: bool, collection: &Collection) {
+        let Some(catalog) = collection.catalog() else {
+            self.show_state();
             return;
         };
-        let view = catalog.browsed_view(&self.state, &session::playlists(), &self.search);
-        self.show_view(view, true);
+        let playlists = collection.playlists();
+        if let Source::Playlist { id } = self.state.source {
+            let id = Playlist::existing_or_first(id, playlists);
+            self.state.source = Source::Playlist { id };
+        }
+        let browsed = catalog.browse(&self.state, playlists, &self.search);
+        self.state.selected = browsed.filters[browsed.selected_row].value.clone();
+        self.show_state();
+        self.rows = browsed.filters;
+        self.current_row = browsed.selected_row;
+        self.show_view(browsed.view, reset, collection);
+    }
+
+    fn update_view(&mut self, collection: &Collection) {
+        self.show_state();
+        if let Some(catalog) = collection.catalog() {
+            let view = catalog.browsed_view(&self.state, collection.playlists(), &self.search);
+            self.show_view(view, true, collection);
+        }
     }
 
     fn show_state(&mut self) {
-        let state = self.state.clone();
-        if let Source::Playlist { id: Some(id) } = state.source {
+        if let Source::Playlist { id: Some(id) } = self.state.source {
             self.last_playlist = Some(id);
         }
-        self.shown_sort = sort_of(&state);
-        session::set_browse(state);
+        self.playlists.show_current(self.state.source);
+        self.shown_sort = sort_of(&self.state);
+        self.changes.add(Change::Browse);
     }
 
-    /// Makes `view` the main pane's. `reset` is false when the pane should
-    /// keep its position.
-    pub fn show_view(&mut self, view: View, reset: bool) {
+    fn show_view(&mut self, view: View, reset: bool, collection: &Collection) {
         self.title = match (self.state.source, self.get(self.current_row)) {
-            (Source::Playlist { id }, _) => id.map(playlist_name).unwrap_or_default(),
+            (Source::Playlist { id }, _) => id
+                .and_then(|id| collection.playlist(id))
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_default(),
             (Source::Library(_), Some(filter)) => format::filter_label(filter),
             (Source::Library(grouping), None) => {
                 format::filter_label(&Filter::all(grouping.field(), 0))
@@ -346,18 +419,26 @@ impl Browser {
         self.track_count = view.len();
         self.flat = view.flat;
         self.reorderable = reorderable(&self.state, &self.search);
-        session::set_view(view, reset);
-        self.show_empty_pane();
+        self.view = Rc::new(view);
+        self.changes.add(if reset {
+            Change::View
+        } else {
+            Change::ViewRefreshed
+        });
+        self.show_empty_pane(collection);
     }
 
-    pub fn show_empty_pane(&mut self) {
+    /// Works out again why the main pane is empty, if it is.
+    pub fn show_empty_pane(&mut self, collection: &Collection) {
         self.empty_pane = empty_pane(&PaneState {
             loading: self.loading,
             source: self.state.source,
             searching: !matches!(self.search, TrackFilter::All),
-            tracks: session::view().len(),
-            library_empty: session::catalog().is_none_or(|catalog| catalog.is_empty()),
-            has_folders: session::has_folders(),
+            tracks: self.view.len(),
+            library_empty: collection
+                .catalog()
+                .is_none_or(|catalog| catalog.is_empty()),
+            has_folders: !collection.folders().is_empty(),
         });
     }
 }
@@ -365,14 +446,17 @@ impl Browser {
 /// Runs searches on their own thread and DB connection. `None` when the
 /// thread couldn't start; search is then unavailable.
 fn start_search<T: 'static>(
+    connections: Connections,
+    errors: Errors,
     ui: impl UiThread<T>,
     matched: fn(&mut T, u64, HashSet<i64>),
 ) -> Option<Sender<(u64, String)>> {
     let (tx, rx) = mpsc::channel::<(u64, String)>();
+    let failed = errors.clone();
     let spawned = std::thread::Builder::new()
         .name("lune-search".into())
         .spawn(move || {
-            let Some(library) = connections::open("Search is unavailable") else {
+            let Some(library) = connections.open("Search is unavailable") else {
                 return;
             };
             while let Ok(first) = rx.recv() {
@@ -384,7 +468,7 @@ fn start_search<T: 'static>(
                 let matches = match library.search_ids(&text) {
                     Ok(ids) => ids,
                     Err(err) => {
-                        session::report_error(&format!("Search failed: {err}"));
+                        errors.report(&format!("Search failed: {err}"));
                         continue;
                     }
                 };
@@ -394,7 +478,7 @@ fn start_search<T: 'static>(
     match spawned {
         Ok(_) => Some(tx),
         Err(err) => {
-            session::report_error(&format!("Search is unavailable: {err}"));
+            failed.report(&format!("Search is unavailable: {err}"));
             None
         }
     }
@@ -406,12 +490,6 @@ fn sort_of(state: &BrowseState) -> ShownSort {
         menu: sort_menu(column, descending, state.source.has_album_direction()),
         headings: headings(column, descending),
     }
-}
-
-fn playlist_name(id: ListId) -> String {
-    let playlists = session::playlists();
-    let playlist = playlists.iter().find(|p| p.id == id);
-    playlist.map(|p| p.name.clone()).unwrap_or_default()
 }
 
 /// What the main pane shows instead of tracks.
@@ -483,5 +561,5 @@ fn reorderable(state: &BrowseState, search: &TrackFilter) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/state/filters_test.rs"]
+#[path = "../tests/state/browser_test.rs"]
 mod tests;

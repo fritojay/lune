@@ -3,8 +3,6 @@
 //!
 //! [`NowPlayingLine`]: crate::now_playing_line::NowPlayingLine
 
-use std::rc::Rc;
-
 use gpui::{
     Anchor, App, Context, Div, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
     Render, Rgba, SharedString, Stateful, WeakEntity, Window, anchored, deferred, div, point,
@@ -12,21 +10,20 @@ use gpui::{
 };
 
 use lune_core::Repeat;
-use lune_ui::services::session::{self, QueueManager};
-use lune_ui::services::ui_thread::Part;
+use lune_ui::services::changes::Change;
 use lune_ui::state::player::Player;
 
 use crate::icons::icon;
+use crate::lune::LuneEntity;
 use crate::slider::slider;
 use crate::theme::Theme;
 use crate::tooltip;
-use crate::ui_thread::GpuiThread;
 
 /// The queue button was toggled: see `queue_shown`.
 pub struct QueueToggled;
 
 pub struct PlayerBar {
-    pub player: Player,
+    lune: LuneEntity,
     /// Where the seek bar is being dragged to, in seconds.
     seeking: Option<f64>,
     volume_open: bool,
@@ -44,54 +41,53 @@ pub struct PlayerBar {
 
 impl EventEmitter<QueueToggled> for PlayerBar {}
 
-impl PlayerBar {
-    /// Opens the audio output and follows playback.
-    pub fn new(queue: Rc<QueueManager>, cx: &mut Context<Self>) -> Self {
-        let mut bar = Self::unopened(queue, cx);
-        // `GpuiThread` redraws the bar, so there is nothing to sync.
-        let ui = Part::new(
-            GpuiThread::redrawing_changes(cx, |bar: &Self| bar.player.shown().clone()),
-            |bar: &mut Self| &mut bar.player,
-            |_| {},
-        );
-        bar.player.init(ui);
-        bar
+/// The track playing, and its artist and album.
+pub fn heading(player: &Player) -> (SharedString, Option<SharedString>) {
+    if player.has_track() {
+        (
+            player.title().to_owned().into(),
+            Some(format!("{} — {}", player.artist(), player.album()).into()),
+        )
+    } else if player.available() {
+        ("Nothing playing".into(), None)
+    } else {
+        ("No audio output".into(), None)
     }
+}
 
-    /// The bar before `new` opens the output and follows playback, as tests
-    /// use it.
-    pub fn unopened(queue: Rc<QueueManager>, cx: &mut Context<Self>) -> Self {
+impl PlayerBar {
+    /// Follows playback, its position too.
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, |_, change, cx| {
+            if matches!(change, Change::Playback | Change::Position) {
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
-            player: Player::new(queue),
+            queue_shown: lune.read(cx).saved_window().queue_shown,
+            lune,
             seeking: None,
             volume_open: false,
             volume_focus: cx.focus_handle(),
             focus_before_volume: None,
             adjusting_volume: false,
             speaker_hovered: false,
-            queue_shown: session::saved_window().queue_shown,
         }
     }
 
-    /// The track playing, and its artist and album.
-    pub fn heading(&self) -> (SharedString, Option<SharedString>) {
-        let player = &self.player;
-        if player.has_track() {
-            (
-                player.title().to_owned().into(),
-                Some(format!("{} — {}", player.artist(), player.album()).into()),
-            )
-        } else if player.available() {
-            ("Nothing playing".into(), None)
-        } else {
-            ("No audio output".into(), None)
-        }
+    fn player<'a>(&self, cx: &'a App) -> &'a Player {
+        self.lune.read(cx).player()
+    }
+
+    fn act(&self, cx: &mut App, act: impl FnOnce(&mut Player)) {
+        self.lune.update(cx, |lune| act(lune.player_mut()));
     }
 
     fn transport(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let player = &self.player;
-        let repeat = player.repeat();
-        let play_enabled = player.available();
+        let player = self.player(cx);
+        let (repeat, shuffle) = (player.repeat(), player.shuffle());
+        let (play_enabled, playing) = (player.available(), player.playing());
         let play = div()
             .id("play")
             .size(px(40.))
@@ -101,12 +97,12 @@ impl PlayerBar {
             .rounded_full()
             .text_color(theme.highlighted_text)
             .child(icon(
-                if player.playing() { "pause" } else { "play" },
+                if playing { "pause" } else { "play" },
                 px(20.),
                 theme.highlighted_text,
             ));
-        let play = play.tooltip(tooltip::live(cx, |bar: &Self| {
-            if bar.player.playing() {
+        let play = play.tooltip(tooltip::live(cx, |bar: &Self, cx| {
+            if bar.player(cx).playing() {
                 "Pause"
             } else {
                 "Play"
@@ -118,8 +114,7 @@ impl PlayerBar {
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.9))
                 .on_click(cx.listener(|bar, _, _, cx| {
-                    bar.player.toggle_pause();
-                    cx.notify();
+                    bar.act(cx, Player::toggle_pause);
                 }))
         } else {
             play.bg(theme.tint(0.25))
@@ -129,32 +124,25 @@ impl PlayerBar {
             .items_center()
             .gap(px(6.))
             .child(
-                tool_button(
-                    "shuffle",
-                    "shuffle",
-                    toggled(player.shuffle(), theme),
-                    theme,
-                )
-                .tooltip(tooltip::live(cx, |bar: &Self| {
-                    if bar.player.shuffle() {
-                        "Shuffle is on"
-                    } else {
-                        "Shuffle is off"
-                    }
-                    .into()
-                }))
-                .on_click(cx.listener(|bar, _, _, cx| {
-                    let on = !bar.player.shuffle();
-                    bar.player.set_shuffle(on);
-                    cx.notify();
-                })),
+                tool_button("shuffle", "shuffle", toggled(shuffle, theme), theme)
+                    .tooltip(tooltip::live(cx, |bar: &Self, cx| {
+                        if bar.player(cx).shuffle() {
+                            "Shuffle is on"
+                        } else {
+                            "Shuffle is off"
+                        }
+                        .into()
+                    }))
+                    .on_click(cx.listener(|bar, _, _, cx| {
+                        let on = !bar.player(cx).shuffle();
+                        bar.act(cx, |player| player.set_shuffle(on));
+                    })),
             )
             .child(
                 tool_button("previous", "previous", theme.text, theme)
                     .tooltip(tooltip::text("Previous"))
                     .on_click(cx.listener(|bar, _, _, cx| {
-                        bar.player.previous();
-                        cx.notify();
+                        bar.act(cx, Player::previous);
                     })),
             )
             .child(play)
@@ -162,8 +150,7 @@ impl PlayerBar {
                 tool_button("next", "next", theme.text, theme)
                     .tooltip(tooltip::text("Next"))
                     .on_click(cx.listener(|bar, _, _, cx| {
-                        bar.player.next();
-                        cx.notify();
+                        bar.act(cx, Player::next);
                     })),
             )
             .child(
@@ -177,8 +164,8 @@ impl PlayerBar {
                     toggled(repeat != Repeat::Off, theme),
                     theme,
                 )
-                .tooltip(tooltip::live(cx, |bar: &Self| {
-                    match bar.player.repeat() {
+                .tooltip(tooltip::live(cx, |bar: &Self, cx| {
+                    match bar.player(cx).repeat() {
                         Repeat::Off => "Repeat is off",
                         Repeat::All => "Repeating the queue",
                         Repeat::One => "Repeating this track",
@@ -186,17 +173,17 @@ impl PlayerBar {
                     .into()
                 }))
                 .on_click(cx.listener(|bar, _, _, cx| {
-                    bar.player.cycle_repeat();
-                    cx.notify();
+                    bar.act(cx, Player::cycle_repeat);
                 })),
             )
     }
 
     fn volume(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let player = &self.player;
+        let player = self.player(cx);
+        let level = player.volume();
         let name = if player.muted() {
             "volume-muted"
-        } else if player.volume() < 0.5 {
+        } else if level < 0.5 {
             "volume-low"
         } else {
             "volume-high"
@@ -204,8 +191,7 @@ impl PlayerBar {
         let this = cx.entity().downgrade();
         let set_volume = move |this: &WeakEntity<Self>, value: f32, cx: &mut App| {
             this.update(cx, |bar, cx| {
-                bar.player.set_volume(f64::from(value));
-                cx.notify();
+                bar.act(cx, |player| player.set_volume(f64::from(value)));
             })
             .ok();
         };
@@ -222,10 +208,10 @@ impl PlayerBar {
                             .key_context("VolumePopup")
                             // A tenth a press.
                             .on_key_down(cx.listener(|bar, event: &KeyDownEvent, window, cx| {
-                                let volume = bar.player.volume();
+                                let volume = bar.player(cx).volume();
                                 match event.keystroke.key.as_str() {
-                                    "up" => bar.player.set_volume((volume + 0.1).min(1.)),
-                                    "down" => bar.player.set_volume((volume - 0.1).max(0.)),
+                                    "up" => bar.act(cx, |p| p.set_volume((volume + 0.1).min(1.))),
+                                    "down" => bar.act(cx, |p| p.set_volume((volume - 0.1).max(0.))),
                                     "escape" => {
                                         bar.volume_open = false;
                                         if let Some(before) = bar.focus_before_volume.take() {
@@ -251,7 +237,7 @@ impl PlayerBar {
                                 }
                             }))
                             .child(
-                                slider(player.volume() as f32)
+                                slider(level as f32)
                                     .vertical()
                                     .dragging(self.adjusting_volume)
                                     .on_press(move |value, _, cx| {
@@ -287,7 +273,7 @@ impl PlayerBar {
                             }))
                             .on_click(cx.listener(|bar, _, window, cx| {
                                 if bar.volume_open {
-                                    bar.player.toggle_mute();
+                                    bar.act(cx, Player::toggle_mute);
                                 } else {
                                     bar.volume_open = true;
                                     bar.focus_before_volume = window.focused(cx);
@@ -303,14 +289,16 @@ impl PlayerBar {
                 div()
                     .w(px(36.))
                     .text_color(theme.muted())
-                    .child(format!("{}%", (player.volume() * 100.).round())),
+                    .child(format!("{}%", (level * 100.).round())),
             )
     }
 
     fn seek_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let player = &self.player;
+        let player = self.player(cx);
+        let has_track = player.has_track();
         let duration = player.duration().max(0.);
         let position = self.seeking.unwrap_or(player.position());
+        let (position_text, duration_text) = (player.clock(position), player.clock(duration));
         let fraction = if duration > 0. {
             position / duration
         } else {
@@ -329,23 +317,24 @@ impl PlayerBar {
             .flex()
             .items_center()
             .gap_2()
-            .child(clock(player.clock(position)).text_right())
+            .child(clock(position_text).text_right())
             .child(
                 div().flex_1().child(
                     slider(fraction as f32)
-                        .enabled(player.has_track())
+                        .enabled(has_track)
                         .dragging(self.seeking.is_some())
                         .on_press(move |value, _, cx| {
                             press
                                 .update(cx, |bar, cx| {
-                                    bar.seeking = Some(f64::from(value) * bar.player.duration());
+                                    bar.seeking =
+                                        Some(f64::from(value) * bar.player(cx).duration());
                                     cx.notify();
                                 })
                                 .ok();
                         })
                         .on_drag(move |value, _, cx| {
                             drag.update(cx, |bar, cx| {
-                                bar.seeking = Some(f64::from(value) * bar.player.duration());
+                                bar.seeking = Some(f64::from(value) * bar.player(cx).duration());
                                 cx.notify();
                             })
                             .ok();
@@ -354,7 +343,8 @@ impl PlayerBar {
                             release
                                 .update(cx, |bar, cx| {
                                     bar.seeking = None;
-                                    bar.player.seek(f64::from(value) * bar.player.duration());
+                                    let to = f64::from(value) * bar.player(cx).duration();
+                                    bar.act(cx, |player| player.seek(to));
                                     cx.notify();
                                 })
                                 .ok();
@@ -362,7 +352,7 @@ impl PlayerBar {
                         .render(theme),
                 ),
             )
-            .child(clock(player.clock(duration)))
+            .child(clock(duration_text))
     }
 }
 
@@ -392,7 +382,7 @@ impl Render for PlayerBar {
         let queue_shown = self.queue_shown;
         let queue = tool_button("queue", "queue", theme.text, &theme)
             .when(queue_shown, |b| b.bg(theme.hover()))
-            .tooltip(tooltip::live(cx, |bar: &Self| {
+            .tooltip(tooltip::live(cx, |bar: &Self, _| {
                 if bar.queue_shown {
                     "Hide Queue"
                 } else {

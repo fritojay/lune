@@ -9,10 +9,10 @@ use lune_core::TrackProperties as CoreProperties;
 use lune_core::{TagEntry, file_type};
 
 use crate::platform::file_manager::{self, FileManager};
-use crate::services::format;
-use crate::services::library::connections;
-use crate::services::session;
+use crate::services::errors::Errors;
+use crate::services::library::connections::Connections;
 use crate::services::ui_thread::UiThread;
+use crate::services::{Services, format};
 
 #[derive(Debug, PartialEq)]
 pub struct Row {
@@ -78,18 +78,20 @@ impl Shown {
     }
 
     /// Opens the track's folder in the file manager, in the background.
-    pub fn show_in_folder(&self) {
+    pub fn show_in_folder(&self, errors: &Errors) {
         let Some(file) = self.file.clone() else {
             return;
         };
-        let report = |err: std::io::Error| {
-            session::report_error(&format!("The file could not be shown in its folder: {err}"));
+        let errors = errors.clone();
+        let report = move |err: std::io::Error| {
+            errors.report(&format!("The file could not be shown in its folder: {err}"));
         };
+        let failed = report.clone();
         let spawned = std::thread::Builder::new()
             .name("lune-reveal".into())
             .spawn(move || file_manager::system().reveal(&file).unwrap_or_else(report));
         if let Err(err) = spawned {
-            report(err);
+            failed(err);
         }
     }
 }
@@ -97,13 +99,27 @@ impl Shown {
 /// Reads properties on a thread with its own read-only connection, started
 /// by the first request. Each request has a generation, so a slow read for
 /// an earlier one can be dropped.
-#[derive(Default)]
 pub struct Reader {
+    connections: Connections,
+    errors: Errors,
     generation: u64,
     reads: Option<Sender<(u64, i64)>>,
 }
 
 impl Reader {
+    pub fn new(services: &Services) -> Self {
+        Self {
+            connections: services.connections.clone(),
+            errors: services.errors.clone(),
+            generation: 0,
+            reads: None,
+        }
+    }
+
+    pub fn errors(&self) -> &Errors {
+        &self.errors
+    }
+
     /// A new generation, which makes the earlier ones stale.
     pub fn next_generation(&mut self) -> u64 {
         self.generation += 1;
@@ -125,10 +141,11 @@ impl Reader {
     ) -> bool {
         let reads = match self.reads.take() {
             Some(reads) => reads,
-            None => match start_reads(ui, done) {
+            None => match start_reads(self.connections.clone(), self.errors.clone(), ui, done) {
                 Ok(reads) => reads,
                 Err(err) => {
-                    session::report_error(&format!("Properties are unavailable: {err}"));
+                    self.errors
+                        .report(&format!("Properties are unavailable: {err}"));
                     return false;
                 }
             },
@@ -143,6 +160,8 @@ impl Reader {
 }
 
 fn start_reads<T: 'static>(
+    connections: Connections,
+    errors: Errors,
     ui: impl UiThread<T>,
     done: fn(&mut T, u64, Shown),
 ) -> std::io::Result<Sender<(u64, i64)>> {
@@ -150,7 +169,7 @@ fn start_reads<T: 'static>(
     std::thread::Builder::new()
         .name("lune-properties".into())
         .spawn(move || {
-            let library = connections::open("Properties are unavailable");
+            let library = connections.open("Properties are unavailable");
             while let Ok(first) = rx.recv() {
                 // Only the latest matters: the others are stale.
                 let Some((generation, track_id)) =
@@ -168,14 +187,14 @@ fn start_reads<T: 'static>(
                 let shown = match read {
                     Some(Ok(read)) => {
                         if let Err(err) = &read {
-                            session::report_error(&format!(
+                            errors.report(&format!(
                                 "The track's properties could not be read: {err}"
                             ));
                         }
                         Shown::of(&read)
                     }
                     Some(Err(_)) => {
-                        session::report_error("Reading the track's properties failed unexpectedly");
+                        errors.report("Reading the track's properties failed unexpectedly");
                         Shown::message(UNREADABLE)
                     }
                     // Why is already shown.

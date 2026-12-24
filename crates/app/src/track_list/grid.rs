@@ -2,12 +2,10 @@
 //! in a panel under its row, and the play button on its cover plays it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ListOffset, MouseButton,
+    AnyElement, App, ClickEvent, Context, FontWeight, IntoElement, ListOffset, MouseButton,
     MouseDownEvent, div, img, prelude::*, px,
 };
 
-use lune_ui::services::covers;
-use lune_ui::services::session;
 use lune_ui::state::albums::Album;
 
 use super::TrackList;
@@ -37,16 +35,16 @@ impl TrackList {
 
     /// Lays the grid out again from the view and the width; `reset` closes
     /// the open album and goes back to the top.
-    pub(super) fn reload_grid(&mut self, reset: bool) {
+    pub(super) fn reload_grid(&mut self, reset: bool, cx: &App) {
         let (top, columns) = (self.grid_rows.logical_scroll_top(), self.grid.columns());
         self.grid = self.grid.reloaded(
-            session::catalog(),
-            session::view(),
+            self.catalog(cx),
+            self.view(cx),
             self.grid_columns(),
             self.grid_shown,
             reset,
         );
-        self.follow_open_album();
+        self.follow_open_album(cx);
         let top = (!reset).then(|| ListOffset {
             item_ix: self.grid.relaid_row(top.item_ix, columns),
             offset_in_item: px(0.),
@@ -70,11 +68,11 @@ impl TrackList {
     pub(super) fn restore_album(&mut self, cx: &Context<Self>) {
         self.saved_album = self
             .saved_album
-            .filter(|_| self.filters.read(cx).browser.as_saved());
+            .filter(|_| self.lune.read(cx).browser().as_saved());
         let Some(rows) = self.saved_album.and_then(|id| self.grid.toggle_album(id)) else {
             return;
         };
-        self.follow_open_album();
+        self.follow_open_album(cx);
         self.grid_rows_changed(&rows);
         if let Some(&row) = rows.first() {
             self.grid_rows.scroll_to(ListOffset {
@@ -85,11 +83,9 @@ impl TrackList {
     }
 
     /// Loads the open album's tracks for its panel.
-    fn follow_open_album(&mut self) {
+    fn follow_open_album(&mut self, cx: &App) {
         self.open_album.set_shown(true, self.grid.open_album_id());
-        self.open_album = self
-            .open_album
-            .reloaded(session::catalog(), session::view());
+        self.open_album = self.open_album.reloaded(self.catalog(cx), self.view(cx));
     }
 
     /// Redraws grid rows `rows` at their new heights.
@@ -105,7 +101,7 @@ impl TrackList {
             .selection
             .edit(lune_ui::state::track_selection::Rows::clear);
         if let Some(rows) = self.grid.toggle_album(album_id) {
-            self.follow_open_album();
+            self.follow_open_album(cx);
             self.grid_rows_changed(&rows);
             if self.grid.open_album_id().is_some() {
                 self.reveal.set(Some(row));
@@ -135,7 +131,7 @@ impl TrackList {
             .selection
             .edit(lune_ui::state::track_selection::Rows::clear);
         if let Some(rows) = self.grid.close_album() {
-            self.follow_open_album();
+            self.follow_open_album(cx);
             self.grid_rows_changed(&rows);
         }
         cx.notify();
@@ -227,7 +223,7 @@ impl TrackList {
         let play_hover = (theme.accent(), theme.base);
         let cover = album
             .cover()
-            .and_then(|id| covers::covers().path(id))
+            .and_then(|id| self.lune.read(cx).services().covers.path(id))
             .map(|path| img(path).size_full().into_any_element())
             .unwrap_or_else(|| div().size_full().bg(theme.tint(0.08)).into_any_element());
         let playing_badge = album.playing_index().is_some().then(|| {

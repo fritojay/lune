@@ -3,28 +3,26 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Entity, IntoElement, Render, Window, div, img, prelude::*, px};
+use gpui::{Context, IntoElement, Render, Window, div, img, prelude::*, px};
 
-use crate::filter_pane::FilterPane;
-use crate::player_bar::PlayerBar;
+use lune_ui::services::changes::Change;
+
+use crate::lune::LuneEntity;
 use crate::tooltip;
 
 pub struct NowPlayingCover {
-    player: Entity<PlayerBar>,
-    filters: Entity<FilterPane>,
+    lune: LuneEntity,
     /// The cover and album, as last drawn.
     shown: (Option<PathBuf>, String),
 }
 
 impl NowPlayingCover {
-    pub fn new(
-        player: Entity<PlayerBar>,
-        filters: Entity<FilterPane>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        // The bar redraws as the position moves: only a new cover matters here.
-        cx.observe(&player, |this, player, cx| {
-            let shown = shown(&player, cx);
+    pub fn new(lune: LuneEntity, cx: &mut Context<Self>) -> Self {
+        lune.on_change(cx, |this, change, cx| {
+            if change != Change::Playback {
+                return;
+            }
+            let shown = shown(&this.lune, cx);
             if shown != this.shown {
                 this.shown = shown;
                 cx.notify();
@@ -32,15 +30,14 @@ impl NowPlayingCover {
         })
         .detach();
         Self {
-            shown: shown(&player, cx),
-            player,
-            filters,
+            shown: shown(&lune, cx),
+            lune,
         }
     }
 }
 
-fn shown(player: &Entity<PlayerBar>, cx: &gpui::App) -> (Option<PathBuf>, String) {
-    let player = &player.read(cx).player;
+fn shown(lune: &LuneEntity, cx: &gpui::App) -> (Option<PathBuf>, String) {
+    let player = lune.read(cx).player();
     (player.cover().map(PathBuf::from), player.album().to_owned())
 }
 
@@ -56,14 +53,13 @@ impl Render for NowPlayingCover {
                 .w_full()
                 .aspect_square()
                 .cursor_pointer()
-                .tooltip(tooltip::live(cx, |this: &Self| {
+                .tooltip(tooltip::live(cx, |this: &Self, _| {
                     format!("Go to the album “{}”", this.shown.1).into()
                 }))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    let track = this.player.read(cx).player.current_track_id();
+                    let track = this.lune.read(cx).player().current_track_id();
                     if let Some(track) = track {
-                        this.filters
-                            .update(cx, |filters, cx| filters.show_album(track, cx));
+                        this.lune.update(cx, |lune| lune.show_album(track));
                     }
                 }))
                 .child(

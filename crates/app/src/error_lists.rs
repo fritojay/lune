@@ -5,20 +5,19 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, IntoElement, Render,
-    ScrollHandle, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, Render, ScrollHandle,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
-use lune_ui::services::session::{self, Change, Subscription};
+use lune_ui::services::changes::Change;
 use lune_ui::state::preferences::{log_file, read_log};
 use lune_ui::state::{left_out, missing};
 
 use crate::controls::{explanation, flat_button, heading};
 use crate::dates;
 use crate::dialog::{self, Dialog, button, frame, overlay};
-use crate::library::LibraryState;
+use crate::lune::LuneEntity;
 use crate::scroll_bar::with_bar;
 use crate::theme::{Theme, scaled};
-use crate::ui_thread::on_change;
 
 /// A dialog's bordered list, `empty` when it has no rows.
 fn list(
@@ -76,7 +75,7 @@ fn body() -> gpui::Div {
 }
 
 pub struct Unavailable {
-    library: Entity<LibraryState>,
+    lune: LuneEntity,
     rows: Vec<missing::MissingRow>,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -84,14 +83,17 @@ pub struct Unavailable {
 }
 
 /// Shows the tracks whose files are gone, as the list changes.
-pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: &mut App) {
+pub fn show_unavailable(lune: LuneEntity, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        let missing = on_change(Change::Missing, cx, |list: &mut Unavailable, _| {
-            list.rows = missing::rows(&session::missing());
+        let missing = lune.on_change(cx, |list: &mut Unavailable, change, cx| {
+            if change == Change::Missing {
+                list.rows = missing::rows(list.lune.read(cx).collection().missing());
+                cx.notify();
+            }
         });
         Unavailable {
-            library,
-            rows: missing::rows(&session::missing()),
+            rows: missing::rows(lune.read(cx).collection().missing()),
+            lune,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _missing: missing,
@@ -102,36 +104,30 @@ pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: 
 }
 
 /// Forgets track `id`, asking first if the queue or a playlist holds it.
-fn remove_missing(
-    library: &Entity<LibraryState>,
-    id: i64,
-    label: String,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let state = &library.read(cx).library;
-    if !state.missing_is_listed(id) {
+fn remove_missing(lune: &LuneEntity, id: i64, label: String, window: &mut Window, cx: &mut App) {
+    let (state, queue) = (lune.read(cx).collection(), lune.read(cx).player().queue());
+    if !state.missing_is_listed(id, &queue) {
         state.forget_missing(id);
         return;
     }
     let text = format!(
         "“{label}” and its play history will be forgotten. {}",
-        state.listed_missing(id)
+        state.listed_missing(id, &queue)
     );
-    let library = library.clone();
+    let lune = lune.clone();
     Dialog::confirm(
         "Remove Unavailable Track?",
         text,
         "Remove",
-        move |_, cx| library.read(cx).library.forget_missing(id),
+        move |_, cx| lune.read(cx).collection().forget_missing(id),
         window,
         cx,
     );
 }
 
-fn remove_all_missing(library: &Entity<LibraryState>, window: &mut Window, cx: &mut App) {
-    let state = &library.read(cx).library;
-    let count = state.missing_count();
+fn remove_all_missing(lune: &LuneEntity, window: &mut Window, cx: &mut App) {
+    let (state, queue) = (lune.read(cx).collection(), lune.read(cx).player().queue());
+    let count = state.missing().len();
     let forgotten = if count == 1 {
         "1 track and its play history will be forgotten.".to_owned()
     } else {
@@ -139,19 +135,19 @@ fn remove_all_missing(library: &Entity<LibraryState>, window: &mut Window, cx: &
     };
     let text = [
         forgotten,
-        state.listed_all_missing(),
+        state.listed_all_missing(&queue),
         "Files that come back later are added as new tracks.".to_owned(),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-    let library = library.clone();
+    let lune = lune.clone();
     Dialog::confirm(
         "Remove All Unavailable Tracks?",
         text,
         "Remove All",
-        move |_, cx| library.read(cx).library.forget_all_missing(),
+        move |_, cx| lune.read(cx).collection().forget_all_missing(),
         window,
         cx,
     );
@@ -203,7 +199,7 @@ impl Render for Unavailable {
                     .child(
                         flat_button(("remove", i), "Remove", &theme).on_click(cx.listener(
                             move |list, _, window, cx| {
-                                remove_missing(&list.library, id, label.clone(), window, cx);
+                                remove_missing(&list.lune, id, label.clone(), window, cx);
                             },
                         )),
                     )
@@ -230,7 +226,7 @@ impl Render for Unavailable {
                     button("remove-all", "Remove All…", false, any, &theme).on_click(
                         cx.listener(move |list, _, window, cx| {
                             if any {
-                                remove_all_missing(&list.library, window, cx);
+                                remove_all_missing(&list.lune, window, cx);
                             }
                         }),
                     ),
@@ -241,16 +237,22 @@ impl Render for Unavailable {
 }
 
 pub struct LeftOut {
+    lune: LuneEntity,
     scroll: ScrollHandle,
     focus: FocusHandle,
     _left_out: Subscription,
 }
 
 /// Shows the files the scans didn't add, as the list changes.
-pub fn show_left_out(window: &mut Window, cx: &mut App) {
+pub fn show_left_out(lune: LuneEntity, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
-        let left_out = on_change(Change::LeftOut, cx, |_: &mut LeftOut, _| {});
+        let left_out = lune.on_change(cx, |_, change, cx| {
+            if change == Change::LeftOut {
+                cx.notify();
+            }
+        });
         LeftOut {
+            lune,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _left_out: left_out,
@@ -263,7 +265,11 @@ pub fn show_left_out(window: &mut Window, cx: &mut App) {
 impl Render for LeftOut {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let rows = session::left_out()
+        let rows = self
+            .lune
+            .read(cx)
+            .collection()
+            .left_out()
             .iter()
             .map(|file| {
                 div()
