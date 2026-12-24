@@ -8,7 +8,6 @@ use std::rc::Rc;
 use lune_core::{Catalog, ListTrack, MissingTrack, Queue};
 
 use crate::services::format;
-use crate::services::session;
 
 /// A queued track: in the library, missing its file, or removed from the
 /// library (still listed until the queue is loaded again).
@@ -66,9 +65,8 @@ pub struct QueueList {
 }
 
 impl QueueList {
-    pub fn of(queue: &Queue) -> Self {
+    pub fn of(queue: &Queue, catalog: Option<Rc<Catalog>>, missing: &[MissingTrack]) -> Self {
         let track_ids: Vec<i64> = queue.items().iter().map(|item| item.track_id).collect();
-        let catalog = session::catalog();
         let total: u64 = catalog.as_ref().map_or(0, |c| {
             track_ids
                 .iter()
@@ -77,7 +75,7 @@ impl QueueList {
                 .sum()
         });
         Self {
-            missing: queued_missing(&session::missing(), &track_ids),
+            missing: queued_missing(missing, &track_ids),
             total_duration: format::long_duration(total),
             track_ids,
             catalog,

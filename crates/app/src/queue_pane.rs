@@ -10,7 +10,7 @@ use gpui::{
 
 use lune_ui::services::covers;
 use lune_ui::services::selection::TrackSource;
-use lune_ui::services::session::Change;
+use lune_ui::services::session::{self, Change};
 use lune_ui::state::properties::Selected;
 use lune_ui::state::queue::QueueList;
 use lune_ui::state::track_selection::Rows;
@@ -51,7 +51,7 @@ impl QueuePane {
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
         for change in [Change::Catalog, Change::Missing, Change::Queue] {
             on_change(change, cx, |pane: &mut Self, cx| {
-                pane.list = QueueList::of(&pane.player.read(cx).player.queue());
+                pane.list = queue_list(&pane.player, cx);
                 // Rows move on every change.
                 pane.track_rows.selection.edit(Rows::clear);
             })
@@ -68,7 +68,7 @@ impl QueuePane {
         .detach();
         let playing = player.read(cx).player.queue_index();
         Self {
-            list: QueueList::of(&player.read(cx).player.queue()),
+            list: queue_list(&player, cx),
             player,
             filters,
             track_rows: TrackRows::default(),
@@ -153,6 +153,14 @@ impl QueuePane {
             cx,
         )
     }
+}
+
+fn queue_list(player: &Entity<PlayerBar>, cx: &gpui::App) -> QueueList {
+    QueueList::of(
+        &player.read(cx).player.queue(),
+        session::catalog(),
+        &session::missing(),
+    )
 }
 
 impl RowList for QueuePane {

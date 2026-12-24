@@ -33,25 +33,6 @@ fn every_grouping_then_playlists_is_listed_once_with_only_the_shown_one_current(
 }
 
 #[test]
-fn a_new_current_source_changes_only_the_old_and_new_rows() {
-    for from in Grouping::ALL {
-        for to in Grouping::ALL {
-            let mut expected: Vec<usize> = if from == to {
-                Vec::new()
-            } else {
-                [from, to].map(|g| g as usize).into()
-            };
-            expected.sort_unstable();
-            assert_eq!(
-                changed_rows(&sources(Shown::Library(from)), &sources(Shown::Library(to))),
-                expected,
-                "{from:?} {to:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn every_tab_has_a_title_and_an_id_of_its_own() {
     for name in [Tab::title, Tab::id] {
         let names: Vec<&str> = sources(Shown::default())

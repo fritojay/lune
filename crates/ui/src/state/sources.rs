@@ -4,8 +4,6 @@
 use lune_core::Grouping;
 use lune_core::Source as Shown;
 
-use crate::services::session;
-
 /// One button of the grouping bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -60,7 +58,8 @@ pub struct Source {
     pub current: bool,
 }
 
-fn sources(current: Shown) -> Vec<Source> {
+/// Every tab, with the one that shows `current` marked.
+pub fn sources(current: Shown) -> Vec<Source> {
     Tab::all_tabs()
         .map(|tab| Source {
             tab,
@@ -75,58 +74,6 @@ fn shows(tab: Shown, current: Shown) -> bool {
     match (tab, current) {
         (Shown::Playlist { .. }, Shown::Playlist { .. }) => true,
         _ => tab == current,
-    }
-}
-
-fn changed_rows(old: &[Source], new: &[Source]) -> Vec<usize> {
-    (0..old.len().min(new.len()))
-        .filter(|&row| old[row] != new[row])
-        .collect()
-}
-
-pub struct Sources {
-    sources: Vec<Source>,
-}
-
-impl Default for Sources {
-    fn default() -> Self {
-        Self {
-            sources: sources(session::browse().source),
-        }
-    }
-}
-
-impl Sources {
-    pub fn get(&self, row: usize) -> Option<&Source> {
-        self.sources.get(row)
-    }
-
-    pub fn len(&self) -> usize {
-        self.sources.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Marks the source the main pane shows now current. Returns the rows
-    /// that changed.
-    pub fn browsed(&mut self) -> Vec<usize> {
-        self.show(session::browse().source)
-    }
-
-    /// Marks the chosen source current at once: the `Change::Browse` that the
-    /// choice causes arrives queued, and until then the bar would still show
-    /// the old source. Returns the rows that changed.
-    pub fn choose(&mut self, tab: Tab) -> Vec<usize> {
-        self.show(tab.source())
-    }
-
-    fn show(&mut self, current: Shown) -> Vec<usize> {
-        let sources = sources(current);
-        let changed = changed_rows(&self.sources, &sources);
-        self.sources = sources;
-        changed
     }
 }
 

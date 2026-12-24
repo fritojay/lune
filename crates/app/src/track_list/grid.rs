@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use lune_ui::services::covers;
+use lune_ui::services::session;
 use lune_ui::state::albums::Album;
 
 use super::TrackList;
@@ -38,9 +39,13 @@ impl TrackList {
     /// the open album and goes back to the top.
     pub(super) fn reload_grid(&mut self, reset: bool) {
         let (top, columns) = (self.grid_rows.logical_scroll_top(), self.grid.columns());
-        self.grid = self
-            .grid
-            .reloaded(self.grid_columns(), self.grid_shown, reset);
+        self.grid = self.grid.reloaded(
+            session::catalog(),
+            session::view(),
+            self.grid_columns(),
+            self.grid_shown,
+            reset,
+        );
         self.follow_open_album();
         let top = (!reset).then(|| ListOffset {
             item_ix: self.grid.relaid_row(top.item_ix, columns),
@@ -82,7 +87,9 @@ impl TrackList {
     /// Loads the open album's tracks for its panel.
     fn follow_open_album(&mut self) {
         self.open_album.set_shown(true, self.grid.open_album_id());
-        self.open_album = self.open_album.reloaded();
+        self.open_album = self
+            .open_album
+            .reloaded(session::catalog(), session::view());
     }
 
     /// Redraws grid rows `rows` at their new heights.

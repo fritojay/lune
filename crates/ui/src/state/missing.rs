@@ -3,7 +3,6 @@
 use lune_core::MissingTrack;
 
 use crate::services::format;
-use crate::services::session;
 
 pub struct MissingRow {
     pub label: String,
@@ -13,9 +12,8 @@ pub struct MissingRow {
     pub track_id: i64,
 }
 
-/// The session's list as it is now.
-pub fn rows() -> Vec<MissingRow> {
-    session::missing().iter().map(row).collect()
+pub fn rows(missing: &[MissingTrack]) -> Vec<MissingRow> {
+    missing.iter().map(row).collect()
 }
 
 fn row(track: &MissingTrack) -> MissingRow {

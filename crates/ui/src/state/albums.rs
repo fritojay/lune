@@ -1,15 +1,15 @@
-//! The main pane's track list (`session::view`), one row per album so the
+//! The main pane's track list, one row per album so the
 //! UI can draw the cover beside the album's tracks. A track's place in the
 //! view is its album's first index plus its position in the album. With
 //! `one_album` set, it shows only the view's rows of one album.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
 
 use lune_core::{Catalog, ListTrack, SortColumn, View, file_type};
 
 use crate::services::format;
-use crate::services::session;
 use crate::state::columns;
 
 /// Most tracks one row shows. A row draws all of its tracks at once, so a huge one (such as untagged files, which all share one album)
@@ -146,6 +146,7 @@ impl Album<'_> {
     }
 }
 
+#[derive(Default)]
 pub struct AlbumList {
     one_album: bool,
     album_id: Option<i64>,
@@ -154,20 +155,6 @@ pub struct AlbumList {
     rows: Vec<Row>,
     playing: Option<i64>,
     shown_columns: Vec<SortColumn>,
-}
-
-impl Default for AlbumList {
-    fn default() -> Self {
-        Self {
-            playing: session::now_playing(),
-            shown_columns: shown_columns(),
-            one_album: false,
-            album_id: None,
-            catalog: None,
-            view: Rc::default(),
-            rows: Vec::new(),
-        }
-    }
 }
 
 impl AlbumList {
@@ -186,11 +173,9 @@ impl AlbumList {
         self.album_id = album_id;
     }
 
-    /// The list from the session's view as it is now.
-    pub fn reloaded(&self) -> Self {
+    /// The list of `view`'s tracks.
+    pub fn reloaded(&self, catalog: Option<Rc<Catalog>>, view: Rc<View>) -> Self {
         let (one_album, album_id) = (self.one_album, self.album_id);
-        let view = session::view();
-        let catalog = session::catalog();
         let rows = shown_rows(catalog.as_deref(), &view, one_album, album_id);
         Self {
             one_album,
@@ -233,14 +218,14 @@ impl AlbumList {
         )
     }
 
-    /// Follows the track playing.
-    pub fn now_playing(&mut self) {
-        self.playing = session::now_playing();
+    /// Marks track `playing`.
+    pub fn set_playing(&mut self, playing: Option<i64>) {
+        self.playing = playing;
     }
 
-    /// Follows the columns shown; every row changes.
-    pub fn columns_changed(&mut self) {
-        self.shown_columns = shown_columns();
+    /// Shows all columns but `hidden`; every row changes.
+    pub fn set_hidden_columns(&mut self, hidden: &BTreeSet<SortColumn>) {
+        self.shown_columns = columns::shown(hidden).map(|column| column.column).collect();
     }
 }
 
@@ -328,12 +313,6 @@ fn track_artist(track: &ListTrack) -> String {
         Some(artist) if !artist.trim().is_empty() => format::artist(artist),
         _ => format::artist(&track.album_artist),
     }
-}
-
-fn shown_columns() -> Vec<SortColumn> {
-    columns::shown(&session::hidden_columns())
-        .map(|column| column.column)
-        .collect()
 }
 
 /// The length of the tracks shown, or empty when none of them has a known

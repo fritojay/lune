@@ -87,11 +87,11 @@ pub struct Unavailable {
 pub fn show_unavailable(library: Entity<LibraryState>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let missing = on_change(Change::Missing, cx, |list: &mut Unavailable, _| {
-            list.rows = missing::rows();
+            list.rows = missing::rows(&session::missing());
         });
         Unavailable {
             library,
-            rows: missing::rows(),
+            rows: missing::rows(&session::missing()),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _missing: missing,

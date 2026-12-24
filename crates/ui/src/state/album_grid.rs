@@ -1,4 +1,4 @@
-//! The main pane's albums (`session::view`) as a grid: each row holds up to
+//! The main pane's albums as a grid: each row holds up to
 //! `columns` albums, so the UI can open an album's tracks between two rows.
 
 use std::ops::Range;
@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use lune_core::{Catalog, View};
 
-use crate::services::session;
 use crate::state::albums::{self, Album, album_at};
 
 /// A grid row: its albums' indices in the view.
@@ -39,7 +38,7 @@ impl Default for AlbumGrid {
             active: false,
             open: None,
             open_album_id: None,
-            playing: session::now_playing(),
+            playing: None,
             catalog: None,
             view: Rc::default(),
         }
@@ -61,12 +60,19 @@ impl AlbumGrid {
         self.open_album_id
     }
 
-    /// The grid `columns` wide from the session's view as it is now, or
-    /// empty unless `active`. `reset` closes the open album.
-    pub fn reloaded(&self, columns: usize, active: bool, reset: bool) -> Self {
+    /// The grid of `view`'s albums, `columns` wide, or empty unless
+    /// `active`. `reset` closes the open album.
+    pub fn reloaded(
+        &self,
+        catalog: Option<Rc<Catalog>>,
+        view: Rc<View>,
+        columns: usize,
+        active: bool,
+        reset: bool,
+    ) -> Self {
         let columns = columns.max(1);
         let (view, catalog) = if active {
-            (session::view(), session::catalog())
+            (view, catalog)
         } else {
             (Rc::default(), None)
         };
@@ -99,10 +105,9 @@ impl AlbumGrid {
         })
     }
 
-    /// Follows the track playing. Returns the rows that hold the new one's
-    /// tile or the old one's.
-    pub fn now_playing(&mut self) -> Vec<usize> {
-        let playing = session::now_playing();
+    /// Marks track `playing`. Returns the rows that hold its tile or the
+    /// last one's.
+    pub fn set_playing(&mut self, playing: Option<i64>) -> Vec<usize> {
         let ids: Vec<i64> = [self.playing, playing].into_iter().flatten().collect();
         let rows = self.rows_of(albums::albums_showing(
             self.catalog.as_deref(),

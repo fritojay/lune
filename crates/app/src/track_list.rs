@@ -115,7 +115,13 @@ impl TrackList {
         library: Entity<LibraryState>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let albums = AlbumList::default().reloaded();
+        let mut albums = AlbumList::default().reloaded(session::catalog(), session::view());
+        let mut open_album = AlbumList::default();
+        open_album.set_shown(true, None);
+        for list in [&mut albums, &mut open_album] {
+            list.set_playing(session::now_playing());
+            list.set_hidden_columns(&session::hidden_columns());
+        }
         let rows = ListState::new(albums.len(), ListAlignment::Top, px(400.));
         // A finished cover only needs a redraw, which every call makes.
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
@@ -135,15 +141,17 @@ impl TrackList {
         })
         .detach();
         on_change(Change::NowPlaying, cx, |list: &mut Self, _| {
-            list.albums.now_playing();
-            list.open_album.now_playing();
-            let rows = list.grid.now_playing();
+            let playing = session::now_playing();
+            list.albums.set_playing(playing);
+            list.open_album.set_playing(playing);
+            let rows = list.grid.set_playing(playing);
             list.grid_rows_changed(&rows);
         })
         .detach();
         on_change(Change::Columns, cx, |list: &mut Self, _| {
-            list.albums.columns_changed();
-            list.open_album.columns_changed();
+            let hidden = session::hidden_columns();
+            list.albums.set_hidden_columns(&hidden);
+            list.open_album.set_hidden_columns(&hidden);
             list.rows.remeasure();
             list.grid_rows.remeasure();
         })
@@ -169,11 +177,7 @@ impl TrackList {
             grid_rows: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_width: Rc::default(),
             reveal: Rc::default(),
-            open_album: {
-                let mut open = AlbumList::default();
-                open.set_shown(true, None);
-                open
-            },
+            open_album,
             saved_album: session::saved_window().open_album,
         }
     }
@@ -186,7 +190,7 @@ impl TrackList {
 
     /// `reset` is false when the list should keep its place.
     fn refresh(&mut self, reset: bool) {
-        self.albums = self.albums.reloaded();
+        self.albums = self.albums.reloaded(session::catalog(), session::view());
         self.track_rows.selection.edit(Rows::clear);
         let top = (!reset).then(|| self.rows.logical_scroll_top());
         replace_rows(&self.rows, self.albums.len(), None, top);
