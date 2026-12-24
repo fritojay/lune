@@ -3,6 +3,8 @@
 //!
 //! [`NowPlayingLine`]: crate::now_playing_line::NowPlayingLine
 
+use std::rc::Rc;
+
 use gpui::{
     Anchor, App, Context, Div, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
     Render, Rgba, SharedString, Stateful, WeakEntity, Window, anchored, deferred, div, point,
@@ -10,7 +12,7 @@ use gpui::{
 };
 
 use lune_core::Repeat;
-use lune_ui::services::session;
+use lune_ui::services::session::{self, QueueManager};
 use lune_ui::services::ui_thread::Part;
 use lune_ui::state::player::Player;
 
@@ -44,8 +46,8 @@ impl EventEmitter<QueueToggled> for PlayerBar {}
 
 impl PlayerBar {
     /// Opens the audio output and follows playback.
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut bar = Self::unopened(cx);
+    pub fn new(queue: Rc<QueueManager>, cx: &mut Context<Self>) -> Self {
+        let mut bar = Self::unopened(queue, cx);
         // `GpuiThread` redraws the bar, so there is nothing to sync.
         let ui = Part::new(
             GpuiThread::redrawing_changes(cx, |bar: &Self| bar.player.shown().clone()),
@@ -58,9 +60,9 @@ impl PlayerBar {
 
     /// The bar before `new` opens the output and follows playback, as tests
     /// use it.
-    pub fn unopened(cx: &mut Context<Self>) -> Self {
+    pub fn unopened(queue: Rc<QueueManager>, cx: &mut Context<Self>) -> Self {
         Self {
-            player: Player::default(),
+            player: Player::new(queue),
             seeking: None,
             volume_open: false,
             volume_focus: cx.focus_handle(),

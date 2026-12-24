@@ -1,9 +1,11 @@
+use std::rc::Rc;
+
 use gpui::{
     Entity, Modifiers, MouseButton, Pixels, Point, Render, TestAppContext, VisualTestContext,
     Window, div, point, px, size,
 };
 use lune_core::TrackRef;
-use lune_ui::services::session;
+use lune_ui::services::session::QueueManager;
 
 use super::*;
 use crate::filter_pane::FilterPane;
@@ -35,8 +37,8 @@ impl Render for OverQueue {
 
 const STRIP: f32 = 30.;
 
-fn queue_ids() -> Vec<i64> {
-    session::queue()
+fn queue_ids(queue: &QueueManager) -> Vec<i64> {
+    queue
         .get()
         .items()
         .iter()
@@ -45,17 +47,20 @@ fn queue_ids() -> Vec<i64> {
 }
 
 /// The queue pane, holding tracks 1 to 6, under a strip of `source` rows.
-fn queue_window(source: TrackSource, cx: &mut TestAppContext) -> &mut VisualTestContext {
+fn queue_window<'a>(
+    source: TrackSource,
+    queue: &Rc<QueueManager>,
+    cx: &'a mut TestAppContext,
+) -> &'a mut VisualTestContext {
     let track = |id| TrackRef {
         id,
         path: format!("/music/{id}.flac").into(),
         replaygain: Default::default(),
     };
-    let queue = session::queue();
     queue.clear();
     queue.add((1..=6).map(track).collect());
     let (_, cx) = cx.add_window_view(|_, cx| {
-        let player = cx.new(PlayerBar::unopened);
+        let player = cx.new(|cx| PlayerBar::unopened(Rc::clone(queue), cx));
         let filters = cx.new(FilterPane::new);
         let queue = cx.new(|cx| QueuePane::new(player, filters, cx));
         OverQueue { source, queue }
@@ -84,8 +89,8 @@ fn over_row(y: f32) -> Point<Pixels> {
 }
 
 /// Drags row 0 of `source` from the strip onto the queue's rows, and drops it.
-fn drop_on_queue(source: TrackSource, cx: &mut TestAppContext) {
-    let cx = queue_window(source, cx);
+fn drop_on_queue(source: TrackSource, queue: &Rc<QueueManager>, cx: &mut TestAppContext) {
+    let cx = queue_window(source, queue, cx);
     press(cx, point(px(20.), px(10.)));
     drag(cx, point(px(30.), px(20.)));
     for y in [150., 200., 205.] {
@@ -96,8 +101,8 @@ fn drop_on_queue(source: TrackSource, cx: &mut TestAppContext) {
 
 /// Drags a queue row over another and lets go outside the list, then
 /// drags one again and lets go as soon as the drag starts.
-fn cancel_then_drop_at_once(cx: &mut TestAppContext) {
-    let cx = queue_window(TrackSource::Queue, cx);
+fn cancel_then_drop_at_once(queue: &Rc<QueueManager>, cx: &mut TestAppContext) {
+    let cx = queue_window(TrackSource::Queue, queue, cx);
     press(cx, over_row(150.));
     drag(cx, over_row(160.));
     drag(cx, over_row(205.));
@@ -110,11 +115,12 @@ fn cancel_then_drop_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn only_queue_rows_dropped_on_the_queue_move(cx: &mut TestAppContext) {
-    drop_on_queue(TrackSource::View, cx);
-    assert_eq!(queue_ids(), [1, 2, 3, 4, 5, 6]);
-    drop_on_queue(TrackSource::Queue, cx);
-    assert_ne!(queue_ids(), [1, 2, 3, 4, 5, 6]);
+    let queue = Rc::default();
+    drop_on_queue(TrackSource::View, &queue, cx);
+    assert_eq!(queue_ids(&queue), [1, 2, 3, 4, 5, 6]);
+    drop_on_queue(TrackSource::Queue, &queue, cx);
+    assert_ne!(queue_ids(&queue), [1, 2, 3, 4, 5, 6]);
     // Where the cancelled drag last landed is forgotten.
-    cancel_then_drop_at_once(cx);
-    assert_eq!(queue_ids(), [1, 2, 3, 4, 5, 6]);
+    cancel_then_drop_at_once(&queue, cx);
+    assert_eq!(queue_ids(&queue), [1, 2, 3, 4, 5, 6]);
 }

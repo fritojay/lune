@@ -47,7 +47,6 @@ use gpui::{
     size,
 };
 
-use lune_ui::services::session;
 use lune_ui::state::window_layout;
 use lune_ui::{config, logging};
 
@@ -82,7 +81,6 @@ fn run(started: Instant) -> anyhow::Result<()> {
         Err(err) => bail!("couldn't lock the library: {err}"),
     };
     config::set(config)?;
-    session::set_ui_thread();
     #[cfg(target_os = "linux")]
     lune_pulse_cookie::ensure();
 
@@ -90,11 +88,6 @@ fn run(started: Instant) -> anyhow::Result<()> {
         .with_assets(icons::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            cx.on_app_quit(|_| {
-                save_on_quit();
-                async {}
-            })
-            .detach();
             cx.bind_keys(
                 gpui_elements::editable_text::actions::default_bindings().as_keybindings(Some(
                     gpui_elements::editable_text::actions::DEFAULT_INPUT_CONTEXT,
@@ -157,7 +150,7 @@ fn open_main_window(cx: &mut App) {
             main.update_menus(cx);
             main.follow_bounds(window, cx);
         });
-        window::at_quit(main.clone(), cx, MainWindow::save_layout);
+        window::at_quit(main.clone(), cx, MainWindow::save_on_quit);
         window.focus(&main.focus_handle(cx), cx);
         main
     }) {
@@ -181,12 +174,4 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
             None
         }
     }
-}
-
-fn save_on_quit() {
-    // Before the library loads, the queue in memory is empty, not the saved one.
-    if session::catalog().is_some() {
-        session::queue().save_position();
-    }
-    session::finish_saving();
 }

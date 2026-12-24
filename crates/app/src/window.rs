@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use lune_core::WindowState;
-use lune_ui::services::session::{self, Change};
+use lune_ui::services::session::{self, Change, QueueManager};
 use lune_ui::state::player::Player;
 use lune_ui::state::window_layout;
 
@@ -125,7 +125,8 @@ pub struct MainWindow {
 impl MainWindow {
     /// Loads the library, opens the audio output, and follows changes.
     pub fn new(layout: &WindowState, cx: &mut Context<Self>) -> Self {
-        let library = cx.new(LibraryState::new);
+        let play_queue: Rc<QueueManager> = Rc::default();
+        let library = cx.new(|cx| LibraryState::new(Rc::clone(&play_queue), cx));
         let preferences = cx.new(PreferencesState::new);
         cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |window, _, cx| {
@@ -133,7 +134,7 @@ impl MainWindow {
             cx.notify();
         })
         .detach();
-        let player = cx.new(PlayerBar::new);
+        let player = cx.new(|cx| PlayerBar::new(play_queue, cx));
         let filters = cx.new(FilterPane::new);
         let grouping = cx.new(|cx| GroupingBar::new(filters.clone(), cx));
         let search = cx.new(|cx| SearchField::new(filters.clone(), cx));
@@ -183,8 +184,18 @@ impl MainWindow {
         .detach();
     }
 
-    /// Saves the layout for the next launch, as the app quits.
-    pub fn save_layout(&self, cx: &App) {
+    /// Saves the layout and the queue's position, and waits for all saves.
+    pub fn save_on_quit(&self, cx: &App) {
+        self.save_layout(cx);
+        // Before the library loads, the queue in memory is empty, not the saved one.
+        if session::catalog().is_some() {
+            self.player.read(cx).player.save_position();
+        }
+        session::finish_saving();
+    }
+
+    /// Saves the layout for the next launch.
+    fn save_layout(&self, cx: &App) {
         let (bounds, maximized) = match self.window_bounds {
             Some(WindowBounds::Maximized(bounds)) => (bounds, true),
             Some(WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds)) => {

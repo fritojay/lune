@@ -50,8 +50,8 @@ impl QueuePane {
     ) -> Self {
         covers::on_ready(GpuiThread::new(cx), |_: &mut Self, _| {}).detach();
         for change in [Change::Catalog, Change::Missing, Change::Queue] {
-            on_change(change, cx, |pane: &mut Self, _| {
-                pane.list = QueueList::current();
+            on_change(change, cx, |pane: &mut Self, cx| {
+                pane.list = QueueList::of(&pane.player.read(cx).player.queue());
                 // Rows move on every change.
                 pane.track_rows.selection.edit(Rows::clear);
             })
@@ -68,7 +68,7 @@ impl QueuePane {
         .detach();
         let playing = player.read(cx).player.queue_index();
         Self {
-            list: QueueList::current(),
+            list: QueueList::of(&player.read(cx).player.queue()),
             player,
             filters,
             track_rows: TrackRows::default(),

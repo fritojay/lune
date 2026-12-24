@@ -1,6 +1,8 @@
 //! State shared by the UI objects, which each hold their own part of the
-//! window; what they share lives here: the catalog and
-//! current view, and the queue. Objects that show it subscribe to its [`Change`]s with [`on_change`].
+//! window; what they share lives here: the catalog and current view. Objects
+//! that show it subscribe to its [`Change`]s with [`on_change`]. The queue
+//! announces its changes here too, but the player and the library are each
+//! given the one [`QueueManager`].
 //!
 //! This file holds the UI thread's state and its notifications. The rest is
 //! split by the threads that use it: the [`playlists`] and the
@@ -28,7 +30,7 @@ pub use self::playlists::{
     create_playlist, edit_playlists, forget_tracks, listed, load_playlists, playlists,
     playlists_loaded,
 };
-pub use self::queue::{QueueManager, QueuePlayer, queue, set_ui_thread};
+pub use self::queue::{QueueManager, QueuePlayer};
 pub use self::saves::{Save, Saver, finish_saving, save, set_writes};
 use crate::services::ui_thread::UiThread;
 

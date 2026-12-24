@@ -192,21 +192,22 @@ fn deleted_tracks_leave_the_playlists_and_the_queue_and_the_rest_keep_their_orde
     };
     let mut saved = Queue::default();
     let _ = saved.replace([5, 1, 5, 2].map(track), 2);
-    queue().load(saved);
+    let queue = QueueManager::default();
+    queue.load(saved);
     let changes = recorded();
 
-    forget_tracks(&[5, 3, 9]);
+    forget_tracks(&[5, 3, 9], &queue);
 
     assert_eq!(
         *playlists(),
         [playlist("2", vec![1, 2]), playlist("3", vec![2])]
     );
-    let queued: Vec<i64> = queue().get().items().iter().map(|i| i.track_id).collect();
+    let queued: Vec<i64> = queue.get().items().iter().map(|i| i.track_id).collect();
     assert_eq!(queued, [1, 2]);
     assert_eq!(*changes.borrow(), [Change::Playlists, Change::Queue]);
 
     changes.borrow_mut().clear();
-    forget_tracks(&[5, 7]);
+    forget_tracks(&[5, 7], &queue);
     assert!(changes.borrow().is_empty(), "nothing held them");
 }
 

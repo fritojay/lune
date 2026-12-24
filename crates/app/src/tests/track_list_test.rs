@@ -42,9 +42,9 @@ fn text_system() -> std::sync::Arc<dyn gpui::PlatformTextSystem> {
 fn pane(cx: &mut TestAppContext) -> (Entity<TrackList>, &mut VisualTestContext) {
     let (list, cx) = cx.add_window_view(|_, cx| {
         let filters = cx.new(FilterPane::new);
-        let player = cx.new(PlayerBar::unopened);
+        let player = cx.new(|cx| PlayerBar::unopened(Rc::default(), cx));
         let library = cx.new(|_| LibraryState {
-            library: lune_ui::state::library::Library::default(),
+            library: lune_ui::state::library::Library::new(Rc::default()),
         });
         TrackList::new(filters, player, library, cx)
     });

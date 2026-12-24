@@ -6,12 +6,13 @@ mod opening;
 mod volume;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lune_core::{ListId, Repeat, SlotId, TrackRef, gain_source};
+use lune_core::{ListId, Queue, Repeat, SlotId, TrackRef, gain_source};
 use lune_engine::{
     Event, OutputKind, PlayId, PlaybackState, Player as Engine, PlayerConfig, QueueEntry, Upcoming,
 };
@@ -29,6 +30,7 @@ use crate::services::ui_thread::{AnyUiThread, UiThread};
 
 pub struct Player {
     shown: Shown,
+    queue: Rc<QueueManager>,
     player: Option<Arc<Engine>>,
     closing: Vec<JoinHandle<()>>,
     opening: Opening,
@@ -64,10 +66,12 @@ pub struct Shown {
     muted: bool,
 }
 
-impl Default for Player {
-    fn default() -> Self {
+impl Player {
+    /// Plays `queue`, once [`Self::init`] has opened the output.
+    pub fn new(queue: Rc<QueueManager>) -> Self {
         let (volume, muted) = session::volume();
         Self {
+            queue,
             shown: Shown {
                 volume,
                 muted,
@@ -84,9 +88,7 @@ impl Default for Player {
             ui: None,
         }
     }
-}
 
-impl Player {
     /// If it can't close in the background, it closes here.
     fn close(&mut self, player: impl Send + 'static) {
         self.closing.extend(close(player));
@@ -97,7 +99,7 @@ impl Drop for Player {
     /// The app is quitting: it doesn't wait for the output to close.
     fn drop(&mut self) {
         if let Some(player) = self.player.take() {
-            session::queue().disconnect();
+            self.queue.disconnect();
             drop(close(player));
         }
     }
@@ -119,6 +121,16 @@ fn close(player: impl Send + 'static) -> Option<JoinHandle<()>> {
 impl Player {
     pub fn shown(&self) -> &Shown {
         &self.shown
+    }
+
+    /// The queue as it is now.
+    pub fn queue(&self) -> Rc<Queue> {
+        self.queue.get()
+    }
+
+    /// Saves where playback has got to, before quitting.
+    pub fn save_position(&self) {
+        self.queue.save_position();
     }
 
     pub fn available(&self) -> bool {
@@ -189,7 +201,7 @@ impl Player {
     pub fn init(&mut self, ui: impl UiThread<Self>) {
         let ui = AnyUiThread::new(ui);
         self.ui = Some(ui.clone());
-        apply_gain_source();
+        self.apply_gain_source();
         self.open_output(None);
         let fast = Arc::clone(&self.poll_fast);
         let interval = move || {
@@ -226,7 +238,7 @@ impl Player {
             }
         })
         .detach();
-        session::on_change(ui.clone(), Change::ReplayGain, |_| apply_gain_source()).detach();
+        session::on_change(ui.clone(), Change::ReplayGain, Self::apply_gain_source).detach();
     }
 
     // `rows` are some of `source`'s rows, in any order.
@@ -262,11 +274,15 @@ impl Player {
 
     /// The rows' track ids, in list order.
     pub fn track_ids(&self, source: TrackSource, rows: &[usize]) -> Vec<i64> {
-        selected_tracks(&Selection::new(source, rows.iter().copied()))
+        self.selected(&Selection::new(source, rows.iter().copied()))
             .unwrap_or_default()
             .into_iter()
             .map(|track| track.id)
             .collect()
+    }
+
+    fn selected(&self, selection: &Selection) -> Option<Vec<TrackRef>> {
+        selected_tracks(selection, &self.queue.get())
     }
 
     /// The track at `row`, unless it isn't in the library.
@@ -279,30 +295,30 @@ impl Player {
     }
 
     pub fn remove_queue_rows(&mut self, rows: &[usize]) {
-        session::queue().remove_rows(rows);
+        self.queue.remove_rows(rows);
         self.show_queue();
     }
 
     /// Moves the queue's `rows`, keeping their order, to before the row now
     /// at `to`.
     pub fn move_queue_rows(&mut self, rows: &[usize], to: usize) {
-        session::queue().move_rows(rows, to);
+        self.queue.move_rows(rows, to);
         self.show_queue();
     }
 
     fn play_view(&mut self, start: usize) {
         let every_row = (0..session::view().len()).collect();
-        let Some(tracks) = selected_tracks(&Selection::View(every_row)) else {
+        let Some(tracks) = self.selected(&Selection::View(every_row)) else {
             return;
         };
         self.forget_resume();
-        session::queue().play_tracks(tracks, start);
+        self.queue.play_tracks(tracks, start);
         self.show_queue();
     }
 
     fn play_queue_row(&mut self, row: usize) {
         self.forget_resume();
-        session::queue().play_row(row);
+        self.queue.play_row(row);
         self.show_queue();
     }
 
@@ -312,31 +328,31 @@ impl Player {
         rows: &[usize],
         insert: fn(&QueueManager, Vec<TrackRef>),
     ) {
-        let Some(tracks) = selected_tracks(&Selection::new(source, rows.iter().copied())) else {
+        let Some(tracks) = self.selected(&Selection::new(source, rows.iter().copied())) else {
             return;
         };
-        insert(&session::queue(), tracks);
+        insert(&self.queue, tracks);
         self.show_queue();
     }
 
     pub fn clear_queue(&mut self) {
         self.forget_resume();
-        session::queue().clear();
+        self.queue.clear();
         self.show_queue();
     }
 
     pub fn set_shuffle(&mut self, on: bool) {
-        session::queue().set_shuffle(on);
+        self.queue.set_shuffle(on);
         self.show_queue();
     }
 
     /// Off, then all, then one.
     pub fn cycle_repeat(&mut self) {
-        self.set_repeat(session::queue().get().repeat().next());
+        self.set_repeat(self.queue.get().repeat().next());
     }
 
     pub fn set_repeat(&mut self, repeat: Repeat) {
-        session::queue().set_repeat(repeat);
+        self.queue.set_repeat(repeat);
         self.show_queue();
     }
 
@@ -351,12 +367,12 @@ impl Player {
             player.toggle_pause();
             return;
         }
-        session::queue().play();
+        self.queue.play();
         self.show_queue();
     }
 
     pub fn next(&mut self) {
-        session::queue().next();
+        self.queue.next();
         self.show_queue();
     }
 
@@ -367,14 +383,14 @@ impl Player {
             return;
         };
         let status = player.status();
-        let current = session::queue().get().current_slot();
+        let current = self.queue.get().current_slot();
         // Else the current one was only just asked for.
         let heard = status.entry.map(|entry| SlotId(entry.0)) == current;
         if heard && status.position > PREVIOUS_RESTART_AFTER {
             log_err(player.seek(Duration::ZERO));
             return;
         }
-        session::queue().previous();
+        self.queue.previous();
         self.show_queue();
     }
 
@@ -451,7 +467,7 @@ impl Player {
             MediaCommand::Previous => self.previous(),
             MediaCommand::Stop => {
                 self.forget_resume();
-                session::queue().stop();
+                self.queue.stop();
             }
             // MPRIS: a position past the end of the track is ignored.
             MediaCommand::Seek(position) if position.as_secs_f64() > self.shown.duration => {}
@@ -493,10 +509,10 @@ impl Player {
         self.poll_fast.store(playing, Ordering::Relaxed);
         let position = match status.entry {
             Some(entry) => {
-                session::queue().set_position(SlotId(entry.0), status.position);
+                self.queue.set_position(SlotId(entry.0), status.position);
                 status.position
             }
-            None => session::queue().get().resume_position(),
+            None => self.queue.get().resume_position(),
         };
         self.shown.position = position.as_secs_f64();
         if let Some(duration) = status.duration {
@@ -509,7 +525,7 @@ impl Player {
     }
 
     fn engine_event(&mut self, event: Event) {
-        session::queue().on_event(event);
+        self.queue.on_event(event);
         match event {
             Event::Started { .. } | Event::Ended { .. } => self.show_queue(),
             Event::NeedsMore { .. } => {}
@@ -572,11 +588,11 @@ impl Player {
                 // It may have been toggled while the output opened.
                 apply_gapless(&player);
                 let player = Arc::new(player);
-                session::queue().connect(player.clone());
+                self.queue.connect(player.clone());
                 self.player = Some(player);
                 self.shown.available = true;
                 if let Some((entry, position, playing)) = resume {
-                    session::queue().go_on_from(SlotId(entry.0), position, playing);
+                    self.queue.go_on_from(SlotId(entry.0), position, playing);
                     self.show_queue();
                 }
             }
@@ -599,11 +615,16 @@ impl Player {
             .as_ref()
             .and_then(|player| resume_from(&player.status()));
         if let Some(player) = self.player.take() {
-            session::queue().disconnect();
+            self.queue.disconnect();
             self.close(player);
         }
         self.shown.available = false;
         self.open_output(resume);
+    }
+
+    fn apply_gain_source(&mut self) {
+        self.queue
+            .set_gain_source(with_store(|store| gain_source(store.settings())));
     }
 
     fn forget_resume(&mut self) {
@@ -620,7 +641,8 @@ impl Player {
         let Some(catalog) = session::catalog() else {
             return;
         };
-        session::queue().refresh_gains(|id| catalog.by_id(id).map(|track| track.replaygain));
+        self.queue
+            .refresh_gains(|id| catalog.by_id(id).map(|track| track.replaygain));
     }
 
     /// Shows the queue's modes and its current track.
@@ -631,7 +653,7 @@ impl Player {
 
     fn show_modes(&mut self) {
         let (shuffle, repeat) = {
-            let queue = session::queue().get();
+            let queue = self.queue.get();
             (queue.shuffle(), queue.repeat())
         };
         if let Some(media) = &mut self.media {
@@ -649,7 +671,7 @@ impl Player {
     /// Shows the queue's current track, whether or not it is playing.
     fn update_now_playing(&mut self) {
         let (track_id, queue_index) = {
-            let queue = session::queue().get();
+            let queue = self.queue.get();
             (
                 queue.current().map(|item| item.track_id),
                 queue.current_index(),
@@ -713,10 +735,6 @@ const POLL_STOPPED: Duration = Duration::from_millis(250);
 
 fn apply_gapless(player: &Engine) {
     log_err(player.set_gapless(with_store(|store| store.settings().gapless)));
-}
-
-fn apply_gain_source() {
-    session::queue().set_gain_source(with_store(|store| gain_source(store.settings())));
 }
 
 impl QueuePlayer for Engine {

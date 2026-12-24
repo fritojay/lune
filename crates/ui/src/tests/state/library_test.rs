@@ -1,6 +1,7 @@
 use super::*;
-use lune_core::{FolderScan, ListTrack};
+use lune_core::{FolderScan, Gains, ListTrack, Queue, TrackRef};
 
+use crate::state::player::Player;
 use crate::test_util::{TempDir, list_track};
 
 #[test]
@@ -73,4 +74,30 @@ fn a_removed_folder_deletes_its_tracks_present_and_missing_unless_another_folder
     // A folder left that can't be resolved means prune removes nothing.
     let unmounted = root.join("unmounted");
     assert!(removed_with_folder(&a, &[a.clone(), unmounted], Some(&catalog), &missing).is_empty());
+}
+
+#[test]
+fn the_library_loads_and_edits_the_queue_the_player_plays() {
+    let queue = Rc::default();
+    let player = Player::new(Rc::clone(&queue));
+    let mut library = Library::new(queue);
+    let queued = || -> Vec<i64> {
+        let queue = player.queue();
+        queue.items().iter().map(|item| item.track_id).collect()
+    };
+    let mut saved = Queue::default();
+    let _ = saved.add([1, 2, 3].map(|id| TrackRef {
+        id,
+        path: PathBuf::from(format!("{id}.flac")),
+        replaygain: Gains::default(),
+    }));
+
+    library.apply(Update::Loaded(Catalog::new(Vec::new()), saved, None));
+    assert_eq!(queued(), [1, 2, 3]);
+    assert!(library.missing_is_listed(2));
+
+    library.apply(Update::Deleted(vec![2]));
+    assert_eq!(queued(), [1, 3]);
+    assert!(!library.missing_is_listed(2));
+    assert_eq!(library.listed_missing(2), "");
 }

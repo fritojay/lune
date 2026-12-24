@@ -4,6 +4,7 @@
 //! list is saved.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lune_core::{Catalog, FolderScan, MissingTrack};
@@ -15,12 +16,12 @@ use crate::services::library::connections;
 use crate::services::library::{
     Environment, Folder, LibraryService, Options, Request, StartupScan, Update, left_out_summary,
 };
-use crate::services::session;
+use crate::services::session::{self, QueueManager};
 use crate::services::settings::with_store;
 use crate::services::ui_thread::UiThread;
 
-#[derive(Default)]
 pub struct Library {
+    queue: Rc<QueueManager>,
     folders: Vec<Folder>,
     busy: bool,
     status: String,
@@ -32,6 +33,21 @@ pub struct Library {
 }
 
 impl Library {
+    /// Loads the saved queue into `queue`, and takes deleted tracks out of it.
+    pub fn new(queue: Rc<QueueManager>) -> Self {
+        Self {
+            queue,
+            folders: Vec::new(),
+            busy: false,
+            status: String::new(),
+            error: None,
+            missing_count: 0,
+            left_out_count: 0,
+            left_out: String::new(),
+            service: None,
+        }
+    }
+
     /// The library folders, as the library thread last listed them.
     pub fn folders(&self) -> &[Folder] {
         &self.folders
@@ -107,7 +123,7 @@ impl Library {
     pub fn apply(&mut self, update: Update) {
         match update {
             Update::Loaded(catalog, queue, playlists) => {
-                session::queue().load(queue);
+                self.queue.load(queue);
                 if let Some(saved) = playlists {
                     session::load_playlists(saved.playlists, saved.unused_id);
                 }
@@ -121,7 +137,7 @@ impl Library {
                 self.missing_count = tracks.len();
                 session::set_missing(tracks);
             }
-            Update::Deleted(ids) => session::forget_tracks(&ids),
+            Update::Deleted(ids) => session::forget_tracks(&ids, &self.queue),
             Update::LeftOut(files) => {
                 self.left_out_count = files.len();
                 self.left_out = left_out_summary(&files).unwrap_or_default();
@@ -184,7 +200,7 @@ impl Library {
     /// sentence, or empty if nothing.
     pub fn listed_in_folder(&self, folder: &Path) -> String {
         let folders = self.folder_paths();
-        listed_text(&removed_with_folder(
+        self.listed_text(&removed_with_folder(
             folder,
             &folders,
             session::catalog().as_deref(),
@@ -213,19 +229,25 @@ impl Library {
     /// What removing the unavailable track `id` takes out of the queue and
     /// the playlists, as a sentence, or empty if nothing.
     pub fn listed_missing(&self, id: i64) -> String {
-        listed_text(&[id])
+        self.listed_text(&[id])
     }
 
     /// Whether removing the unavailable track `id` takes it out of the queue
     /// or a playlist, so the user is asked first.
     pub fn missing_is_listed(&self, id: i64) -> bool {
-        session::listed(&[id]).any()
+        session::listed(&[id], &self.queue.get()).any()
     }
 
     /// [`Self::listed_missing`] for every unavailable track.
     pub fn listed_all_missing(&self) -> String {
         let ids: Vec<i64> = session::missing().iter().map(|t| t.id).collect();
-        listed_text(&ids)
+        self.listed_text(&ids)
+    }
+
+    fn listed_text(&self, track_ids: &[i64]) -> String {
+        session::listed(track_ids, &self.queue.get())
+            .summary()
+            .unwrap_or_default()
     }
 
     pub fn clear_error(&mut self) {
@@ -249,10 +271,6 @@ fn removed_with_folder(
         .map(|t| (t.id, t.path.as_path()));
     let gone = missing.iter().map(|t| (t.id, t.path.as_path()));
     lune_core::tracks_outside(present.chain(gone), &kept).unwrap_or_default()
-}
-
-fn listed_text(track_ids: &[i64]) -> String {
-    session::listed(track_ids).summary().unwrap_or_default()
 }
 
 pub fn shown_path(path: &Path) -> String {

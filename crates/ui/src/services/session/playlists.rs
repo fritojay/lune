@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use lune_core::{ListId, Playlist, Queue};
 
-use super::queue::queue;
+use super::queue::QueueManager;
 use super::saves::{Save, save};
 use super::{Change, UI, notify};
 
@@ -65,7 +65,7 @@ pub fn create_playlist(name: String, track_ids: Vec<i64>) -> Option<ListId> {
 /// Takes tracks deleted from the library out of the playlists and the queue.
 /// A playing track that is taken out plays on, and the one that took its
 /// place follows, as when the user removes it.
-pub fn forget_tracks(track_ids: &[i64]) {
+pub fn forget_tracks(track_ids: &[i64], queue: &QueueManager) {
     let deleted: HashSet<i64> = track_ids.iter().copied().collect();
     if playlists()
         .iter()
@@ -77,7 +77,7 @@ pub fn forget_tracks(track_ids: &[i64]) {
             }
         });
     }
-    queue().forget_tracks(&deleted);
+    queue.forget_tracks(&deleted);
 }
 
 /// Where some tracks are listed, to say what deleting them takes out.
@@ -141,7 +141,7 @@ impl Listed {
     }
 }
 
-/// [`Listed::of`] the playlists and queue as they are now.
-pub fn listed(track_ids: &[i64]) -> Listed {
-    Listed::of(track_ids, &playlists(), &queue().get())
+/// [`Listed::of`] the playlists as they are now, and `queue`.
+pub fn listed(track_ids: &[i64], queue: &Queue) -> Listed {
+    Listed::of(track_ids, &playlists(), queue)
 }

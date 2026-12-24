@@ -5,8 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
-use std::thread::{self, ThreadId};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lune_core::{
@@ -49,30 +48,11 @@ pub struct QueueManager {
     heard: Cell<Option<(EntryId, u64)>>,
 }
 
-thread_local! {
-    static QUEUE: Rc<QueueManager> = Rc::new(QueueManager::new(save));
-}
-
-static UI_THREAD: OnceLock<ThreadId> = OnceLock::new();
-
-/// Makes this the only thread that may use [`queue`]. Tests don't call it, as
-/// each runs on a thread, and with a queue, of its own.
-pub fn set_ui_thread() {
-    UI_THREAD.get_or_init(|| thread::current().id());
-}
-
-/// The app's queue. Panics off the UI thread, which would get an empty queue
-/// of its own and save it over the user's.
-pub fn queue() -> Rc<QueueManager> {
-    assert_on(UI_THREAD.get());
-    QUEUE.with(Rc::clone)
-}
-
-fn assert_on(ui_thread: Option<&ThreadId>) {
-    assert!(
-        ui_thread.is_none_or(|&id| id == thread::current().id()),
-        "the queue is used on the UI thread only"
-    );
+impl Default for QueueManager {
+    /// An empty queue, whose edits are saved in the library.
+    fn default() -> Self {
+        Self::new(save)
+    }
 }
 
 impl QueueManager {

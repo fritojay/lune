@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use lune_core::{Catalog, QueueItem, TrackRef, View};
+use lune_core::{Catalog, Queue, QueueItem, TrackRef, View};
 
 use crate::services::session;
 
@@ -63,9 +63,8 @@ fn rows_of<'a, T>(list: &'a [T], rows: &'a [usize]) -> impl Iterator<Item = &'a 
 }
 
 /// `None` until the library has loaded.
-pub fn selected_tracks(selection: &Selection) -> Option<Vec<TrackRef>> {
+pub fn selected_tracks(selection: &Selection, queue: &Queue) -> Option<Vec<TrackRef>> {
     let catalog = session::catalog()?;
-    let queue = session::queue().get();
     Some(selection.tracks(&catalog, &session::view(), queue.items()))
 }
 

@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use lune_core::{Catalog, ListTrack, MissingTrack};
+use lune_core::{Catalog, ListTrack, MissingTrack, Queue};
 
 use crate::services::format;
 use crate::services::session;
@@ -66,14 +66,8 @@ pub struct QueueList {
 }
 
 impl QueueList {
-    /// The session's queue as it is now.
-    pub fn current() -> Self {
-        let track_ids: Vec<i64> = session::queue()
-            .get()
-            .items()
-            .iter()
-            .map(|item| item.track_id)
-            .collect();
+    pub fn of(queue: &Queue) -> Self {
+        let track_ids: Vec<i64> = queue.items().iter().map(|item| item.track_id).collect();
         let catalog = session::catalog();
         let total: u64 = catalog.as_ref().map_or(0, |c| {
             track_ids

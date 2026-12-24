@@ -2,9 +2,11 @@
 //! entity: the window shows its errors, the track pane its scan's progress.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{App, Context, Entity, PathPromptOptions, Window};
 
+use lune_ui::services::session::QueueManager;
 use lune_ui::state::library::Library;
 
 use crate::ui_thread::GpuiThread;
@@ -15,8 +17,8 @@ pub struct LibraryState {
 
 impl LibraryState {
     /// Loads the library, and follows its scans from now on.
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut library = Library::default();
+    pub fn new(queue: Rc<QueueManager>, cx: &mut Context<Self>) -> Self {
+        let mut library = Library::new(queue);
         library.init(
             GpuiThread::new(cx),
             |state: &mut Self, update| state.library.apply(update),
