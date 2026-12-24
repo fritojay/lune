@@ -20,11 +20,18 @@ Cargo workspace (packages are named `lune-core`, `lune-engine`, `lune-pulse-cook
 - `crates/pulse-cookie`: creates the PulseAudio cookie on Linux when there is none, for cpal's PulseAudio client
 - `crates/test`: test data: the synthetic library (`synthetic`) the UI crates' tests and the track pane's benchmark load
 - `crates/ui`: what the UI shows and does, with no UI toolkit, in layers:
-  - `state/`: each part of the window as plain Rust: the player, the filter pane, the album list and grid, the preferences, and so on. The app's views each hold one of these and only adapt it to gpui.
-  - `services/`: under `state/`: the library thread, the state the parts share (`session/`), the settings file, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which `crates/app` implements for gpui.
+  - `lune.rs`: `Lune`, the app without its window. It owns the parts and the state they share, and is the only place that connects them.
+  - `state/`: the parts, as plain Rust: `Collection` (the library, its folders and the playlists), `Browser` (what the filter and main panes show), `Player` (playback and the queue) and `Preferences`, and what single views show, such as the album list and grid.
+  - `services/`: under `state/`: the library thread, the settings file, saving, errors, and helpers. Other threads call a UI object only through `ui_thread::UiThread`, which `crates/app` implements for gpui.
   - `platform/`: media keys, Show in Folder, and the Flatpak's document portal paths, which need no toolkit.
   - `config.rs` reads the command line and the environment once; `logging.rs` sets up the log.
-- `crates/app`: the window, on gpui-ce, over `crates/ui`. Each view (`window.rs`, `filter_pane.rs`, `track_list.rs`, `queue_pane.rs`, `player_bar.rs`, the dialogs) is a gpui entity holding a `lune_ui::state` part; `ui_thread.rs` makes an entity a `UiThread`, and `on_change` redraws one when the session changes. `menus.rs` builds the menu bar (native on macOS, drawn by `menu_bar.rs` elsewhere), `theme.rs` has the colors and sizes, and `single_instance.rs` keeps one app per library. `main.rs` starts the app.
+- `crates/app`: the window, on gpui-ce, over `crates/ui`. Each view (`window.rs`, `filter_pane.rs`, `track_list.rs`, `queue_pane.rs`, `player_bar.rs`, the dialogs) is a gpui entity with a `LuneEntity` (`lune.rs`), through which it reads and calls `Lune` and hears what changed; `ui_thread.rs` makes an entity a `UiThread`. `menus.rs` builds the menu bar (native on macOS, drawn by `menu_bar.rs` elsewhere), `theme.rs` has the colors and sizes, and `single_instance.rs` keeps one app per library. `main.rs` starts the app.
+
+### Where state goes
+
+- State has one owner, which gets what it needs when it is created. No global that a part must set before another can use it.
+- Parts never change each other. When a change to one matters to another (deleted tracks leave the queue), `Lune` has a method that does both. A part that only reads another takes it as an argument.
+- A part adds a `Change` for what it changed. Views redraw only on the changes they show: a `Position` change comes several times a second, and only the player bar follows it.
 
 ## Stack
 
@@ -58,7 +65,7 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 - `just test` runs everything. Run one crate's tests with `cargo test -p lune-core` or `cargo test -p lune-engine`, and one test with `cargo test -p lune-engine a_queue_edit`.
 - Unit tests live in `src/tests/<module>_test.rs`, not inline. The source file ends with `#[cfg(test)] #[path = "tests/<module>_test.rs"] mod tests;`, and the test file starts with `use super::*;`. `test_util.rs` lives in `src/tests/` too. If modules nest later, `src/tests/` mirrors the nesting. Because `tests` is still a child module, it can reach private items. Integration tests that use only the public API go in the crate's `tests/` directory.
 - Tests generate their own fixtures. Use `test_util` in each crate: temp dirs, generated WAV files, and fake tags injected through `scan_using`. Don't commit media files, and don't depend on ffmpeg in tests.
-- Engine timing tests drive the output buffer handler and renderer on one thread (`Sim` in `tests/decode/mod_test.rs`) instead of relying on timing. Whole-player tests use the capture sink in fast mode (`test_util::play_to_end`), which writes exactly the frames played. `crates/ui` tests its queue on a real player too (`tests/services/session/queue_test.rs`), with the capture sink from the engine's `test-util` feature.
+- Engine timing tests drive the output buffer handler and renderer on one thread (`Sim` in `tests/decode/mod_test.rs`) instead of relying on timing. Whole-player tests use the capture sink in fast mode (`test_util::play_to_end`), which writes exactly the frames played. `crates/ui` tests its queue on a real player too (`tests/state/player/queue_test.rs`), with the capture sink from the engine's `test-util` feature.
 - `unwrap`/`expect` are fine in tests (`clippy.toml`). Test helpers that create or remove files need `#[expect(clippy::disallowed_methods, reason = "...")]`.
 
 ## Conventions
@@ -75,7 +82,7 @@ symphonia (no system FFmpeg), cpal, rubato, rtrb, lofty, rusqlite (`bundled`, FT
 A field the filter pane can group by. Its definition goes in `crates/core/src/browse/field.rs` and its grouping in `browse/grouping.rs`; `browse/catalog.rs`, which builds the panes from those definitions, doesn't change:
 
 1. Add the variant to `Field`, `Field::ALL`, and `field_count` in `tests/browse/field_test.rs`, and give it an entry in `Field::def`: where its key comes from, its label, and its placeholder when the tag is missing. A text field only needs `key`, `label`, and `missing` on top of `FieldDef::TEXT`.
-2. Add a `Grouping` variant that lists it (to `Grouping::ALL`, `Grouping::def`, and `grouping_count` in `tests/browse/grouping_test.rs`), and its title in `Tab::title` in `crates/ui/src/state/sources.rs`. The grouping bar lists every tab of `Tab::all_tabs` (through `Sources`), so it gets one without other changes.
+2. Add a `Grouping` variant that lists it (to `Grouping::ALL`, `Grouping::def`, and `grouping_count` in `tests/browse/grouping_test.rs`), and its title in `Tab::title` in `crates/ui/src/state/sources.rs`. The grouping bar lists every tab of `Tab::all_tabs` (through `sources::sources`), so it gets one without other changes.
 3. If the data isn't on `ListTrack` yet: add it to `ListTrack` and `LIST_TRACK_COLUMNS` in `query.rs`, write a migration in `db.rs`, read it in `tags.rs`, and bump `READER_VERSION`.
 
 The proptests in `tests/browse/catalog_test.rs` run over `Grouping::ALL`, so the new grouping is tested without new tests.
