@@ -4,10 +4,11 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Pixels, Point, Render, UniformListScrollHandle,
-    Window, div, img, prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, IntoElement, Pixels, Point, Render, ScrollStrategy,
+    UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
 };
 
+use lune_core::SlotId;
 use lune_ui::services::changes::Change;
 use lune_ui::services::selection::TrackSource;
 use lune_ui::state::properties::Selected;
@@ -33,6 +34,7 @@ pub struct QueuePane {
     track_rows: TrackRows,
     menu: ContextMenu,
     scroll: UniformListScrollHandle,
+    scrolled_to: Option<SlotId>,
 }
 
 impl QueuePane {
@@ -43,18 +45,38 @@ impl QueuePane {
                 pane.list = queue_list(&pane.lune, cx);
                 // Rows move on every change.
                 pane.track_rows.selection.edit(Rows::clear);
+                pane.scroll_to_new_current(cx);
                 cx.notify();
             }
-            Change::NowPlaying | Change::Covers => cx.notify(),
+            Change::NowPlaying => {
+                pane.scroll_to_new_current(cx);
+                cx.notify();
+            }
+            Change::Covers => cx.notify(),
             _ => {}
         })
         .detach();
-        Self {
+        let mut pane = Self {
             list: queue_list(&lune, cx),
             lune,
             track_rows: TrackRows::default(),
             menu: ContextMenu::default(),
             scroll: UniformListScrollHandle::new(),
+            scrolled_to: None,
+        };
+        pane.scroll_to_new_current(cx);
+        pane
+    }
+
+    fn scroll_to_new_current(&mut self, cx: &gpui::App) {
+        let queue = self.lune.read(cx).player().queue();
+        let current = queue.current_slot();
+        if current == self.scrolled_to {
+            return;
+        }
+        self.scrolled_to = current;
+        if let Some(row) = queue.current_index() {
+            self.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
         }
     }
 

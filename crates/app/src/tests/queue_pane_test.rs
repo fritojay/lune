@@ -3,6 +3,9 @@ use gpui::{
     Window, div, point, px, size,
 };
 
+use lune_core::TrackRef;
+use lune_ui::lune::Lune;
+
 use super::*;
 use crate::reorder::{self, DraggedRows};
 use crate::test_util;
@@ -108,4 +111,82 @@ fn only_queue_rows_dropped_on_the_queue_move(cx: &mut TestAppContext) {
     // Where the cancelled drag last landed is forgotten.
     cancel_then_drop_at_once(&lune, cx);
     assert_eq!(queue_ids(&lune, cx), [1, 2, 3, 4, 5, 6]);
+}
+
+fn long_queue<'a>(
+    lune: &LuneEntity,
+    cx: &'a mut TestAppContext,
+) -> (Entity<QueuePane>, &'a mut VisualTestContext) {
+    let loaded = test_util::loaded_queue(1..=100);
+    cx.update(|cx| lune.update(cx, |lune| lune.apply(loaded)));
+    let lune = lune.clone();
+    let (pane, cx) = cx.add_window_view(|_, cx| QueuePane::new(lune, cx));
+    cx.simulate_resize(size(px(400.), px(600.)));
+    cx.run_until_parked();
+    (pane, cx)
+}
+
+fn edit(lune: &LuneEntity, cx: &mut VisualTestContext, act: impl FnOnce(&mut Lune)) {
+    cx.update(|_, cx| lune.update(cx, act));
+    cx.run_until_parked();
+}
+
+fn scroll_top(pane: &Entity<QueuePane>, cx: &mut VisualTestContext) -> Pixels {
+    pane.read_with(cx, |pane, _| -pane.scroll.0.borrow().base_handle.offset().y)
+}
+
+#[gpui::test]
+fn a_track_that_starts_is_scrolled_to_the_top(cx: &mut TestAppContext) {
+    let lune = cx.update(test_util::lune);
+    let (pane, cx) = long_queue(&lune, cx);
+    for row in [50, 52, 3, 0] {
+        edit(&lune, cx, |lune| lune.play(TrackSource::Queue, row));
+        assert_eq!(scroll_top(&pane, cx), px(ROW_HEIGHT) * row, "row {row}");
+    }
+    edit(&lune, cx, |lune| lune.play(TrackSource::Queue, 99));
+    let top = scroll_top(&pane, cx);
+    assert!(top > px(ROW_HEIGHT) * 80 && top < px(ROW_HEIGHT) * 99);
+}
+
+#[gpui::test]
+fn a_replaced_queue_is_scrolled_to_its_start_track(cx: &mut TestAppContext) {
+    let lune = cx.update(test_util::lune);
+    let (pane, cx) = long_queue(&lune, cx);
+    let tracks = |ids: std::ops::RangeInclusive<i64>| -> Vec<TrackRef> {
+        ids.map(|id| TrackRef {
+            id,
+            path: format!("/music/{id}.flac").into(),
+            replaygain: Default::default(),
+        })
+        .collect()
+    };
+    // The second time, the same track plays at the same row of a new queue.
+    for _ in 0..2 {
+        edit(&lune, cx, |lune| {
+            lune.player_mut().play_tracks(tracks(1..=200), 150);
+        });
+        assert_eq!(scroll_top(&pane, cx), px(ROW_HEIGHT) * 150);
+        pane.read_with(cx, |pane, _| {
+            pane.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+        });
+    }
+}
+
+#[gpui::test]
+fn queue_edits_leave_the_list_where_it_is(cx: &mut TestAppContext) {
+    let lune = cx.update(test_util::lune);
+    let (pane, cx) = long_queue(&lune, cx);
+    edit(&lune, cx, |lune| lune.play(TrackSource::Queue, 50));
+    let top = scroll_top(&pane, cx);
+    edit(&lune, cx, |lune| {
+        lune.player_mut().move_queue_rows(&[0], 60)
+    });
+    edit(&lune, cx, |lune| {
+        lune.player_mut().remove_queue_rows(&[1, 2])
+    });
+    // The current track itself, now at row 47.
+    edit(&lune, cx, |lune| lune.player_mut().remove_queue_rows(&[47]));
+    let current = cx.update(|_, cx| lune.read(cx).player().queue_index());
+    assert_eq!(current, None);
+    assert_eq!(scroll_top(&pane, cx), top);
 }
