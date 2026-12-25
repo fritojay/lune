@@ -7,7 +7,8 @@
 Updates the workspace version in Cargo.toml and Cargo.lock, and adds a
 release dated today at the top of the AppStream metadata. A final release
 replaces its own pre-releases there: AppStream would rank 2.0.0-rc.1 above
-2.0.0. Then commit and tag v1.2.3. check-version.py verifies the result.
+2.0.0. check-version.py verifies the result. `just bump-version` runs this,
+then commits and tags v1.2.3.
 """
 
 import datetime
