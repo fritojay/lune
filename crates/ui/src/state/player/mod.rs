@@ -375,8 +375,14 @@ impl Player {
 
     pub fn toggle_pause(&mut self) {
         let Some(player) = &self.player else {
-            if let Some(playing) = self.opening.toggle_resume() {
+            if let Some((_, position, playing)) = self.opening.toggle_resume() {
                 self.shown.playing = playing;
+                let state = if playing {
+                    PlaybackState::Playing
+                } else {
+                    PlaybackState::Paused
+                };
+                self.report_playback(state, position);
             }
             return;
         };
@@ -638,6 +644,7 @@ impl Player {
     fn forget_resume(&mut self) {
         if self.opening.forget_resume() {
             self.shown.playing = false;
+            self.report_playback(PlaybackState::Stopped, Duration::ZERO);
         }
     }
 

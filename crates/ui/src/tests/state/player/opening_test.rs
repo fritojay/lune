@@ -168,7 +168,7 @@ proptest! {
                     if let Some((_, _, playing)) = &mut model {
                         *playing = !*playing;
                     }
-                    prop_assert_eq!(opening.toggle_resume(), model.map(|(_, _, p)| p));
+                    prop_assert_eq!(opening.toggle_resume(), model);
                 }
                 WhileOpening::Seek(secs) => {
                     if let Some((_, at, _)) = &mut model {

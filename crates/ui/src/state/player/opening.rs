@@ -83,10 +83,10 @@ impl Opening {
 
     /// Pauses or unpauses what the next output goes on from, so a pause
     /// while there is no output isn't undone when one opens.
-    pub(super) fn toggle_resume(&mut self) -> Option<bool> {
+    pub(super) fn toggle_resume(&mut self) -> Option<Resume> {
         let (_, _, playing) = self.resume.as_mut()?;
         *playing = !*playing;
-        Some(*playing)
+        self.resume
     }
 
     pub(super) fn seek_resume(&mut self, position: Duration) {
