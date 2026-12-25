@@ -99,6 +99,27 @@ pub(super) fn run_device(
             Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    close_stream(stream, host.id());
+}
+
+/// On PulseAudio, dropping a stream the server has already removed never
+/// returns, and waiting for it would keep the next output from opening.
+#[cfg(target_os = "linux")]
+fn close_stream(stream: impl Send + 'static, host: cpal::HostId) {
+    if host != cpal::HostId::PulseAudio {
+        drop(stream);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("lune-stream-close".into())
+        .spawn(move || drop(stream));
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "could not close the audio stream in the background");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_stream<S>(stream: S, _host: cpal::HostId) {
     drop(stream);
 }
 

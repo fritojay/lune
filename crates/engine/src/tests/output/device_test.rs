@@ -293,6 +293,48 @@ fn the_linux_build_includes_the_pulseaudio_host_whose_streams_move() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn only_a_pulseaudio_stream_that_never_closes_is_not_waited_for() {
+    struct Closing {
+        release: Receiver<()>,
+        closed: mpsc::Sender<()>,
+    }
+    impl Drop for Closing {
+        fn drop(&mut self) {
+            let _ = self.release.recv();
+            let _ = self.closed.send(());
+        }
+    }
+    let wait = Duration::from_secs(5);
+    for (host, waits) in [
+        (cpal::HostId::PulseAudio, false),
+        (cpal::HostId::Alsa, true),
+    ] {
+        let (release, released) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let (returned_tx, returned) = mpsc::channel();
+        let stream = Closing {
+            release: released,
+            closed: closed_tx,
+        };
+        std::thread::spawn(move || {
+            close_stream(stream, host);
+            let _ = returned_tx.send(());
+        });
+        if waits {
+            assert!(
+                returned.recv_timeout(Duration::from_millis(100)).is_err(),
+                "{host:?}"
+            );
+        } else {
+            assert!(returned.recv_timeout(wait).is_ok(), "{host:?}");
+        }
+        release.send(()).unwrap();
+        assert!(closed.recv_timeout(wait).is_ok(), "{host:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_pulseaudio_stream_buffers_a_fraction_of_a_second_within_what_the_device_allows() {
     use cpal::{BufferSize, HostId, SupportedBufferSize};
     let range = |min, max| SupportedBufferSize::Range { min, max };
