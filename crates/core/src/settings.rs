@@ -101,6 +101,9 @@ pub struct Settings {
     /// thorough scan within [`THOROUGH_SCAN_EVERY`].
     pub daily_thorough_scan: bool,
     pub color_scheme: ColorScheme,
+    /// The font family the user chose; `None` is the system's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     pub sort_order: SortOrder,
     /// Whether the file lists the library folders. One that doesn't (left
     /// empty by a crash, or edited by hand) leaves the library as it is
@@ -127,6 +130,7 @@ impl Default for Settings {
             startup_scan: ScanMode::Quick,
             daily_thorough_scan: true,
             color_scheme: ColorScheme::System,
+            font: None,
             sort_order: SortOrder::Lexicographical,
             folders_listed: true,
             extra: toml::Table::new(),

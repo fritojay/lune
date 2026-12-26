@@ -1,6 +1,6 @@
 //! Preferences: the library folders, how they
-//! are scanned at launch, the audio output, ReplayGain, the color scheme,
-//! and the sort order. Each change is saved as it is made.
+//! are scanned at launch, the audio output, ReplayGain, the color scheme, the
+//! font, and the sort order. Each change is saved as it is made.
 
 use std::cell::Cell;
 use std::ops::RangeInclusive;
@@ -14,7 +14,9 @@ use gpui::{
 use lune_core::{ColorScheme, PREAMP_DB, ReplayGainMode, SortOrder, UNTAGGED_DB};
 use lune_ui::services::changes::Change;
 use lune_ui::state::collection::{scan_times, shown_path};
-use lune_ui::state::preferences::{Preferences, mode_label};
+use lune_ui::state::preferences::{
+    Preferences, font_choices, font_label, installed_fonts, mode_label,
+};
 
 use crate::controls::{checkbox, divider, dropdown, explanation, flat_button, heading, radio};
 use crate::dates;
@@ -66,6 +68,9 @@ pub struct PreferencesDialog {
     /// Where each drop-down was drawn, to open its choices under it.
     output_bounds: Rc<Cell<Bounds<Pixels>>>,
     gain_mode_bounds: Rc<Cell<Bounds<Pixels>>>,
+    font_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// As listed when the dialog opened.
+    installed_fonts: Vec<String>,
     /// The gain slider being dragged and its value: saved once, on release,
     /// as each change decodes the playing track again.
     dragging: Option<(Gain, f32)>,
@@ -92,6 +97,8 @@ pub fn open(lune: LuneEntity, window: &mut Window, cx: &mut App) {
             menu: ContextMenu::default(),
             output_bounds: Rc::default(),
             gain_mode_bounds: Rc::default(),
+            font_bounds: Rc::default(),
+            installed_fonts: installed_fonts(cx.text_system().all_font_names()),
             dragging: None,
             body_scroll: ScrollHandle::new(),
             folders_scroll: ScrollHandle::new(),
@@ -115,9 +122,10 @@ impl PreferencesDialog {
         cx: &mut Context<Self>,
     ) {
         let at = point(bounds.left(), bounds.bottom() + px(2.));
-        self.menu = ContextMenu::open(
+        self.menu = ContextMenu::open_choices(
             entries,
             at,
+            bounds.size.width,
             |dialog: &mut Self| &mut dialog.menu,
             window,
             cx,
@@ -463,9 +471,31 @@ impl PreferencesDialog {
         cx.notify();
     }
 
+    fn font_entries(&self, cx: &App) -> Vec<Entry> {
+        let saved = self.lune.read(cx).preferences().font();
+        let (choices, chosen) = font_choices(&self.installed_fonts, saved);
+        choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, (font, label))| {
+                let lune = self.lune.clone();
+                Entry::item(label, move |window, cx| {
+                    lune.update(cx, |lune| {
+                        lune.change_preferences(|p| p.set_font(font.clone()));
+                    });
+                    theme::apply_preferences(&lune, cx);
+                    window.refresh();
+                })
+                .checked(i == chosen)
+            })
+            .collect()
+    }
+
     fn look_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let preferences = self.lune.read(cx).preferences();
         let scheme = preferences.color_scheme();
+        let font = font_label(&self.installed_fonts, preferences.font());
+        let font_bounds = self.font_bounds.clone();
         let sort = preferences.sort_order();
         let schemes = [
             (ColorScheme::System, "System"),
@@ -493,11 +523,27 @@ impl PreferencesDialog {
                     radio(label, label, choice == scheme, theme).on_click(cx.listener(
                         move |dialog, _, window, cx| {
                             dialog.change(cx, |p| p.set_color_scheme(choice));
-                            theme::set_scheme(choice);
+                            theme::apply_preferences(&dialog.lune, cx);
                             window.refresh();
                         },
                     ))
                 }))
+                .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child("Font")
+                .child(
+                    dropdown("font", font, theme)
+                        .flex_1()
+                        .min_w_0()
+                        .child(record_bounds(self.font_bounds.clone()))
+                        .on_click(cx.listener(move |dialog, _, window, cx| {
+                            let entries = dialog.font_entries(cx);
+                            dialog.open_choices(entries, font_bounds.get(), window, cx);
+                        })),
+                )
                 .into_any_element(),
             divider(theme).into_any_element(),
             heading("Sort Order").into_any_element(),
@@ -564,7 +610,7 @@ fn confirm_restore_defaults(lune: &LuneEntity, window: &mut Window, cx: &mut App
             lune.update(cx, |lune| {
                 lune.change_preferences(Preferences::restore_defaults);
             });
-            theme::set_scheme(lune.read(cx).preferences().color_scheme());
+            theme::apply_preferences(&lune, cx);
             window.refresh();
         },
         window,

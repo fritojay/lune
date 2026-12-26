@@ -9,7 +9,7 @@ use gpui::{
 use lune_ui::services::selection::TrackSource;
 use lune_ui::state::track_selection::{DropLine, drop_line};
 
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 
 /// The rows a drag carries: the selection if it started on a selected row,
 /// otherwise that row alone. Only their own list takes them.
@@ -33,7 +33,7 @@ impl DraggedRows {
 pub struct Preview(usize);
 
 impl Render for Preview {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
         let text = if self.0 == 1 {
             "1 track".to_owned()
@@ -46,6 +46,7 @@ impl Render for Preview {
             .rounded_sm()
             .bg(theme.highlight)
             .text_color(theme.highlighted_text)
+            .font(theme::font(cx))
             .font_weight(FontWeight::BOLD)
             .child(text)
     }

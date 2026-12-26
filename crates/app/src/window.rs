@@ -124,7 +124,7 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(lune: LuneEntity, layout: &WindowState, cx: &mut Context<Self>) -> Self {
-        theme::set_scheme(lune.read(cx).preferences().color_scheme());
+        theme::apply_preferences(&lune, cx);
         lune.on_change(cx, |window: &mut Self, change, cx| match change {
             Change::Errors => cx.notify(),
             Change::Browse
@@ -484,6 +484,7 @@ impl Render for MainWindow {
             .bg(theme.window)
             .text_color(theme.text)
             .text_size(px(TEXT_SIZE))
+            .font(theme::font(cx))
             .children(self.menu_bar.clone())
             // Errors from the library thread (settings file, database), then
             // from saving a preference.

@@ -2,16 +2,23 @@
 //! menus. Items run a closure; one submenu can be open at a time.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, DismissEvent, DispatchPhase, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseDownEvent, Pixels, Point, Render, SharedString,
-    Stateful, Subscription, Window, anchored, canvas, deferred, div, prelude::*, px,
+    Focusable, IntoElement, KeyDownEvent, ListSizingBehavior, MouseDownEvent, Pixels, Point,
+    Render, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle, Window,
+    anchored, canvas, deferred, div, prelude::*, px, uniform_list,
 };
 
 use crate::layout::on_layout;
+use crate::scroll_bar::scroll_bar;
 use crate::theme::Theme;
+
+const ROW_HEIGHT: f32 = 26.;
+/// The most choices a drop-down shows without scrolling.
+const MAX_CHOICES: usize = 12;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -84,6 +91,13 @@ pub struct PopupMenu {
     /// The open submenu, by position.
     submenu: Option<usize>,
     focus: FocusHandle,
+    /// For a drop-down's choices, which scroll.
+    choices: Option<Choices>,
+}
+
+struct Choices {
+    scroll: UniformListScrollHandle,
+    min_width: Pixels,
 }
 
 impl EventEmitter<DismissEvent> for PopupMenu {}
@@ -101,25 +115,27 @@ impl PopupMenu {
             drawn: Rc::default(),
             submenu: None,
             focus: cx.focus_handle(),
+            choices: None,
         }
     }
 
-    fn panel(
-        &self,
-        entries: &[Entry],
-        top_level: bool,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let shortcuts: Vec<String> = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                Entry::Item { shortcut, .. } => shortcut.clone(),
-                _ => None,
-            })
-            .collect();
-        let mut panel = div()
-            .min_w(px(180.))
+    /// A drop-down's choices, all items, at least `min_width` wide and
+    /// scrolled to the checked one.
+    pub fn choices(entries: Vec<Entry>, min_width: Pixels, cx: &mut Context<Self>) -> Self {
+        let scroll = UniformListScrollHandle::new();
+        let checked = |entry: &Entry| matches!(entry, Entry::Item { checked: true, .. });
+        if let Some(i) = entries.iter().position(checked) {
+            scroll.scroll_to_item(i, ScrollStrategy::Center);
+        }
+        Self {
+            choices: Some(Choices { scroll, min_width }),
+            ..Self::new(entries, cx)
+        }
+    }
+
+    /// An empty panel, which records where it is drawn.
+    fn frame(&self, theme: &Theme) -> Div {
+        div()
             .py(px(4.))
             .bg(theme.base)
             // Not the highlighted text of the item a submenu opens from.
@@ -136,42 +152,119 @@ impl PopupMenu {
             .child({
                 let drawn = self.drawn.clone();
                 on_layout(move |bounds, _| drawn.borrow_mut().push(bounds))
-            });
+            })
+    }
+
+    fn choices_panel(
+        &self,
+        choices: &Choices,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let count = self.entries.len();
+        let theme = *theme;
+        let widest = (0..count).max_by_key(|i| match &self.entries[*i] {
+            Entry::Item { name, .. } => name.chars().count(),
+            _ => 0,
+        });
+        self.frame(&theme).min_w(choices.min_width).child(
+            div()
+                .relative()
+                .h(px(ROW_HEIGHT * count.min(MAX_CHOICES) as f32))
+                .child(
+                    uniform_list(
+                        "choices",
+                        count,
+                        cx.processor(move |menu, range: Range<usize>, _, cx| {
+                            range
+                                .filter_map(|i| menu.item(i, menu.entries.get(i)?, &[], &theme, cx))
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .with_width_from_item(widest)
+                    // Otherwise the list ignores the widest item's width.
+                    .with_sizing_behavior(ListSizingBehavior::Infer)
+                    .track_scroll(&choices.scroll)
+                    .size_full(),
+                )
+                .child(scroll_bar(
+                    "choices-bar",
+                    &choices.scroll,
+                    &theme,
+                    window,
+                    cx,
+                )),
+        )
+    }
+
+    /// The row of an [`Entry::Item`], which runs it.
+    fn item(
+        &self,
+        i: usize,
+        entry: &Entry,
+        shortcuts: &[String],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let Entry::Item {
+            name,
+            checked,
+            disabled,
+            shortcut,
+            run,
+        } = entry
+        else {
+            return None;
+        };
+        let row = row(
+            i,
+            name.clone(),
+            *checked,
+            shortcut.clone(),
+            shortcuts,
+            *disabled,
+            theme,
+        );
+        if *disabled {
+            return Some(row);
+        }
+        let run = run.clone();
+        Some(row.on_click(cx.listener(move |_, _, window, cx| {
+            cx.emit(DismissEvent);
+            run(window, cx);
+        })))
+    }
+
+    fn panel(
+        &self,
+        entries: &[Entry],
+        top_level: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shortcuts: Vec<String> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item { shortcut, .. } => shortcut.clone(),
+                _ => None,
+            })
+            .collect();
+        let mut panel = self.frame(theme).min_w(px(180.));
         for (i, entry) in entries.iter().enumerate() {
             panel = match entry {
                 Entry::Separator => panel.child(div().my(px(4.)).h(px(1.)).bg(theme.border)),
-                Entry::Item {
-                    name,
-                    checked,
-                    disabled,
-                    shortcut,
-                    run,
-                } => {
-                    let row = row(
-                        i,
-                        name.clone(),
-                        *checked,
-                        shortcut.clone(),
-                        &shortcuts,
-                        *disabled,
-                        theme,
-                    );
-                    let row = if *disabled {
-                        row
-                    } else {
-                        let run = run.clone();
-                        row.on_click(cx.listener(move |_, _, window, cx| {
-                            cx.emit(DismissEvent);
-                            run(window, cx);
-                        }))
-                    };
-                    panel.child(row.when(top_level, |row| {
-                        row.on_hover(cx.listener(|menu, hovered, _, cx| {
-                            if *hovered && menu.submenu.is_some() {
-                                menu.submenu = None;
-                                cx.notify();
-                            }
-                        }))
+                Entry::Item { .. } => {
+                    let row = self.item(i, entry, &shortcuts, theme, cx);
+                    panel.children(row.map(|row| {
+                        row.when(top_level, |row| {
+                            row.on_hover(cx.listener(|menu, hovered, _, cx| {
+                                if *hovered && menu.submenu.is_some() {
+                                    menu.submenu = None;
+                                    cx.notify();
+                                }
+                            }))
+                        })
                     }))
                 }
                 Entry::Submenu {
@@ -223,7 +316,8 @@ fn row(
     let hover_text = theme.highlighted_text;
     div()
         .id(("menu-item", i))
-        .h(px(26.))
+        .h(px(ROW_HEIGHT))
+        .w_full()
         .pl(px(6.))
         .pr(px(24.))
         .flex()
@@ -255,10 +349,11 @@ fn row(
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(window);
-        let entries = std::mem::take(&mut self.entries);
         self.drawn.borrow_mut().clear();
-        let panel = self.panel(&entries, true, &theme, cx);
-        self.entries = entries;
+        let panel = match &self.choices {
+            Some(choices) => self.choices_panel(choices, &theme, window, cx),
+            None => self.panel(&self.entries, true, &theme, cx),
+        };
         let (drawn, menu) = (self.drawn.clone(), cx.entity().downgrade());
         // A submenu lies outside its parent panel, so "outside" is outside
         // every panel, not the element's own `on_mouse_down_out`.
@@ -304,6 +399,29 @@ impl ContextMenu {
         cx: &mut Context<T>,
     ) -> Self {
         let menu = cx.new(|cx| PopupMenu::new(entries, cx));
+        Self::show(menu, at, slot, window, cx)
+    }
+
+    /// As [`Self::open`], for the choices of a drop-down `min_width` wide.
+    pub fn open_choices<T: 'static>(
+        entries: Vec<Entry>,
+        at: Point<Pixels>,
+        min_width: Pixels,
+        slot: fn(&mut T) -> &mut ContextMenu,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Self {
+        let menu = cx.new(|cx| PopupMenu::choices(entries, min_width, cx));
+        Self::show(menu, at, slot, window, cx)
+    }
+
+    fn show<T: 'static>(
+        menu: Entity<PopupMenu>,
+        at: Point<Pixels>,
+        slot: fn(&mut T) -> &mut ContextMenu,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Self {
         let previous = window.focused(cx);
         let closed = cx.subscribe_in(
             &menu,

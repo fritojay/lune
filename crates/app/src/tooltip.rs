@@ -8,7 +8,7 @@ use gpui::{
     anchored, div, prelude::*, px,
 };
 
-use crate::theme::{Theme, scaled};
+use crate::theme::{self, Theme, scaled};
 
 const GAP_ABOVE_POINTER: f32 = 4.;
 /// Clears the pointer's arrow, which hangs down from its position.
@@ -39,6 +39,7 @@ impl Render for Tooltip {
                             .px(px(6.))
                             .py(px(3.))
                             .bg(theme.window)
+                            .font(theme::font(cx))
                             .text_size(scaled(0.92))
                             .text_color(theme.text)
                             .border_1()

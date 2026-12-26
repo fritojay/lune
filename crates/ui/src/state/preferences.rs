@@ -11,6 +11,8 @@ use lune_engine::OutputDevice;
 use crate::services::settings::Store;
 use crate::services::ui_thread::UiThread;
 
+const SYSTEM_DEFAULT: &str = "System Default";
+
 pub struct Preferences {
     store: Store,
     /// Why a setting wasn't saved, or empty.
@@ -91,6 +93,11 @@ impl Preferences {
         self.settings().color_scheme
     }
 
+    /// The chosen font family; `None` is the system's.
+    pub fn font(&self) -> Option<&str> {
+        self.settings().font.as_deref()
+    }
+
     pub fn sort_order(&self) -> SortOrder {
         self.settings().sort_order
     }
@@ -165,6 +172,11 @@ impl Preferences {
 
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         let saved = self.store.set(scheme, |s| &mut s.color_scheme);
+        self.show_save_error(saved);
+    }
+
+    pub fn set_font(&mut self, font: Option<String>) {
+        let saved = self.store.set(font, |s| &mut s.font);
         self.show_save_error(saved);
     }
 
@@ -265,15 +277,51 @@ fn device_choices(
     devices: &[OutputDevice],
     saved: Option<&str>,
 ) -> (Vec<(Option<String>, String)>, usize) {
-    let mut choices = vec![(None, "System Default".to_owned())];
-    choices.extend(devices.iter().map(|d| (Some(d.id.clone()), d.name.clone())));
+    let devices = devices.iter().map(|d| (d.id.clone(), d.name.clone()));
+    choices(devices, saved, |_| {
+        "Chosen Device (not connected)".to_owned()
+    })
+}
+
+/// The fonts to choose from out of all `names` gpui lists, which include
+/// the system's hidden ones.
+pub fn installed_fonts(mut names: Vec<String>) -> Vec<String> {
+    names.retain(|name| !name.starts_with('.'));
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names
+}
+
+/// The fonts to choose from, as (family, label), and which one is chosen.
+/// A saved font that isn't installed stays listed.
+pub fn font_choices(
+    installed: &[String],
+    saved: Option<&str>,
+) -> (Vec<(Option<String>, String)>, usize) {
+    let fonts = installed.iter().map(|name| (name.clone(), name.clone()));
+    choices(fonts, saved, |font| font_label(installed, Some(font)))
+}
+
+pub fn font_label(installed: &[String], font: Option<&str>) -> String {
+    match font {
+        None => SYSTEM_DEFAULT.to_owned(),
+        Some(font) if installed.iter().any(|name| name == font) => font.to_owned(),
+        Some(font) => format!("{font} (not installed)"),
+    }
+}
+
+/// The system default, then `available` as (id, label), then `saved` under
+/// the label `missing` gives it if it isn't among them; and which is `saved`.
+fn choices(
+    available: impl Iterator<Item = (String, String)>,
+    saved: Option<&str>,
+    missing: impl FnOnce(&str) -> String,
+) -> (Vec<(Option<String>, String)>, usize) {
+    let mut choices = vec![(None, SYSTEM_DEFAULT.to_owned())];
+    choices.extend(available.map(|(id, label)| (Some(id), label)));
     if let Some(saved) = saved
-        && !devices.iter().any(|d| d.id == saved)
+        && !choices.iter().any(|(id, _)| id.as_deref() == Some(saved))
     {
-        choices.push((
-            Some(saved.to_owned()),
-            "Chosen Device (not connected)".to_owned(),
-        ));
+        choices.push((Some(saved.to_owned()), missing(saved)));
     }
     let chosen = choices
         .iter()

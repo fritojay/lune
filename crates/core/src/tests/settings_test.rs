@@ -35,6 +35,7 @@ fn settings_survive_a_save_and_load_and_create_the_folder() {
         startup_scan: ScanMode::Thorough,
         daily_thorough_scan: false,
         color_scheme: ColorScheme::Dark,
+        font: Some("Noto Sans".to_owned()),
         sort_order: SortOrder::Natural,
         ..Settings::default()
     };
@@ -119,6 +120,7 @@ fn restoring_the_defaults_keeps_only_the_folders_and_unknown_keys() {
             startup_scan = "thorough"
             daily_thorough_scan = false
             color_scheme = "dark"
+            font = "Noto Sans"
             sort_order = "natural"
             future = 1
             "#,
@@ -270,6 +272,20 @@ fn the_color_scheme_loads_from_its_name_and_an_unreadable_one_follows_the_system
         );
         let settings = Settings::load(&path).unwrap().unwrap();
         assert_eq!(settings.color_scheme, scheme, "{text}");
+        assert_eq!(folders(&settings), ["/a"], "{text}");
+    }
+}
+
+#[test]
+fn an_unreadable_font_is_the_system_s() {
+    let dir = TempDir::new();
+    for text in ["font = 12", "font = true", "font = [\"Noto Sans\"]"] {
+        let path = dir.write(
+            "config.toml",
+            format!("library_folders = [\"/a\"]\n{text}\n").as_bytes(),
+        );
+        let settings = Settings::load(&path).unwrap().unwrap();
+        assert_eq!(settings.font, None, "{text}");
         assert_eq!(folders(&settings), ["/a"], "{text}");
     }
 }

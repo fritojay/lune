@@ -2,8 +2,12 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use gpui::{Pixels, Rgba, Window, WindowAppearance, px, rgb, rgba};
+use gpui::{
+    App, Font, FontFallbacks, Global, Pixels, Rgba, Window, WindowAppearance, px, rgb, rgba,
+};
 use lune_core::ColorScheme;
+
+use crate::lune::LuneEntity;
 
 pub const ROW_HEIGHT: f32 = 24.;
 pub const COVER_SIZE: f32 = 160.;
@@ -29,8 +33,40 @@ pub struct Theme {
 /// The color scheme chosen in Preferences, as [`ColorScheme`] in order.
 static SCHEME: AtomicU8 = AtomicU8::new(0);
 
-/// Draws the app in `scheme` from the next frame on.
-pub fn set_scheme(scheme: ColorScheme) {
+/// The font the app is drawn in.
+struct AppFont(Font);
+
+impl Global for AppFont {}
+
+pub fn font(cx: &App) -> Font {
+    cx.try_global::<AppFont>()
+        .map_or_else(Font::default, |font| font.0.clone())
+}
+
+/// Draws the app in the color scheme and font chosen in Preferences from
+/// the next frame on.
+pub fn apply_preferences(lune: &LuneEntity, cx: &mut App) {
+    let preferences = lune.read(cx).preferences();
+    set_scheme(preferences.color_scheme());
+    let font = font_of(preferences.font());
+    cx.set_global(AppFont(font));
+}
+
+/// The system's font draws what `family` can't: the characters it lacks
+/// (such as a menu's ✓), or everything when it isn't installed.
+fn font_of(family: Option<&str>) -> Font {
+    let system = Font::default();
+    match family {
+        None => system,
+        Some(family) => Font {
+            family: family.to_owned().into(),
+            fallbacks: Some(FontFallbacks::from_fonts(vec![system.family.to_string()])),
+            ..system
+        },
+    }
+}
+
+fn set_scheme(scheme: ColorScheme) {
     let index = ColorScheme::ALL
         .iter()
         .position(|s| *s == scheme)
@@ -115,3 +151,7 @@ pub fn scaled(factor: f32) -> Pixels {
 pub fn transparent() -> Rgba {
     rgba(0x00000000)
 }
+
+#[cfg(test)]
+#[path = "tests/theme_test.rs"]
+mod tests;
