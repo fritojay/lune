@@ -2,10 +2,10 @@
 //! changes and rescans never alter it.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use rand::seq::SliceRandom;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, named_params};
 
 use crate::lists::{self, ListId};
@@ -90,7 +90,6 @@ pub struct Queue {
     resume: Option<(SlotId, Duration)>,
     repeat: Repeat,
     next_slot: u64,
-    rng: u64,
 }
 
 /// What a cursor save stores.
@@ -136,8 +135,6 @@ impl Default for Queue {
             resume: None,
             repeat: Repeat::Off,
             next_slot: 0,
-            // Odd and nonzero, as xorshift needs.
-            rng: RandomState::new().hash_one(0u8) | 1,
         }
     }
 }
@@ -513,20 +510,8 @@ impl Queue {
             }
             None => 0,
         };
-        // Fisher-Yates over everything after the current item.
-        for i in (first + 1..self.items.len()).rev() {
-            let j = first + (self.next_random() % (i - first + 1) as u64) as usize;
-            self.items.swap(i, j);
-        }
+        self.items[first..].shuffle(&mut rand::rng());
         self.relocate_cursor();
-    }
-
-    fn next_random(&mut self) -> u64 {
-        // xorshift64*: plenty for shuffling, and needs no extra crate.
-        self.rng ^= self.rng >> 12;
-        self.rng ^= self.rng << 25;
-        self.rng ^= self.rng >> 27;
-        self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 }
 
