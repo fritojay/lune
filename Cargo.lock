@@ -3745,7 +3745,7 @@ dependencies = [
 
 [[package]]
 name = "lune-app"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3767,7 +3767,7 @@ dependencies = [
 
 [[package]]
 name = "lune-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "blake3",
  "caseless",
@@ -3788,7 +3788,7 @@ dependencies = [
 
 [[package]]
 name = "lune-engine"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "cpal",
  "lune-core",
@@ -3802,7 +3802,7 @@ dependencies = [
 
 [[package]]
 name = "lune-pulse-cookie"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "pulseaudio",
  "tracing",
@@ -3810,7 +3810,7 @@ dependencies = [
 
 [[package]]
 name = "lune-test"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "lune-core",
@@ -3818,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "lune-ui"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "anyhow",
  "clap",
