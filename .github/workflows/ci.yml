@@ -24,7 +24,7 @@ jobs:
       - name: Install system packages
         run: |
           dnf -y install \
-            gcc gcc-c++ lld pkgconf-pkg-config git tar xz which \
+            gcc gcc-c++ pkgconf-pkg-config git tar xz which \
             alsa-lib-devel dbus-devel \
             fontconfig-devel freetype-devel libxcb-devel \
             libxkbcommon-devel libxkbcommon-x11-devel wayland-devel \
