@@ -62,7 +62,9 @@ impl SearchQuery {
         if !self.fts.is_empty() {
             from.push_str(" JOIN tracks_fts f ON f.rowid = t.id");
             conditions.push("tracks_fts MATCH ?");
-            values.push(Value::from(self.fts.join(" AND ")));
+            // FTS5 skips a term without a letter or digit, such as `&`, only
+            // when no explicit AND joins it.
+            values.push(Value::from(self.fts.join(" ")));
             order = "f.rank";
         }
         conditions.extend(self.conditions);

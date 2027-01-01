@@ -19,6 +19,8 @@ const FILE_TYPES: [(&str, &str); 4] = [
     ("aac", "m4a"),
     ("alac", "m4a"),
 ];
+/// Terms without a letter or digit to search for.
+const SYMBOLS: [&str; 4] = ["&", "-", "/", "artist:&"];
 const YEARS: RangeInclusive<i32> = 1990..=1994;
 
 #[derive(Debug, Clone)]
@@ -76,6 +78,7 @@ impl Tags {
 #[derive(Debug, Clone)]
 enum Term {
     Word(&'static str),
+    Symbol(&'static str),
     Field(&'static str, SearchFieldValue),
 }
 
@@ -92,7 +95,7 @@ impl Term {
     fn text(&self) -> String {
         let bound = |year: &Option<i32>| year.map(|y| y.to_string()).unwrap_or_default();
         match self {
-            Self::Word(word) => (*word).to_owned(),
+            Self::Word(text) | Self::Symbol(text) => (*text).to_owned(),
             Self::Field(name, value) => match value {
                 SearchFieldValue::Empty => format!("{name}:"),
                 SearchFieldValue::Phrase(_, text) if text.contains(' ') => {
@@ -113,6 +116,7 @@ impl Term {
             Self::Word(word) => ["title", "artist", "album_artist", "album"]
                 .iter()
                 .any(|column| tags.has_phrase(column, word)),
+            Self::Symbol(_) => true,
             Self::Field(_, value) => match value {
                 SearchFieldValue::Empty => true,
                 SearchFieldValue::Phrase(column, text) => tags.has_phrase(column, text),
@@ -126,6 +130,17 @@ impl Term {
             },
         }
     }
+}
+
+/// Symbols are ignored beside other text, but match nothing without any.
+fn only_symbols_as_text(terms: &[Term]) -> bool {
+    let has_words = |term: &Term| {
+        matches!(
+            term,
+            Term::Word(_) | Term::Field(_, SearchFieldValue::Phrase(..))
+        )
+    };
+    terms.iter().any(|term| matches!(term, Term::Symbol(_))) && !terms.iter().any(has_words)
 }
 
 fn arb_values(max: usize) -> impl Strategy<Value = Vec<String>> {
@@ -178,7 +193,11 @@ fn arb_term() -> impl Strategy<Value = Term> {
         prop_oneof![1 => Just(SearchFieldValue::Empty), 9 => value]
             .prop_map(move |value| Term::Field(name, value))
     });
-    prop_oneof![select(&WORDS[..]).prop_map(Term::Word), field]
+    prop_oneof![
+        3 => select(&WORDS[..]).prop_map(Term::Word),
+        1 => select(&SYMBOLS[..]).prop_map(Term::Symbol),
+        3 => field,
+    ]
 }
 
 fn library(tracks: &[Tags]) -> Connection {
@@ -213,7 +232,8 @@ proptest! {
             .iter()
             .filter(|t| {
                 let index: usize = t.path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
-                terms.iter().all(|term| term.matches(&tracks[index], t.album_year))
+                !only_symbols_as_text(&terms)
+                    && terms.iter().all(|term| term.matches(&tracks[index], t.album_year))
             })
             .map(|t| t.id)
             .collect();

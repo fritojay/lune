@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6f64c3eec82caadfc8b0447d2df5787695bd1b41adffcd4a855a041af26b3967 # shrinks to tracks = [Tags { title: [], artist: ["rocket"], album_artist: [], album: [], genre: [], file_type: ("mp3", "mp3"), year: None }], terms = [Symbol("&"), Word("rock")]
