@@ -207,6 +207,26 @@ impl TrackList {
         self.estimated = false;
     }
 
+    /// Selects every track of the view, or in the grid the open album's.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        let (first, count) = if self.grid_shown {
+            let Some(album) = self.open_album.get(0) else {
+                return;
+            };
+            (album.first_index(), album.album_track_count())
+        } else {
+            (0, self.view(cx).len())
+        };
+        self.select_range(first, count, cx);
+    }
+
+    fn select_range(&mut self, first: usize, count: usize, cx: &mut Context<Self>) {
+        self.track_rows
+            .selection
+            .edit(|rows| rows.select_range(first, count));
+        cx.notify();
+    }
+
     pub fn selected(&self, cx: &gpui::App) -> Selected {
         track_menu::selected(
             TrackSource::View,
@@ -483,9 +503,7 @@ impl TrackList {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                        list.track_rows
-                            .selection
-                            .edit(|rows| rows.select_range(first, album_tracks));
+                        list.select_range(first, album_tracks, cx);
                         list.open_menu(event.position, window, cx);
                     }),
                 )
@@ -496,9 +514,15 @@ impl TrackList {
                 }))
         };
         let header = header.map(|header| whole_album("album-header", div().child(header)));
-        let cover = album
-            .is_header()
-            .then(|| whole_album("album-cover", div().child(self.cover(&album, theme, cx))));
+        let cover = album.is_header().then(|| {
+            whole_album("album-cover", div().child(self.cover(&album, theme, cx))).on_click(
+                cx.listener(move |list, _, _, cx| {
+                    // The pane's own click deselects.
+                    cx.stop_propagation();
+                    list.select_range(first, album_tracks, cx);
+                }),
+            )
+        });
         div()
             .w_full()
             .flex()
@@ -644,6 +668,7 @@ fn disc_heading(disc: u32, theme: &Theme) -> impl IntoElement {
 
 impl RowList for TrackList {
     const SOURCE: TrackSource = TrackSource::View;
+    const TAKES: &'static [TrackSource] = &[TrackSource::View];
 
     fn track_rows(&mut self) -> &mut TrackRows {
         &mut self.track_rows
@@ -686,7 +711,7 @@ impl RowList for TrackList {
         cx.notify();
     }
 
-    fn move_rows(&mut self, rows: &[usize], to: usize, cx: &mut Context<Self>) {
+    fn drop_rows(&mut self, _: TrackSource, rows: &[usize], to: usize, cx: &mut Context<Self>) {
         self.lune.update(cx, |lune| lune.move_in_playlist(rows, to));
     }
 }
@@ -695,7 +720,9 @@ impl Render for TrackList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fitted.take();
         let theme = Theme::of(window);
-        let flat = self.lune.read(cx).browser().flat();
+        let browser = self.lune.read(cx).browser();
+        let (flat, reorderable) = (browser.flat(), browser.reorderable());
+        let track_count = browser.track_count();
         if !self.estimated {
             self.estimated = true;
             // So the scroll bar fits all the rows before they are drawn. A
@@ -746,11 +773,19 @@ impl Render for TrackList {
                     .size_full(),
                 )
                 .child(scroll_bar("rows-bar", &self.rows, &theme, window, cx))
-                .on_drop(track_rows::on_drop(cx))
+                .when(reorderable, |body| {
+                    track_rows::drop_area(body, track_count, cx)
+                })
         };
         let empty = self.lune.read(cx).browser().empty_pane();
         let body = match empty {
-            EmptyPane::Tracks => body.into_any_element(),
+            EmptyPane::Tracks => body
+                .id("tracks")
+                .on_click(cx.listener(|list, _, _, cx| {
+                    list.track_rows.selection.edit(Rows::clear);
+                    cx.notify();
+                }))
+                .into_any_element(),
             EmptyPane::Hint(hint) => empty_hint(hint, &theme).into_any_element(),
             EmptyPane::Library { has_folders } => {
                 let hover = gpui::ColorExt::opacity(&theme.highlight, 0.85);

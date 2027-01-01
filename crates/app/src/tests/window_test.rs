@@ -62,6 +62,34 @@ fn a_window_closed_before_the_app_quits_is_still_saved(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn the_select_all_key_selects_tracks_unless_typing(cx: &mut gpui::TestAppContext) {
+    let lune = cx.update(crate::test_util::lune);
+    cx.update(shortcuts::bind_keys);
+    let layout = WindowState::default();
+    let shown = lune.clone();
+    let (main, cx) = cx.add_window_view(|_, cx| MainWindow::new(shown, &layout, cx));
+    let catalog = crate::test_util::synthetic_catalog(20);
+    cx.update(|_, cx| {
+        lune.update(cx, |lune| {
+            lune.apply(lune_ui::services::library::Update::Library(catalog));
+        });
+    });
+    let press_in = |focus: FocusHandle, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-a");
+        main.read_with(cx, |main, cx| {
+            main.tracks.read(cx).track_rows.selection.rows().len()
+        })
+    };
+    let (search, window) = main.read_with(cx, |main, cx| {
+        (main.search.focus_handle(cx), main.focus.clone())
+    });
+    assert_eq!(press_in(search, cx), 0);
+    assert_eq!(press_in(window, cx), 20);
+}
+
+#[gpui::test]
 fn a_position_tick_redraws_only_the_player_bar(cx: &mut gpui::TestAppContext) {
     let lune = cx.update(crate::test_util::lune);
     let layout = WindowState::default();

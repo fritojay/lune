@@ -138,6 +138,10 @@ fn rows_play_and_go_to_playlists_from_the_view_or_the_queue() {
     assert_eq!(queued(&lune), [1, 2, 5, 3, 4, 5]);
     lune.add_to_queue(TrackSource::Queue, &[0]);
     assert_eq!(queued(&lune), [1, 2, 5, 3, 4, 5, 1]);
+    lune.insert_in_queue(TrackSource::View, &[3, 1], 1);
+    assert_eq!(queued(&lune), [1, 2, 4, 2, 5, 3, 4, 5, 1]);
+    assert_eq!(lune.player().queue_index(), Some(3), "still track 2's slot");
+    lune.player_mut().remove_queue_rows(&[1, 2]);
 
     let id = "3".parse().unwrap();
     lune.show_playlist(id);

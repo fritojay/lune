@@ -318,6 +318,13 @@ impl Lune {
         }
     }
 
+    /// Inserts the rows' tracks before the queue's row now at `to`.
+    pub fn insert_in_queue(&mut self, source: TrackSource, rows: &[usize], to: usize) {
+        if let Some(tracks) = self.tracks(&Selection::new(source, rows.iter().copied())) {
+            self.player.insert_in_queue(tracks, to);
+        }
+    }
+
     pub fn add_to_playlist(&mut self, source: TrackSource, rows: &[usize], id: ListId) {
         let track_ids = self.track_ids(source, rows);
         if !track_ids.is_empty() {

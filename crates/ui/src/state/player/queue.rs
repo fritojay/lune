@@ -182,6 +182,11 @@ impl QueueManager {
         self.edit(|queue| queue.add(tracks));
     }
 
+    /// Inserts `tracks` before the row now at `to`.
+    pub fn insert(&self, tracks: Vec<TrackRef>, to: usize) {
+        self.edit(|queue| queue.insert(tracks, to));
+    }
+
     pub fn remove_rows(&self, rows: &[usize]) {
         let slots = slots(&self.get(), rows);
         self.edit(|queue| queue.remove(&slots));

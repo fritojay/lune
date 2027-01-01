@@ -39,7 +39,8 @@ use crate::properties;
 use crate::queue_pane::QueuePane;
 use crate::search_field::SearchField;
 use crate::shortcuts::{
-    self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, ShowProperties, ShowShortcuts,
+    self, NextTrack, PlayPause, PreviousTrack, SeekBack, SeekForward, SelectAllTracks,
+    ShowProperties, ShowShortcuts,
 };
 use crate::theme::{self, TEXT_SIZE, Theme};
 use crate::track_list::TrackList;
@@ -375,6 +376,9 @@ impl MainWindow {
         }))
         .on_action(|_: &ShowLog, window, cx| error_lists::show_log(window, cx))
         .on_action(|_: &ShowAbout, window, cx| about::show(window, cx))
+        .on_action(cx.listener(|this, _: &SelectAllTracks, _, cx| {
+            this.tracks.update(cx, |list, cx| list.select_all(cx));
+        }))
         .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
             let view = this.tracks.read(cx).selected(cx);
             let queue = this
@@ -479,7 +483,9 @@ impl Render for MainWindow {
             .size_full()
             .flex()
             .flex_col()
-            .track_focus(&self.focus);
+            .track_focus(&self.focus)
+            // gpui matches no `!Context` binding where there is no context.
+            .key_context("MainWindow");
         self.on_actions(root, cx)
             .bg(theme.window)
             .text_color(theme.text)

@@ -2,11 +2,12 @@
 //! change it.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rows {
-    selected: BTreeSet<usize>,
+    selected: Rc<BTreeSet<usize>>,
     /// Where a Shift-click range starts: the last row clicked without Shift.
     anchor: Option<usize>,
 }
@@ -15,14 +16,16 @@ impl Rows {
     pub fn click(&mut self, row: usize, extend: bool, toggle: bool) {
         match (extend, self.anchor) {
             (true, Some(anchor)) => {
+                let selected = Rc::make_mut(&mut self.selected);
                 if !toggle {
-                    self.selected.clear();
+                    selected.clear();
                 }
-                self.selected.extend(anchor.min(row)..=anchor.max(row));
+                selected.extend(anchor.min(row)..=anchor.max(row));
             }
             _ if toggle => {
-                if !self.selected.remove(&row) {
-                    self.selected.insert(row);
+                let selected = Rc::make_mut(&mut self.selected);
+                if !selected.remove(&row) {
+                    selected.insert(row);
                 }
                 self.anchor = Some(row);
             }
@@ -37,7 +40,7 @@ impl Rows {
     }
 
     pub fn select_range(&mut self, start: usize, count: usize) {
-        self.selected = (start..start.saturating_add(count)).collect();
+        self.selected = Rc::new((start..start.saturating_add(count)).collect());
         self.anchor = Some(start);
     }
 
@@ -61,11 +64,13 @@ impl Rows {
         self.len() == 0
     }
 
-    pub fn dragged(&self, row: usize) -> Vec<usize> {
+    /// The rows a drag of `row` takes along. Every row drawn asks, so a large
+    /// selection is shared rather than copied.
+    pub fn dragged(&self, row: usize) -> Rc<BTreeSet<usize>> {
         if self.contains(row) {
-            self.rows().collect()
+            Rc::clone(&self.selected)
         } else {
-            vec![row]
+            Rc::new(BTreeSet::from([row]))
         }
     }
 }

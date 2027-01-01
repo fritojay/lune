@@ -283,9 +283,7 @@ impl TrackList {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |list, event: &MouseDownEvent, window, cx| {
-                            list.track_rows
-                                .selection
-                                .edit(|rows| rows.select_range(first, tracks));
+                            list.select_range(first, tracks, cx);
                             list.open_menu(event.position, window, cx);
                         }),
                     )

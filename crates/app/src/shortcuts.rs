@@ -15,6 +15,7 @@ gpui::actions!(
         SeekForward,
         PreviousTrack,
         NextTrack,
+        SelectAllTracks,
         ShowProperties,
         ShowShortcuts
     ]
@@ -31,6 +32,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", SeekForward, Some(OUTSIDE_TEXT)),
         KeyBinding::new("secondary-left", PreviousTrack, Some(OUTSIDE_TEXT)),
         KeyBinding::new("secondary-right", NextTrack, Some(OUTSIDE_TEXT)),
+        KeyBinding::new("secondary-a", SelectAllTracks, Some(OUTSIDE_TEXT)),
         // Cmd+I on macOS, Get Info there.
         KeyBinding::new("secondary-i", ShowProperties, None),
     ]);
@@ -55,6 +57,10 @@ pub fn show(window: &mut Window, cx: &mut App) {
         (keys(&PreviousTrack), "Previous track"),
         (keys(&NextTrack), "Next track"),
         (keys(&FocusSearch), "Search"),
+        (
+            keys(&SelectAllTracks),
+            "Select all tracks (the open album's in the grid)",
+        ),
         (keys(&ShowProperties), "Properties of the selected track"),
         ("Esc".into(), "Clear the search (while typing in it)"),
         (

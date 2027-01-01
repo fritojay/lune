@@ -147,6 +147,7 @@ enum Op {
     PlayNext(Vec<i64>),
     Add(Vec<i64>),
     Remove(Vec<Index>),
+    Insert(Vec<i64>, usize),
     MoveTo(Vec<Index>, usize),
     SetCurrent(Index),
     SetResume(Index, Duration),
@@ -165,6 +166,7 @@ fn arb_op() -> impl Strategy<Value = Op> {
         (arb_track_ids(), 0..6usize).prop_map(|(ids, start)| Op::Replace(ids, start)),
         arb_track_ids().prop_map(Op::PlayNext),
         arb_track_ids().prop_map(Op::Add),
+        (arb_track_ids(), 0..8usize).prop_map(|(ids, to)| Op::Insert(ids, to)),
         picks().prop_map(Op::Remove),
         (picks(), 0..8usize).prop_map(|(picks, to)| Op::MoveTo(picks, to)),
         any::<Index>().prop_map(Op::SetCurrent),
@@ -293,6 +295,23 @@ impl Model {
                     original.extend(added.iter().map(|&(s, _)| s));
                 }
                 self.items.extend(added);
+            }
+            Op::Insert(ids, to) => {
+                let to = (*to).min(self.items.len());
+                queue.insert(tracks(ids.clone()), to);
+                let added: Vec<(SlotId, i64)> =
+                    new(queue, to).into_iter().take(ids.len()).collect();
+                assert_eq!(added.iter().map(|&(_, t)| t).collect::<Vec<_>>(), *ids);
+                if let Some(original) = &mut self.original {
+                    original.extend(added.iter().map(|&(s, _)| s));
+                }
+                if to < self.place {
+                    self.place += added.len();
+                }
+                self.items.splice(to..to, added);
+                if let Some(i) = self.current_index() {
+                    self.place = i;
+                }
             }
             Op::Remove(picks) => {
                 let slots = self.slots(picks);
@@ -483,6 +502,7 @@ proptest! {
                 Op::Replace(ids, start) => queue.replace(tracks(ids.clone()), *start),
                 Op::PlayNext(ids) => queue.play_next(tracks(ids.clone())),
                 Op::Add(ids) => queue.add(tracks(ids.clone())),
+                Op::Insert(ids, to) => queue.insert(tracks(ids.clone()), *to),
                 Op::Remove(picks) => queue.remove(&slots(picks)),
                 Op::MoveTo(picks, to) => queue.move_to(&slots(picks), *to),
                 Op::SetCurrent(pick) => match slots(&[*pick]).first() {

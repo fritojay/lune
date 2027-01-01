@@ -244,6 +244,85 @@ fn click_cover(list: &Entity<TrackList>, row: usize, cx: &mut VisualTestContext)
     frame(cx);
 }
 
+fn selected(list: &Entity<TrackList>, cx: &mut VisualTestContext) -> Vec<usize> {
+    list.read_with(cx, |list, _| {
+        list.track_rows.selection.rows().rows().collect()
+    })
+}
+
+#[test]
+fn select_all_takes_the_view_in_the_list_and_the_open_album_in_the_grid() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    list.update(cx, TrackList::select_all);
+    assert!(selected(&list, cx).is_empty(), "nothing has loaded");
+    rescan(&list, &synthetic_catalog(2_000), cx);
+    list.update(cx, TrackList::select_all);
+    assert_eq!(selected(&list, cx), (0..2_000).collect::<Vec<_>>());
+
+    list.update(cx, |list, cx| {
+        list.track_rows.selection.edit(Rows::clear);
+        list.set_album_grid(true, cx);
+    });
+    frame(cx);
+    frame(cx);
+    list.update(cx, TrackList::select_all);
+    assert!(selected(&list, cx).is_empty(), "no album is open");
+    click_cover(&list, 1, cx);
+    list.update(cx, TrackList::select_all);
+    let album = list.read_with(cx, |list, cx| {
+        list.view(cx).albums[list.grid.columns()].clone()
+    });
+    assert_eq!(selected(&list, cx), album.collect::<Vec<_>>());
+
+    let beside_tile = list.read_with(cx, |list, _| {
+        list.grid_rows.bounds_for_item(1).unwrap().origin + point(px(2.), COVER_CENTER)
+    });
+    cx.simulate_click(beside_tile, Modifiers::none());
+    assert!(selected(&list, cx).is_empty(), "blank space deselects");
+    assert!(list.read_with(cx, |list, _| list.grid.open_album_id().is_some()));
+}
+
+#[test]
+fn a_click_on_a_cover_selects_the_album_across_its_discs_and_one_under_it_deselects() {
+    let mut app = app();
+    let (list, cx) = pane(&mut app);
+    let catalog = synthetic_catalog(2_000);
+    rescan(&list, &catalog, cx);
+    let (row, album) = list.read_with(cx, |list, cx| {
+        let discs = |row: &usize| list.albums.get(*row).unwrap().disc_starts().len();
+        let row = (0..list.albums.len()).find(|row| discs(row) > 1).unwrap();
+        let album = list.albums.get(row).unwrap();
+        assert!(album.is_header());
+        let first = album.first_index();
+        let albums = &list.view(cx).albums;
+        let range = albums.iter().find(|range| range.start == first).unwrap();
+        (row, range.clone())
+    });
+    list.read_with(cx, |list, _| {
+        list.rows.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+    });
+    frame(cx);
+    let origin = list.read_with(cx, |list, _| list.rows.bounds_for_item(row).unwrap().origin);
+    let first_track = point(
+        px(600.),
+        px(ALBUM_PADDING + HEADER_HEIGHT + ROW_HEIGHT * 1.5),
+    );
+    let under_cover = point(COVER_CENTER, px(ALBUM_PADDING + COVER_SIZE + 10.));
+    for (at, expected) in [
+        (point(COVER_CENTER, COVER_CENTER), album.clone()),
+        (under_cover, 0..0),
+        (first_track, album.start..album.start + 1),
+        (under_cover, 0..0),
+    ] {
+        cx.simulate_click(origin + at, Modifiers::none());
+        assert_eq!(selected(&list, cx), expected.collect::<Vec<_>>(), "{at:?}");
+    }
+}
+
 #[test]
 fn the_scroll_bar_over_the_rows_takes_the_pointer() {
     let mut app = app();

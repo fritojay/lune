@@ -83,12 +83,12 @@ proptest! {
             prop_assert_eq!(rows.len(), rows.rows().count());
             for row in 0..14 {
                 prop_assert_eq!(rows.contains(row), rows.rows().any(|r| r == row));
-                let dragged: Vec<usize> = if expected.contains(&row) {
-                    expected.iter().copied().collect()
+                let dragged = if expected.contains(&row) {
+                    expected.clone()
                 } else {
-                    vec![row]
+                    BTreeSet::from([row])
                 };
-                prop_assert_eq!(rows.dragged(row), dragged);
+                prop_assert_eq!(&*rows.dragged(row), &dragged);
             }
         }
     }

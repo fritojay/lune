@@ -1,9 +1,13 @@
-//! Dragging rows to a new place in a playlist or the queue: a line shows where they would land, and dropping them
-//! there moves them, keeping their order.
+//! Dragging rows to a new place in a playlist or the queue, or from the track
+//! list to the queue: a line shows where they would land, and dropping them
+//! there puts them there, keeping their order.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, DragMoveEvent, Entity, FontWeight, IntoElement, Pixels, Point,
-    Render, Window, div, prelude::*, px,
+    App, Bounds, Context, Div, Entity, FontWeight, IntoElement, Pixels, Point, Render, Window, div,
+    prelude::*, px,
 };
 
 use lune_ui::services::selection::TrackSource;
@@ -12,20 +16,17 @@ use lune_ui::state::track_selection::{DropLine, drop_line};
 use crate::theme::{self, Theme};
 
 /// The rows a drag carries: the selection if it started on a selected row,
-/// otherwise that row alone. Only their own list takes them.
+/// otherwise that row alone.
 #[derive(Clone)]
 pub struct DraggedRows {
     pub source: TrackSource,
-    pub rows: Vec<usize>,
+    pub rows: Rc<BTreeSet<usize>>,
 }
 
 impl DraggedRows {
-    /// The drag under way, if it carries rows of `source`.
-    pub fn active(source: TrackSource, cx: &App) -> Option<&Self> {
-        cx.active_drag()?
-            .value
-            .downcast_ref::<Self>()
-            .filter(|dragged| dragged.source == source)
+    /// The drag under way, if it carries rows.
+    pub fn active(cx: &App) -> Option<&Self> {
+        cx.active_drag()?.value.downcast_ref::<Self>()
     }
 }
 
@@ -61,23 +62,9 @@ pub fn preview(
     cx.new(|_| Preview(rows.rows.len()))
 }
 
-/// The row of `source` a drag over its `row` lands before, unless it
-/// carries another list's rows.
-pub fn target(
-    source: TrackSource,
-    row: usize,
-    event: &DragMoveEvent<DraggedRows>,
-    cx: &App,
-) -> Option<usize> {
-    if event.drag(cx).source != source {
-        return None;
-    }
-    landing(row, event.bounds, event.event.position)
-}
-
 /// The row a drag at `position` over `row`, drawn at `bounds`, lands
 /// before: that row, or the next one from its lower half on.
-fn landing(row: usize, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
+pub fn landing(row: usize, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
     if !bounds.contains(&position) {
         return None;
     }

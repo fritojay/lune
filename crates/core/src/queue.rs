@@ -282,6 +282,13 @@ impl Queue {
     }
 
     pub fn add(&mut self, tracks: impl IntoIterator<Item = TrackRef>) -> QueueChange {
+        self.insert(tracks, self.items.len())
+    }
+
+    /// Inserts `tracks` before the item at index `to`, or at the end when `to`
+    /// is past the end. Turning shuffle off puts them last, as with
+    /// [`Self::add`].
+    pub fn insert(&mut self, tracks: impl IntoIterator<Item = TrackRef>, to: usize) -> QueueChange {
         let new = self.new_items(tracks);
         if new.is_empty() {
             return QueueChange::None;
@@ -289,7 +296,12 @@ impl Queue {
         if let Some(original) = &mut self.original {
             original.extend(new.iter().map(|item| item.slot));
         }
-        self.items.extend(new);
+        let to = to.min(self.items.len());
+        if to < self.cursor {
+            self.cursor += new.len();
+        }
+        self.items.splice(to..to, new);
+        self.relocate_cursor();
         QueueChange::Items
     }
 

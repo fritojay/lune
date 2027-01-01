@@ -124,7 +124,7 @@ impl Fixture {
 fn each_edit_tells_the_engine_saves_and_tells_the_ui_once_unless_it_changes_nothing() {
     type Edit = fn(&QueueManager);
     // (edit, saved, whether the UI is told)
-    let edits: [(&str, Edit, &[&str], bool); 10] = [
+    let edits: [(&str, Edit, &[&str], bool); 11] = [
         ("add", |q| q.add(vec![track(9)]), &["queue"], true),
         (
             "play next",
@@ -132,6 +132,7 @@ fn each_edit_tells_the_engine_saves_and_tells_the_ui_once_unless_it_changes_noth
             &["queue"],
             true,
         ),
+        ("insert", |q| q.insert(vec![track(9)], 0), &["queue"], true),
         ("remove", |q| q.remove_rows(&[2]), &["queue"], true),
         ("move", |q| q.move_rows(&[3], 0), &["queue"], true),
         ("forget", |q| q.forget_tracks(&[3].into()), &["queue"], true),
@@ -164,9 +165,10 @@ fn each_edit_tells_the_engine_saves_and_tells_the_ui_once_unless_it_changes_noth
         assert_eq!(*f.saves.borrow(), saved, "{name}");
         assert_eq!(f.changes.take().len(), usize::from(shown), "{name}");
     }
-    let nothing: [(&str, Edit); 7] = [
+    let nothing: [(&str, Edit); 8] = [
         ("add", |q| q.add(Vec::new())),
         ("play next", |q| q.play_next(Vec::new())),
+        ("insert", |q| q.insert(Vec::new(), 0)),
         ("remove", |q| q.remove_rows(&[7])),
         ("move", |q| q.move_rows(&[1], 1)),
         ("forget", |q| q.forget_tracks(&[8].into())),

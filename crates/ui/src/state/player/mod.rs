@@ -333,6 +333,12 @@ impl Player {
         self.show_queue();
     }
 
+    /// Inserts `tracks` before the queue's row now at `to`.
+    pub fn insert_in_queue(&mut self, tracks: Vec<TrackRef>, to: usize) {
+        self.queue.insert(tracks, to);
+        self.show_queue();
+    }
+
     /// Takes out tracks deleted from the library. A playing one plays on, and
     /// the one that took its place follows, as when the user removes it.
     pub fn forget_tracks(&mut self, deleted: &HashSet<i64>) {

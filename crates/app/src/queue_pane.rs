@@ -170,6 +170,7 @@ fn queue_list(lune: &LuneEntity, cx: &gpui::App) -> QueueList {
 
 impl RowList for QueuePane {
     const SOURCE: TrackSource = TrackSource::Queue;
+    const TAKES: &'static [TrackSource] = &[TrackSource::View, TrackSource::Queue];
 
     fn track_rows(&mut self) -> &mut TrackRows {
         &mut self.track_rows
@@ -202,9 +203,17 @@ impl RowList for QueuePane {
             .update(cx, |lune| lune.play(TrackSource::Queue, row));
     }
 
-    fn move_rows(&mut self, rows: &[usize], to: usize, cx: &mut Context<Self>) {
-        self.lune
-            .update(cx, |lune| lune.player_mut().move_queue_rows(rows, to));
+    fn drop_rows(
+        &mut self,
+        source: TrackSource,
+        rows: &[usize],
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.lune.update(cx, |lune| match source {
+            TrackSource::View => lune.insert_in_queue(source, rows, to),
+            TrackSource::Queue => lune.player_mut().move_queue_rows(rows, to),
+        });
     }
 }
 
@@ -252,15 +261,14 @@ impl Render for QueuePane {
                         }
                     })),
             );
-        div()
-            .size_full()
+        let body = div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .bg(theme.window)
-            .child(header)
             .when(count == 0, |pane| {
                 pane.child(empty_hint(
-                    "The queue is empty.\nDouble-click a track to play it, or right-click to add it here.",
+                    "The queue is empty.\nDouble-click a track to play it, or drag it here to add it.",
                     &theme,
                 ))
             })
@@ -280,11 +288,17 @@ impl Render for QueuePane {
                             }),
                         )
                         .track_scroll(&self.scroll)
-                        .size_full()
-                        .on_drop(track_rows::on_drop(cx)),
+                        .size_full(),
                     )
                     .child(scroll_bar("queue-bar", &self.scroll, &theme, window, cx)),
-            )
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.window)
+            .child(header)
+            .child(track_rows::drop_area(body, count, cx))
             .children(self.menu.render())
     }
 }
