@@ -155,11 +155,13 @@ pub(crate) fn upsert_track(
             "INSERT INTO tracks (path, mtime_ns, size, title, artist, album_artist, album_id,
                              disc_no, track_no, year, duration_ms, codec, sample_rate, art_id,
                              album, added_ns, bitrate_kbps, reader_version, genre,
-                             rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
+                             rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak,
+                             more_artists, more_album_artists, more_genres)
          VALUES (:path, :mtime_ns, :size, :title, :artist, :album_artist, :album_id,
                  :disc_no, :track_no, :year, :duration_ms, :codec, :sample_rate, :art_id,
                  :album, :added_ns, :bitrate_kbps, :reader_version, :genre,
-                 :rg_track_gain, :rg_track_peak, :rg_album_gain, :rg_album_peak)
+                 :rg_track_gain, :rg_track_peak, :rg_album_gain, :rg_album_peak,
+                 :more_artists, :more_album_artists, :more_genres)
          ON CONFLICT (path) DO UPDATE SET
              mtime_ns = excluded.mtime_ns, size = excluded.size, title = excluded.title,
              artist = excluded.artist, album_artist = excluded.album_artist,
@@ -171,6 +173,9 @@ pub(crate) fn upsert_track(
              reader_version = excluded.reader_version, genre = excluded.genre,
              rg_track_gain = excluded.rg_track_gain, rg_track_peak = excluded.rg_track_peak,
              rg_album_gain = excluded.rg_album_gain, rg_album_peak = excluded.rg_album_peak,
+             more_artists = excluded.more_artists,
+             more_album_artists = excluded.more_album_artists,
+             more_genres = excluded.more_genres,
              added_ns = COALESCE(tracks.added_ns, excluded.added_ns),
              missing_ns = NULL
          RETURNING id",
@@ -200,6 +205,9 @@ pub(crate) fn upsert_track(
                 ":rg_track_peak": meta.replaygain.track_peak,
                 ":rg_album_gain": meta.replaygain.album_gain,
                 ":rg_album_peak": meta.replaygain.album_peak,
+                ":more_artists": meta.more.artists,
+                ":more_album_artists": meta.more.album_artists,
+                ":more_genres": meta.more.genres,
             },
             |row| row.get("id"),
         )?;

@@ -285,6 +285,46 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE folder_scans ADD COLUMN quick_took_ms INTEGER;     -- NULL = never
     ALTER TABLE folder_scans ADD COLUMN thorough_took_ms INTEGER;  -- NULL = never
     "#,
+    // v20: search by genre, and by every value of a tag with several. Reader
+    // version 6 reads the values after the first, so the next scan fills
+    // them in.
+    r#"
+    ALTER TABLE tracks ADD COLUMN more_artists TEXT;
+    ALTER TABLE tracks ADD COLUMN more_album_artists TEXT;
+    ALTER TABLE tracks ADD COLUMN more_genres TEXT;
+    DROP TRIGGER tracks_fts_insert;
+    DROP TRIGGER tracks_fts_delete;
+    DROP TRIGGER tracks_fts_update;
+    DROP TABLE tracks_fts;
+    CREATE VIRTUAL TABLE tracks_fts USING fts5(
+        title, artist, album_artist, album, genre,
+        tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '2 3'
+    );
+    CREATE VIEW tracks_fts_rows AS
+        SELECT t.id, t.title,
+               concat_ws('; ', t.artist, t.more_artists) AS artist,
+               concat_ws('; ', a.album_artist, t.more_album_artists) AS album_artist,
+               a.title AS album,
+               concat_ws('; ', t.genre, t.more_genres) AS genre
+        FROM tracks t JOIN albums a ON a.id = t.album_id;
+    INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre)
+        SELECT * FROM tracks_fts_rows;
+    CREATE TRIGGER tracks_fts_insert AFTER INSERT ON tracks BEGIN
+        INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre)
+        SELECT * FROM tracks_fts_rows WHERE id = new.id;
+    END;
+    CREATE TRIGGER tracks_fts_delete AFTER DELETE ON tracks BEGIN
+        DELETE FROM tracks_fts WHERE rowid = old.id;
+    END;
+    CREATE TRIGGER tracks_fts_update
+    AFTER UPDATE OF title, artist, album_id, genre, more_artists, more_album_artists, more_genres
+    ON tracks BEGIN
+        DELETE FROM tracks_fts WHERE rowid = old.id;
+        INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre)
+        SELECT * FROM tracks_fts_rows WHERE id = new.id;
+    END;
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

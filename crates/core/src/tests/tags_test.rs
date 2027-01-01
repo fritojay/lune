@@ -118,6 +118,55 @@ fn id3v2_3_frames_are_named_as_lofty_upgrades_them() {
     assert_eq!(tags, [entry("ID3v2.3", "TDRC", "1999")]);
 }
 
+#[test]
+fn the_values_after_the_first_are_read_from_each_format() {
+    let dir = TempDir::new();
+    let flac = flac_with_comments(
+        "enc",
+        &[
+            ("ARTIST", "A"),
+            ("ARTIST", "B"),
+            ("ARTIST", " "),
+            ("ARTIST", "C"),
+            ("ALBUMARTIST", "D"),
+            ("ALBUMARTIST", "E"),
+            ("GENRE", "Rock"),
+            ("GENRE", "Jazz"),
+        ],
+    );
+    let id3 = mp3(id3_tag(
+        4,
+        0,
+        &[
+            id3_frame(4, b"TPE1", 0, b"\x03A\0B\0 \0C"),
+            id3_frame(4, b"TPE2", 0, b"\x03D\0E"),
+            id3_frame(4, b"TCON", 0, b"\x03Rock\0Jazz"),
+        ],
+        0,
+    ));
+    for (name, bytes) in [("1.flac", flac), ("1.mp3", id3)] {
+        let meta = read_track_meta(&dir.write(name, &bytes)).unwrap();
+        assert_eq!(
+            (meta.artist, meta.album_artist, meta.genre),
+            (Some("A".into()), Some("D".into()), Some("Rock".into())),
+            "{name}"
+        );
+        assert_eq!(
+            meta.more,
+            MoreValues {
+                artists: Some("B; C".into()),
+                album_artists: Some("E".into()),
+                genres: Some("Jazz".into()),
+            },
+            "{name}"
+        );
+    }
+    let single = flac_with_comments("enc", &[("ARTIST", "A"), ("GENRE", "Rock; Jazz")]);
+    let meta = read_track_meta(&dir.write("2.flac", &single)).unwrap();
+    assert_eq!(meta.genre.as_deref(), Some("Rock; Jazz"));
+    assert_eq!(meta.more, MoreValues::default());
+}
+
 /// Lofty 0.26 rejects these frames as too short for their kind.
 #[test]
 fn a_frame_lofty_cannot_read_even_after_a_repair_is_skipped_and_the_rest_is_read() {

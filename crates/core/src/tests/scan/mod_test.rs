@@ -569,6 +569,7 @@ fn every_tag_comes_back_in_its_own_field() {
         disc_no: Some(2),
         year: Some(1987),
         genre: Some("Genre".to_owned()),
+        more: crate::tags::MoreValues::default(),
         duration_ms: 234_567,
         codec: "flac".to_owned(),
         sample_rate: Some(48_000),

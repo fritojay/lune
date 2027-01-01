@@ -60,6 +60,7 @@ pub struct TrackMeta {
     pub disc_no: Option<u32>,
     pub year: Option<i32>,
     pub genre: Option<String>,
+    pub more: MoreValues,
     pub duration_ms: u64,
     /// Lowercase codec name, e.g. `mp3`, `flac`, `aac`, `alac`, `vorbis`.
     pub codec: String,
@@ -68,6 +69,14 @@ pub struct TrackMeta {
     pub art: Option<EmbeddedArt>,
     pub replaygain: Gains,
     pub details: TrackDetails,
+}
+
+/// The values after the first of tags with several, joined, for search only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MoreValues {
+    pub artists: Option<String>,
+    pub album_artists: Option<String>,
+    pub genres: Option<String>,
 }
 
 /// A reference to embedded cover art. The image itself is not stored; it is
@@ -81,7 +90,7 @@ pub struct EmbeddedArt {
 
 /// Bump when [`read_track_meta`] returns new or different data: the next scan
 /// re-reads every track stored by an older version.
-pub(crate) const READER_VERSION: i64 = 5;
+pub(crate) const READER_VERSION: i64 = 6;
 
 /// The parsing mode of every read but the last-resort relaxed one (see
 /// [`read_parsed`]), which [`crate::id3_repair`] checks frames with.
@@ -109,6 +118,15 @@ pub fn read_track_meta(path: &Path) -> Result<TrackMeta> {
 
     let text = |f: fn(&Tag) -> Option<String>| tag.and_then(f).filter(|s| !s.trim().is_empty());
 
+    let more = |key| {
+        let values: Vec<&str> = tag?
+            .get_strings(key)
+            .skip(1)
+            .filter(|s| !s.trim().is_empty())
+            .collect();
+        (!values.is_empty()).then(|| values.join("; "))
+    };
+
     let details = TrackDetails {
         file_type: file_type_name(tagged.file_type()).to_owned(),
         properties: AudioProperties::of(props),
@@ -133,6 +151,11 @@ pub fn read_track_meta(path: &Path) -> Result<TrackMeta> {
             .map(|d| i32::from(d.year))
             .filter(|y| *y > 0),
         genre: text(|t| t.genre().map(|s| s.into_owned())),
+        more: MoreValues {
+            artists: more(ItemKey::TrackArtist),
+            album_artists: more(ItemKey::AlbumArtist),
+            genres: more(ItemKey::Genre),
+        },
         duration_ms: details.properties.duration_ms,
         codec: codec_name(tagged.file_type(), mp4_codec),
         sample_rate: props.sample_rate(),

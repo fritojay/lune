@@ -171,8 +171,22 @@ fn a_v5_database_keeps_its_tracks_present() {
     assert!(crate::query::missing_tracks(&conn).unwrap().is_empty());
 }
 
-/// Turns a current schema back into v11's, for tests that fake an older
-/// schema from a database the current code filled in.
+/// Turns a current schema back into v19's, for tests that fake an older
+/// schema from a database the current code filled in. The triggers are only
+/// there for later migrations to drop.
+const UNDO_V20: &str = "
+    DROP VIEW tracks_fts_rows;
+    DROP TRIGGER tracks_fts_insert;
+    DROP TRIGGER tracks_fts_delete;
+    DROP TRIGGER tracks_fts_update;
+    CREATE TRIGGER tracks_fts_insert AFTER INSERT ON tracks BEGIN SELECT 1; END;
+    CREATE TRIGGER tracks_fts_delete AFTER DELETE ON tracks BEGIN SELECT 1; END;
+    CREATE TRIGGER tracks_fts_update AFTER UPDATE ON tracks BEGIN SELECT 1; END;
+    ALTER TABLE tracks DROP COLUMN more_artists;
+    ALTER TABLE tracks DROP COLUMN more_album_artists;
+    ALTER TABLE tracks DROP COLUMN more_genres;";
+
+/// As [`UNDO_V20`], back to v11's.
 const UNDO_V12: &str = "
     CREATE TABLE queue (
         position          INTEGER PRIMARY KEY,
@@ -193,7 +207,8 @@ fn a_v7_database_rereads_every_file_once_to_fill_in_bit_rates() {
     quick(&mut conn);
     let before = crate::query::track_list(&conn).unwrap()[0].clone();
     conn.execute_batch(&format!(
-        "ALTER TABLE tracks DROP COLUMN bitrate_kbps;
+        "{UNDO_V20}
+         ALTER TABLE tracks DROP COLUMN bitrate_kbps;
          ALTER TABLE tracks DROP COLUMN reader_version;
          ALTER TABLE tracks DROP COLUMN genre;
          ALTER TABLE albums DROP COLUMN genre;
@@ -236,7 +251,8 @@ fn a_v8_database_rereads_every_file_once() {
     };
     quick(&mut conn);
     conn.execute_batch(&format!(
-        "ALTER TABLE tracks DROP COLUMN reader_version;
+        "{UNDO_V20}
+         ALTER TABLE tracks DROP COLUMN reader_version;
          ALTER TABLE tracks DROP COLUMN genre;
          ALTER TABLE albums DROP COLUMN genre;
          ALTER TABLE queue_state DROP COLUMN resume_ms;
@@ -275,7 +291,8 @@ fn a_v9_database_rereads_every_file_once_to_fill_in_genres() {
     };
     quick(&mut conn);
     conn.execute_batch(&format!(
-        "ALTER TABLE tracks DROP COLUMN genre;
+        "{UNDO_V20}
+         ALTER TABLE tracks DROP COLUMN genre;
          ALTER TABLE albums DROP COLUMN genre;
          UPDATE tracks SET reader_version = 1;
          ALTER TABLE queue_state DROP COLUMN resume_ms;
@@ -313,8 +330,9 @@ fn a_v15_database_rereads_every_file_once_to_store_its_tags() {
             .details
     };
     quick(&mut conn);
-    conn.execute_batch(
-        "DROP TABLE track_tags;
+    conn.execute_batch(&format!(
+        "{UNDO_V20}
+         DROP TABLE track_tags;
          ALTER TABLE folder_scans DROP COLUMN thorough_ns;
          ALTER TABLE folder_scans DROP COLUMN quick_took_ms;
          ALTER TABLE folder_scans DROP COLUMN thorough_took_ms;
@@ -323,8 +341,8 @@ fn a_v15_database_rereads_every_file_once_to_store_its_tags() {
          ALTER TABLE tracks DROP COLUMN rg_album_gain;
          ALTER TABLE tracks DROP COLUMN rg_album_peak;
          UPDATE tracks SET reader_version = 2;
-         PRAGMA user_version = 15;",
-    )
+         PRAGMA user_version = 15;"
+    ))
     .unwrap();
 
     migrate(&conn).unwrap();
@@ -445,6 +463,10 @@ fn only_changes_to_what_search_holds_rebuild_a_tracks_search_entry() {
         ("mtime_ns = -1", false),
         ("title = 'Zebra'", true),
         ("artist = 'Okapi'", true),
+        ("genre = 'Jazz'", true),
+        ("more_artists = 'Quokka'", true),
+        ("more_album_artists = 'Numbat'", true),
+        ("more_genres = 'Ska'", true),
         ("album_id = album_id", true),
     ] {
         let before = conn.total_changes();
@@ -452,7 +474,14 @@ fn only_changes_to_what_search_holds_rebuild_a_tracks_search_entry() {
             .unwrap();
         assert_eq!(conn.total_changes() - before > 1, reindexed, "{set}");
     }
-    for word in ["zebra", "okapi"] {
+    for word in [
+        "zebra",
+        "okapi",
+        "quokka",
+        "numbat",
+        "genre:jazz",
+        "genre:ska",
+    ] {
         assert_eq!(
             query::search_ids(&conn, word).unwrap(),
             [1].into(),
@@ -508,6 +537,10 @@ fn a_v13_database_keeps_its_tracks_and_search_and_never_reuses_an_id_a_list_hold
     assert_eq!(rows_after, rows_before);
     assert_eq!(columns(&conn)[..kept], columns_before);
     assert_eq!(query::search_ids(&conn, "song").unwrap(), [1, 2, 3].into());
+    assert_eq!(
+        query::search_ids(&conn, "genre:jazz").unwrap(),
+        [1, 2, 3].into()
+    );
     conn.execute_batch(
         "UPDATE tracks SET title = 'Zebra' WHERE id = 1; DELETE FROM tracks WHERE id = 2;",
     )

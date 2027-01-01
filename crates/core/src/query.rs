@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
-use rusqlite::{Connection, OptionalExtension, Row, RowIndex, named_params};
+use rusqlite::{Connection, OptionalExtension, Row, RowIndex, named_params, params_from_iter};
 use serde::Serialize;
 
 use crate::db::unix_ns;
+use crate::search::SearchQuery;
 use crate::tag_details::TrackDetails;
 use crate::{Gains, Result};
 
@@ -364,53 +365,31 @@ fn file_name(path: &str) -> String {
     )
 }
 
-/// Full-text search over title, artist, album artist, and album. Every word
-/// must match, as a prefix. Results are ordered by relevance.
+/// The tracks that match `text` (see [`SearchQuery`]), by relevance.
 pub(crate) fn search(conn: &Connection, text: &str, limit: u32) -> Result<Vec<ListTrack>> {
-    let Some(query) = fts_query(text) else {
+    let Some(query) = SearchQuery::parse(text) else {
         return Ok(Vec::new());
     };
+    let (matches, mut values, order) = query.into_sql();
+    values.push(limit.into());
     let mut stmt = conn.prepare(&format!(
-        "SELECT {}
-         FROM tracks_fts f
-         JOIN tracks t ON t.id = f.rowid
-         JOIN albums a ON a.id = t.album_id
-         WHERE tracks_fts MATCH :query AND t.missing_ns IS NULL
-         ORDER BY f.rank
-         LIMIT :limit",
+        "SELECT {} {matches} ORDER BY {order} LIMIT ?",
         *LIST_TRACK_SELECT
     ))?;
-    let rows = stmt.query_map(
-        named_params! { ":query": query, ":limit": limit },
-        ListTrack::from_row,
-    )?;
+    let rows = stmt.query_map(params_from_iter(values), ListTrack::from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The ids of every track that matches `text`, the same way as [`search`].
 /// Empty input matches nothing.
 pub(crate) fn search_ids(conn: &Connection, text: &str) -> Result<HashSet<i64>> {
-    let Some(query) = fts_query(text) else {
+    let Some(query) = SearchQuery::parse(text) else {
         return Ok(HashSet::new());
     };
-    let mut stmt = conn.prepare(
-        "SELECT f.rowid AS id FROM tracks_fts f JOIN tracks t ON t.id = f.rowid
-         WHERE tracks_fts MATCH :query AND t.missing_ns IS NULL",
-    )?;
-    let rows = stmt.query_map(named_params! { ":query": query }, |row| row.get("id"))?;
+    let (matches, values, _) = query.into_sql();
+    let mut stmt = conn.prepare(&format!("SELECT t.id AS id {matches}"))?;
+    let rows = stmt.query_map(params_from_iter(values), |row| row.get("id"))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-/// Turns user input into an FTS5 query: each word quoted (so FTS syntax in
-/// the input is treated as text) and prefix-matched, all words required.
-fn fts_query(text: &str) -> Option<String> {
-    let terms: Vec<String> = text
-        .split_whitespace()
-        .map(|word| word.replace('"', ""))
-        .filter(|word| !word.is_empty())
-        .map(|word| format!("\"{word}\"*"))
-        .collect();
-    (!terms.is_empty()).then(|| terms.join(" "))
 }
 
 #[cfg(test)]
