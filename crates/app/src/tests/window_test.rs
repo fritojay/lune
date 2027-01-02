@@ -90,6 +90,25 @@ fn the_select_all_key_selects_tracks_unless_typing(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn the_search_help_button_shows_examples_and_keeps_the_search(cx: &mut gpui::TestAppContext) {
+    let lune = cx.update(crate::test_util::lune);
+    let layout = WindowState::default();
+    let shown = lune.clone();
+    let (_, cx) = cx.add_window_view(|_, cx| MainWindow::new(shown, &layout, cx));
+    cx.update(|_, cx| lune.update(cx, |lune| lune.set_search("song".to_owned())));
+    cx.run_until_parked();
+    let button = cx.debug_bounds("search-help").unwrap();
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    assert_eq!(cx.update(|_, cx| dialog::shown(cx).len()), 1);
+    cx.simulate_keystrokes("escape");
+    assert!(cx.update(|_, cx| dialog::shown(cx).is_empty()));
+    assert_eq!(
+        cx.update(|_, cx| lune.read(cx).browser().search_text().to_owned()),
+        "song"
+    );
+}
+
+#[gpui::test]
 fn a_position_tick_redraws_only_the_player_bar(cx: &mut gpui::TestAppContext) {
     let lune = cx.update(crate::test_util::lune);
     let layout = WindowState::default();

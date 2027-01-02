@@ -1,6 +1,6 @@
 //! What the search field accepts: words, which match a track's title, artist,
 //! album artist or album, and `field:value` terms, such as `artist:"the strokes"`,
-//! `filetype:flac` or `year:1990-1999`. Every term must match.
+//! `file_type:flac` or `year:1990-1999`. Every term must match.
 
 use rusqlite::types::Value;
 
@@ -12,12 +12,14 @@ enum SearchField {
     Year,
 }
 
-const FIELDS: [(&str, SearchField); 7] = [
+const FIELDS: [(&str, SearchField); 9] = [
     ("title", SearchField::Text("title")),
     ("artist", SearchField::Text("artist")),
+    ("album_artist", SearchField::Text("album_artist")),
     ("albumartist", SearchField::Text("album_artist")),
     ("album", SearchField::Text("album")),
     ("genre", SearchField::Text("genre")),
+    ("file_type", SearchField::FileType),
     ("filetype", SearchField::FileType),
     ("year", SearchField::Year),
 ];

@@ -29,7 +29,7 @@ Lune focuses only on playing music. It never edits tags or touches your files.
 * ReplayGain, with track gain, album gain, or album gain unless shuffled
 * Browse by album artist, artist, album, year, genre, file type, recently added, or recently played
 * Albums as a grid or a list
-* Search across your library, or by field: `artist:"the strokes" genre:rock filetype:flac year:2001-2006` (also `title:`, `album:`, and `albumartist:`)
+* Search across your library, or by field: `artist:"the strokes" genre:rock file_type:flac year:2001-2006` (also `title:`, `album:`, and `album_artist:`)
 * A queue with play next, shuffle, and repeat
 * Playlists, with M3U import and export
 * Media keys and the system's Now Playing controls

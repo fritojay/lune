@@ -98,7 +98,7 @@ pub struct MainWindow {
     lune: LuneEntity,
     /// Focused when nothing else is, so the window's shortcuts work.
     focus: FocusHandle,
-    search: Entity<SearchField>,
+    pub(crate) search: Entity<SearchField>,
     grouping: Entity<GroupingBar>,
     filters: Entity<FilterPane>,
     cover: Entity<NowPlayingCover>,
